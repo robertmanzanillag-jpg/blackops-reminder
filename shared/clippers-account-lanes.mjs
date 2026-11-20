@@ -78,6 +78,24 @@ export function normalizeLanguage(value) {
   return /^[a-z]{2,3}$/.test(code) ? code : null;
 }
 export const SERVED_LANGUAGES = freeze(['en', 'es']);
+export const LANGUAGE_DETECT_MIN_CONFIDENCE = 0.6;
+
+/**
+ * Language for a candidate whose clip/VOD language is missing. Order: Twitch channel broadcaster_language
+ * (cheap prior), then whisper detection on the cut (needs confidence >= threshold). Returns
+ * { language, source, confidence } when known (served or not), or { language: null, reason } to keep it held.
+ */
+export function resolveCandidateLanguage({ broadcasterLanguage = null, detection = null, minConfidence = LANGUAGE_DETECT_MIN_CONFIDENCE } = {}) {
+  const prior = normalizeLanguage(broadcasterLanguage);
+  if (prior && prior !== 'other') return { language: prior, source: 'broadcaster_language', confidence: null };
+  if (!detection) return { language: null, reason: 'language_unknown' };
+  if (detection.status !== 'detected') return { language: null, reason: `language_detect_${detection.status}` };
+  const language = normalizeLanguage(detection.language);
+  if (!language) return { language: null, reason: 'language_detect_failed' };
+  const confidence = Number(detection.confidence);
+  if (!(confidence >= minConfidence)) return { language: null, reason: 'language_low_confidence', detected: language, confidence: Number.isFinite(confidence) ? confidence : null };
+  return { language, source: 'whisper', confidence };
+}
 
 /**
  * Pick exactly one lane for a candidate. Only clips whose language is known and exactly 'en' or 'es' are routed,
@@ -117,23 +135,29 @@ export function sourceSegment(candidate, cut = null) {
 export function streamKeyOf(candidate) {
   return candidate?.vodId ? `twitch-vod:${String(candidate.vodId).replace(/[^0-9A-Za-z_-]/g, '')}` : String(candidate?.id ?? '').slice(0, 140);
 }
-const overlaps = (a, b) => a.key === b.key && Math.abs((a.start ?? 0) - (b.start ?? 0)) < SEGMENT_OVERLAP_SECONDS;
+// A segment with an unknown start (start == null, e.g. a Mac render whose cut offset was not recorded) overlaps
+// every segment of the same source: the conservative reading for "one source clip -> one account".
+const overlaps = (a, b) => a.key === b.key && (a.start == null || b.start == null || Math.abs(a.start - b.start) < SEGMENT_OVERLAP_SECONDS);
 
 /**
  * Conflict for a new post: an existing ledger entry with the same file hash or an overlapping source segment.
  * Same destination -> 'already_posted'; another destination -> 'cross_account_duplicate'. null = free.
  */
-export function mediaConflict(entries, { segment, mediaSha256 = null, destinationKey, candidateId = null }) {
+export function mediaConflict(entries, { segment, mediaSha256 = null, destinationKey, candidateId = null, sourceId = null }) {
+  // Source identity: the cloud candidate id (youtube:<id>, twitch-clip:<slug>) and the Mac sourceId share one key
+  // space, so a candidateId on one side matches a sourceId on the other.
+  const ids = new Set([candidateId, sourceId].filter(Boolean));
   for (const e of entries ?? []) {
     if (!e) continue;
-    const same = (mediaSha256 && e.mediaSha256 === mediaSha256) || (segment && e.segment && overlaps(segment, e.segment)) || (candidateId && e.candidateId === candidateId);
+    const same = (mediaSha256 && e.mediaSha256 === mediaSha256) || (segment && e.segment && overlaps(segment, e.segment)) ||
+      (ids.size && (ids.has(e.candidateId) || ids.has(e.sourceId)));
     if (!same) continue;
     return { reason: e.destinationKey === destinationKey ? 'already_posted' : 'cross_account_duplicate', entry: e };
   }
   return null;
 }
 export function mediaEntry({ candidate, segment, mediaSha256, destinationKey, at }) {
-  return { candidateId: candidate.id, streamKey: streamKeyOf(candidate), segment, mediaSha256: mediaSha256 ?? null, destinationKey, lane: laneForDestinationKey(destinationKey)?.id ?? null, at };
+  return { candidateId: candidate.id, sourceId: candidate.id, streamKey: streamKeyOf(candidate), segment, mediaSha256: mediaSha256 ?? null, destinationKey, lane: laneForDestinationKey(destinationKey)?.id ?? null, at };
 }
 /** Lane that already used this stream (so follow-up clips stay on the same account). */
 export function streamOwnerLane(entries, candidate) {
@@ -226,7 +250,9 @@ export const GROWTH_MAX_AGE_HOURS = 36;
  * Auto-publish flag for one account: weekly median >= 1k over >= 5 posts, computed from Metricool account
  * analytics (not our own ledger) by a growth pass less than 36 h old. Anything else -> drafts.
  */
-export function autoPublishAllowed(account, { evaluatedAt = null, now = null } = {}) {
+export function autoPublishAllowed(account, { evaluatedAt = null, now = null, override = false } = {}) {
+  // Owner override (CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE): bypasses ONLY the median/analytics-age gate.
+  if (override === true) return true;
   if (!account || account.source !== 'metricool_account_analytics') return false;
   if (!(Number.isSafeInteger(account.weeklyPosts) && account.weeklyPosts >= 5 && Number.isFinite(account.weeklyMedian) && account.weeklyMedian >= AUTOPUBLISH_MEDIAN_VIEWS)) return false;
   if (now !== null) {
@@ -235,4 +261,30 @@ export function autoPublishAllowed(account, { evaluatedAt = null, now = null } =
   }
   return true;
 }
+
+/**
+ * Owner override (2026-11, explicit Robert decision): auto-publish these TikTok lanes now, without waiting
+ * for the 1k weekly-median gate. Only the median/analytics-age gate is bypassed; one-account-per-clip,
+ * language, prohibition/takedown checks, daily caps and slots stay enforced. Facebook and NYC can never be
+ * overridden. Kill switch: set CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE="" (or "off") -> back to drafts.
+ */
+export const DEFAULT_LANES_AUTOPUBLISH_OVERRIDE = 'memes:tiktok,sport:tiktok,miami:tiktok';
+const OVERRIDE_LANE_ALIASES = freeze({ sport: 'sports' });
+const OVERRIDE_EXCLUDED_LANES = freeze(['nyc']);
+const OVERRIDE_NETWORKS = freeze(['tiktok']);
+/** env value -> Set of destination keys. undefined / 'default' -> owner default; '' / off / none / false -> empty. */
+export function parseAutopublishOverride(raw) {
+  const value = raw === undefined || raw === null || String(raw).trim().toLowerCase() === 'default' ? DEFAULT_LANES_AUTOPUBLISH_OVERRIDE : String(raw);
+  const out = new Set();
+  if (['', 'off', 'none', 'false'].includes(value.trim().toLowerCase())) return out;
+  for (const part of value.split(',')) {
+    const [laneRaw, networkRaw] = part.trim().toLowerCase().split(':');
+    const lane = laneById(OVERRIDE_LANE_ALIASES[laneRaw] ?? laneRaw);
+    if (!lane || OVERRIDE_EXCLUDED_LANES.includes(lane.id) || !OVERRIDE_NETWORKS.includes(networkRaw)) continue;
+    for (const d of lane.destinations) if (d.network === networkRaw) out.add(laneDestinationKey(d));
+  }
+  return out;
+}
+/** Lane ids with at least one overridden destination. */
+export const overrideLaneIds = keys => new Set([...keys].map(k => laneForDestinationKey(k)?.id).filter(Boolean));
 export const PAUSE_DAYS = 14;

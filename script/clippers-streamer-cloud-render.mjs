@@ -91,16 +91,26 @@ export function ytDlpBase(env = process.env) {
   const bin = clean(env.CLIPPERS_YTDLP_BIN, 300) || fileURLToPath(new URL('../bin/yt-dlp', import.meta.url));
   const extraEnv = env.CLIPPERS_CURL_CFFI_DIR ? { PYTHONPATH: [env.CLIPPERS_CURL_CFFI_DIR, env.PYTHONPATH].filter(Boolean).join(path.delimiter) } : {};
   const impersonate = String(env.YT_DLP_IMPERSONATE || 'chrome').split(',').map(s => s.trim()).filter(s => /^[a-z0-9.:-]{1,30}$/i.test(s));
-  return { bin, extraEnv, impersonate: impersonate.length ? impersonate : ['chrome'] };
+  return { bin, extraEnv, impersonate: impersonate.length ? impersonate : ['chrome'], youtubeProxy: youtubeProxy(env) };
 }
 
-export function ytDlpInfoArgs({ url, impersonate }) {
-  return [...(impersonate ? ['--impersonate', impersonate] : []), '--js-runtimes', 'node', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--', url];
+/**
+ * Optional residential proxy for YouTube sources only (datacenter IPs get the bot check). Secret YT_DLP_PROXY,
+ * e.g. http://user:pass@host:port; Twitch never uses it. Invalid values are ignored (never logged).
+ */
+export function youtubeProxy(env = process.env) {
+  const value = String(env.YT_DLP_PROXY ?? '').trim();
+  return /^(https?|socks5h?):\/\/[^\s"'`]{3,500}$/i.test(value) ? value : null;
+}
+const proxyArgs = proxy => (proxy ? ['--proxy', proxy] : []);
+
+export function ytDlpInfoArgs({ url, impersonate, proxy = null }) {
+  return [...(impersonate ? ['--impersonate', impersonate] : []), ...proxyArgs(proxy), '--js-runtimes', 'node', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--', url];
 }
 
-export function ytDlpDownloadArgs({ url, platform, start, duration, outTemplate, impersonate }) {
+export function ytDlpDownloadArgs({ url, platform, start, duration, outTemplate, impersonate, proxy = null }) {
   const format = platform === 'twitch' ? 'best[ext=mp4]/best' : 'bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b';
-  const args = [...(impersonate ? ['--impersonate', impersonate] : []), '--js-runtimes', 'node', '--no-playlist', '--no-warnings', '--no-part',
+  const args = [...(impersonate ? ['--impersonate', impersonate] : []), ...proxyArgs(platform === 'youtube' ? proxy : null), '--js-runtimes', 'node', '--no-playlist', '--no-warnings', '--no-part',
     '--max-filesize', String(MAX_SOURCE_BYTES), '-f', format, '--merge-output-format', 'mp4', '-o', outTemplate];
   // Only the selected section is downloaded (never the whole video/VOD).
   if (platform !== 'twitch' || start > 0) args.push('--download-sections', `*${Math.max(0, start).toFixed(1)}-${(Math.max(0, start) + duration + 1).toFixed(1)}`);
@@ -145,17 +155,72 @@ export function peakStartFromEbur128(stderr, { available, targetSec, leadSec = 1
   return Math.round(Math.max(0, Math.min(best.t - leadSec, available - targetSec)) * 10) / 10;
 }
 
-/** whisper.cpp JSON (-ml 1 -oj) -> [{ text, from, to }] in seconds, relative to the cut. */
+export const CAPTION_MAX_WORD_SECONDS = 1.2;
+export const CAPTION_MIN_WORD_SECONDS = 0.15;
+/**
+ * whisper.cpp JSON (-ml 1 -sow -oj) -> [{ text, from, to }] in seconds, relative to the cut.
+ * The WAV handed to whisper is already the cut (ffmpeg -ss start -t duration), so offsets start at 0; `start`
+ * only matters when a caller transcribed a longer file. Non-speech tags ([Music], (risas)) are dropped, each word
+ * is shown at most 1.2 s, never overlaps the next word, and nothing extends past the clip end.
+ */
 export function wordsFromWhisperJson(json, { start = 0, duration = Infinity } = {}) {
   const rows = Array.isArray(json?.transcription) ? json.transcription : [];
   const out = [];
   for (const r of rows) {
-    const text = clean(r?.text, 24).replace(/[^\p{L}\p{N}'’!?$%-]+/gu, '');
+    const rawText = String(r?.text ?? '').trim();
+    if (!rawText || /^[[(*♪].*[\])*♪]$/u.test(rawText)) continue;
+    const text = clean(rawText, 24).replace(/[^\p{L}\p{N}'’!?¿¡$%-]+/gu, '');
     const from = Number(r?.offsets?.from) / 1000 - start, to = Number(r?.offsets?.to) / 1000 - start;
     if (!text || !Number.isFinite(from) || !Number.isFinite(to) || to <= 0 || from >= duration) continue;
-    out.push({ text: text.toUpperCase(), from: Math.max(0, from), to: Math.min(duration, Math.max(to, from + 0.15)) });
+    const f = Math.max(0, from);
+    out.push({ text: text.toUpperCase(), from: f, to: Math.min(duration, f + CAPTION_MAX_WORD_SECONDS, Math.max(to, f + CAPTION_MIN_WORD_SECONDS)) });
   }
-  return out.slice(0, MAX_CAPTION_WORDS);
+  out.sort((a, b) => a.from - b.from);
+  for (let i = 0; i < out.length - 1; i++) if (out[i].to > out[i + 1].from) out[i].to = Math.max(out[i].from + 0.05, out[i + 1].from);
+  return out.filter(w => w.to > w.from).map(w => ({ ...w, from: Math.round(w.from * 100) / 100, to: Math.round(w.to * 100) / 100 })).slice(0, MAX_CAPTION_WORDS);
+}
+
+/** whisper-cli args for one clip: per-account language (es for Clipwave Miami, en otherwise), one word per segment. */
+export function whisperArgs({ model, wav, outBase, language = 'en', threads = 4 }) {
+  const lang = /^([a-z]{2}|auto)$/.test(String(language)) ? String(language) : 'auto';
+  const t = Math.max(1, Math.min(8, Math.trunc(Number(threads)) || 4));
+  return ['-m', model, '-f', wav, '-l', lang, '-t', String(t), '-ml', '1', '-sow', '-oj', '-np', '-of', outBase];
+}
+
+/**
+ * whisper-cli args for language detection only (v1.8.7: `-dl` exits after auto-detecting the language).
+ * No `-np`: it disables whisper's log, and the detected language is printed on that log (stderr).
+ */
+export function whisperDetectArgs({ model, wav, threads = 4 }) {
+  const t = Math.min(16, Math.max(1, Number.parseInt(threads, 10) || 4));
+  return ['-m', model, '-f', wav, '-l', 'auto', '-dl', '-t', String(t)];
+}
+
+/** "auto-detected language: es (p = 0.873)" (whisper.cpp stderr) -> { language, confidence } | null. */
+export function parseWhisperLanguage(text) {
+  const m = [...String(text ?? '').matchAll(/auto-detected language:\s*([a-z]{2,3})\s*\(p\s*=\s*([0-9.]+)\)/gi)].at(-1);
+  if (!m) return null;
+  const confidence = Number(m[2]);
+  return { language: m[1].toLowerCase(), confidence: Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0 };
+}
+
+/** True when a whisper.cpp binary + model are configured (checked before any download for detection). */
+export function whisperConfigured(env = process.env) { return !!(clean(env.CLIPPERS_WHISPER_BIN, 300) && clean(env.CLIPPERS_WHISPER_MODEL, 300)); }
+
+/**
+ * Spoken language of the downloaded cut (first <= 30 s of audio, whisper's window). Never throws:
+ * { status: 'detected', language, confidence } | { status: 'whisper_not_configured' | 'detection_failed', error? }.
+ */
+export async function detectSpeechLanguage({ sourceFile, workDir, env = process.env, ffmpeg = 'ffmpeg', runner = run, maxSec = 30 }) {
+  const whisperBin = clean(env.CLIPPERS_WHISPER_BIN, 300), whisperModel = clean(env.CLIPPERS_WHISPER_MODEL, 300);
+  if (!whisperBin || !whisperModel) return { status: 'whisper_not_configured' };
+  try {
+    const wav = path.join(workDir, 'lang.wav');
+    await runner(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', sourceFile, '-t', String(Math.min(30, Math.max(5, maxSec))), '-vn', '-ac', '1', '-ar', '16000', wav], { timeoutMs: 120_000 });
+    const { stdout, stderr } = await runner(whisperBin, whisperDetectArgs({ model: whisperModel, wav, threads: env.CLIPPERS_WHISPER_THREADS }), { timeoutMs: 120_000 });
+    const found = parseWhisperLanguage(`${stderr}\n${stdout}`);
+    return found ? { status: 'detected', ...found } : { status: 'detection_failed', error: 'WHISPER_LANGUAGE_NOT_PRINTED' };
+  } catch (e) { return { status: 'detection_failed', error: String(e?.message ?? e).replace(/[^A-Za-z0-9_:.-]+/g, '_').slice(0, 60) }; }
 }
 
 /** Rendered output check: exact 1080x1920 video, audio present, 3 s <= duration <= 60 s (+0.5 tolerance). */
@@ -246,7 +311,7 @@ export async function downloadSource({ candidate, workDir, targetSec = 45, env =
         if (candidate.platform === 'twitch' && Number.isFinite(candidate.durationSec) && candidate.durationSec > 0) {
           cut = selectCutWindow({ durationSec: candidate.durationSec, targetSec: STREAMER_CLIP_MAX_SECONDS });
         } else {
-          const { stdout } = await runner(base.bin, ytDlpInfoArgs({ url, impersonate }), { env: base.extraEnv, timeoutMs: 120_000 });
+          const { stdout } = await runner(base.bin, ytDlpInfoArgs({ url, impersonate, proxy: candidate.platform === 'youtube' ? base.youtubeProxy : null }), { env: base.extraEnv, timeoutMs: 120_000 });
           const info = JSON.parse(stdout);
           if (info?.is_live || info?.live_status === 'is_live') throw Object.assign(new Error('SOURCE_IS_LIVE'), { fatal: true });
           cut = selectCutWindow({ durationSec: Number(info?.duration) || candidate.durationSec, heatmap: info?.heatmap, targetSec });
@@ -254,7 +319,7 @@ export async function downloadSource({ candidate, workDir, targetSec = 45, env =
       }
       const outTemplate = path.join(workDir, 'source.%(ext)s');
       step = 'download';
-      await runner(base.bin, ytDlpDownloadArgs({ url, platform: candidate.platform, start: cut.start, duration: cut.duration, outTemplate, impersonate }), { env: base.extraEnv, timeoutMs: 600_000 });
+      await runner(base.bin, ytDlpDownloadArgs({ url, platform: candidate.platform, start: cut.start, duration: cut.duration, outTemplate, impersonate, proxy: base.youtubeProxy }), { env: base.extraEnv, timeoutMs: 600_000 });
       const file = (await readdir(workDir)).filter(n => n.startsWith('source.')).map(n => path.join(workDir, n))[0];
       if (!file) throw new Error('SOURCE_DOWNLOAD_EMPTY');
       const info = await stat(file);
@@ -277,7 +342,7 @@ export async function downloadSource({ candidate, workDir, targetSec = 45, env =
 }
 
 /** Render the vertical edit and validate it. Returns { file, sha256, durationSec }. */
-export async function renderVerticalClip({ sourceFile, workDir, duration, hook, credit, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', runner = run, peakFirst = false, env = process.env }) {
+export async function renderVerticalClip({ sourceFile, workDir, duration, hook, credit, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', runner = run, peakFirst = false, env = process.env, language = 'en' }) {
   const probeIn = JSON.parse((await runner(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type:format=duration', '-of', 'json', sourceFile], { timeoutMs: 60_000 })).stdout);
   if (!probeIn.streams?.some(s => s.codec_type === 'audio')) throw new Error('SOURCE_WITHOUT_AUDIO');
   if (!probeIn.streams?.some(s => s.codec_type === 'video')) throw new Error('SOURCE_WITHOUT_VIDEO');
@@ -291,7 +356,7 @@ export async function renderVerticalClip({ sourceFile, workDir, duration, hook, 
   await writeFile(creditFile, clean(credit, 80), 'utf8');
   const output = path.join(workDir, 'render.mp4');
   // Peak-first: start ~1 s before the loudest moment (scream / punchline / reaction).
-  let start = 0, captions = 'none';
+  let start = 0, captions = 'none', captionsError = null;
   if (peakFirst && Number.isFinite(available) && available > d + 0.5) {
     try {
       const { stderr } = await runner(ffmpeg, ['-hide_banner', '-nostdin', '-i', sourceFile, '-vn', '-af', 'ebur128=framelog=verbose', '-f', 'null', '-'], { timeoutMs: 180_000 });
@@ -305,15 +370,16 @@ export async function renderVerticalClip({ sourceFile, workDir, duration, hook, 
     try {
       const wav = path.join(workDir, 'speech.wav');
       await runner(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...(start > 0 ? ['-ss', start.toFixed(2)] : []), '-i', sourceFile, '-t', d.toFixed(2), '-vn', '-ac', '1', '-ar', '16000', wav], { timeoutMs: 120_000 });
-      await runner(whisperBin, ['-m', whisperModel, '-f', wav, '-ml', '1', '-oj', '-of', path.join(workDir, 'speech')], { timeoutMs: 300_000 });
+      // Only the 15-35 s cut is transcribed (the WAV above), never the whole source.
+      await runner(whisperBin, whisperArgs({ model: whisperModel, wav, outBase: path.join(workDir, 'speech'), language, threads: env.CLIPPERS_WHISPER_THREADS }), { timeoutMs: 180_000 });
       const parsed = wordsFromWhisperJson(JSON.parse(await readFile(path.join(workDir, 'speech.json'), 'utf8')), { duration: d });
       for (const [i, w] of parsed.entries()) { const file = path.join(workDir, `w${i}.txt`); await writeFile(file, w.text, 'utf8'); words.push({ ...w, file }); }
       captions = words.length ? 'word_by_word' : 'no_speech';
-    } catch { captions = 'transcription_failed'; }
+    } catch (e) { words.length = 0; captions = 'transcription_failed'; captionsError = String(e?.message ?? e).replace(/[^A-Za-z0-9_:.-]+/g, '_').slice(0, 60); }
   } else captions = 'whisper_not_configured';
   await runner(ffmpeg, ffmpegRenderArgs({ input: sourceFile, output, hookFile, creditFile, fontFile, duration: d, start, words }), { timeoutMs: 600_000 });
   const probe = JSON.parse((await runner(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type,width,height:format=duration', '-of', 'json', output], { timeoutMs: 60_000 })).stdout);
   const check = validateRenderProbe(probe);
   if (!check.ok) throw new Error(check.errors[0].toUpperCase());
-  return { file: output, sha256: await sha256File(output), durationSec: check.durationSec, sizeBytes: (await stat(output)).size, cutStart: start, captions };
+  return { file: output, sha256: await sha256File(output), durationSec: check.durationSec, sizeBytes: (await stat(output)).size, cutStart: start, captions, captionsError, captionLanguage: captions === 'word_by_word' ? language : null };
 }

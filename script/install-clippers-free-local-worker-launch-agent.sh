@@ -124,6 +124,16 @@ REQUIRED_RUNTIME_FILES=(
   script/clippers-orchestra-analytics.mjs
   script/clippers-orchestra-relay.mjs
   script/clippers-selected-env.mjs
+  script/clippers-mac-ledger-guard.mjs
+  script/clippers-cloud-lanes.mjs
+  script/clippers-drive-workspace.mjs
+  script/clippers-portable-magick.mjs
+  script/clippers-mac-retire.sh
+  shared/clippers-cloud-lanes.mjs
+  script/clippers-streamer-discovery.mjs
+  shared/clippers-account-lanes.mjs
+  shared/clippers-media-ledger.mjs
+  shared/clippers-streamer-policy.mjs
 )
 for relative in "${REQUIRED_RUNTIME_FILES[@]}"; do
   [[ -f "$RUNTIME_ROOT/$relative" && -r "$RUNTIME_ROOT/$relative" ]] || {
