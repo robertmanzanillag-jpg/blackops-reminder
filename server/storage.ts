@@ -56,6 +56,7 @@ export interface IStorage {
   getPushSubscriptions(userId: string): Promise<PushSubscription[]>;
   getAllPushSubscriptions(): Promise<PushSubscription[]>;
   createPushSubscription(userId: string, sub: InsertPushSubscription): Promise<PushSubscription>;
+  updatePushSubscription(endpoint: string, keys: Pick<InsertPushSubscription, "p256dh" | "auth">): Promise<void>;
   deletePushSubscription(endpoint: string): Promise<void>;
   checkPersistentRateLimit(key: string, limit: number, windowMs: number, now?: number): Promise<{ allowed: boolean; remaining: number; resetAt: number }>;
 
@@ -690,6 +691,16 @@ export class DatabaseStorage implements IStorage {
     };
     await db.insert(pushSubscriptionsTable).values(newSub);
     return newSub;
+  }
+
+  async updatePushSubscription(
+    endpoint: string,
+    keys: Pick<InsertPushSubscription, "p256dh" | "auth">
+  ): Promise<void> {
+    await db
+      .update(pushSubscriptionsTable)
+      .set({ p256dh: keys.p256dh, auth: keys.auth })
+      .where(eq(pushSubscriptionsTable.endpoint, endpoint));
   }
 
   async deletePushSubscription(endpoint: string): Promise<void> {

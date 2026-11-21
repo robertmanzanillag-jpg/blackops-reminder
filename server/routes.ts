@@ -1609,7 +1609,12 @@ export async function registerRoutes(
       const existing = await storage.getPushSubscriptions(getCurrentUserId(req));
       const alreadyExists = existing.some(s => s.endpoint === endpoint);
       
-      if (!alreadyExists) {
+      if (alreadyExists) {
+        await storage.updatePushSubscription(endpoint, {
+          p256dh: keys.p256dh,
+          auth: keys.auth,
+        });
+      } else {
         await storage.createPushSubscription(getCurrentUserId(req), {
           endpoint,
           p256dh: keys.p256dh,

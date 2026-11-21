@@ -22,11 +22,24 @@ function configureWebPush(): boolean {
 
   const signature = `${config.subject}:${config.publicKey}:${config.privateKey}`;
   if (configuredVapidSignature !== signature) {
-    webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+    try {
+      webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+    } catch {
+      configuredVapidSignature = null;
+      return false;
+    }
     configuredVapidSignature = signature;
   }
 
   return true;
+}
+
+async function deleteInvalidSubscription(endpoint: string): Promise<void> {
+  try {
+    await storage.deletePushSubscription(endpoint);
+  } catch {
+    // A cleanup failure must not turn a failed push into an unhandled error.
+  }
 }
 
 export function getVapidPublicKey(): string {
@@ -71,7 +84,7 @@ export async function sendPushNotification(
       failed++;
       // Remove invalid subscriptions (410 Gone or 404 Not Found)
       if (error.statusCode === 410 || error.statusCode === 404) {
-        await storage.deletePushSubscription(sub.endpoint);
+        await deleteInvalidSubscription(sub.endpoint);
       }
     }
   }
@@ -107,7 +120,7 @@ export async function sendNotificationToAll(
     } catch (error: any) {
       failed++;
       if (error.statusCode === 410 || error.statusCode === 404) {
-        await storage.deletePushSubscription(sub.endpoint);
+        await deleteInvalidSubscription(sub.endpoint);
       }
     }
   }
