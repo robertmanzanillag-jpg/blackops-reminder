@@ -7,6 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { runClippersDailyLearning } from '../script/clippers-daily-learning.mjs';
 import { createPortfolioMetricool, DESTINATIONS, destinationKey } from '../script/clippers-portfolio-metricool.mjs';
+// Many fixtures here rely on the process env default; they exercise the write paths, so opt in like an Actions
+// runner (shared/clippers-metricool-writer.mjs). The Mac refusal itself is covered in clippers-metricool-writer.test.mjs.
+process.env.CLIPPERS_RUNTIME = 'cloud';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const NOW = new Date('2026-11-18T15:00:00Z');
@@ -38,7 +41,7 @@ async function approved(fixture, id = 'clip-1', overrides = {}, evidenceOverride
   const item = {
     ...target, id, campaignId: 'campaign', sourceId: 'source', sourceUrl: 'https://example.com/video/' + id,
     sourcePublishedAt: iso(days(-1)), rightsObservedAt: iso(NOW), rightsValidUntil: iso(days(1)),
-    policyVersion: 'baseline-1', language: 'es', creator: 'creator', caption: 'Original edit ' + id,
+    policyVersion: 'baseline-1', language: 'en', creator: 'creator', caption: 'Original edit ' + id,
     mediaReceiptFileId: 'drive-' + id, draftFile: id + '.mp4',
     mediaUrl: 'https://drive.google.com/uc?export=download&id=drive-' + id, mediaSha256: digest(id),
     scheduledAt: new Date(+NOW + 600_000).toISOString(), thirdPartyCommercial: false, ...overrides,
@@ -59,11 +62,11 @@ const receipt = item => ({
 });
 const forbidden = () => assert.fail('unexpected provider request');
 
-test('empty workspace reports four honest shortages and disconnected brand without calling provider', async t => {
+test('empty workspace reports five honest shortages and only disconnected TikTok without calling provider', async t => {
   const f = await setup(t);
   const result = await runClippersDailyLearning({ workspaceRoot: f.root, now: NOW, adapter: new Proxy({}, { get: forbidden }) });
-  assert.deepEqual(result.destinations.map(d => d.shortfall), [5, 5, 5, 5]);
-  assert.deepEqual(result.disconnected.map(d => d.brandId), [6595747]);
+  assert.deepEqual(result.destinations.map(d => d.shortfall), [5, 5, 5, 5, 5]);
+  assert.deepEqual(result.disconnected.map(d => [d.brandId,d.network]), [[6595747,'tiktok']]);
   assert.equal(result.observations, 0);
   assert.equal(result.rendererPolicyBinding, 'required_for_experiments_and_candidate_versions');
   assert.equal(result.versions[0].scope, 'approved_media_queue');
@@ -115,6 +118,7 @@ test('attempt is persisted before remote write, uncertain receipt is reconciled 
   await f.write('reports/metricool-public-media-receipts.json', [item, second].map(receipt));
   const adapter = {
     async preflight(dest) { assert.deepEqual(dest, target); },
+    async crossAccountPreflight() { return { checkedDays: [] }; },
     async schedule(dest, candidate) {
       assert.deepEqual(dest, target); assert.equal(candidate.id, item.id);
       assert.equal((await f.state()).deliveries[0].status, 'verification_pending');
@@ -146,6 +150,7 @@ test('only timely matching snapshots persist at 24, 72 and 168 hours', async t =
   await f.write('reports/metricool-public-media-receipts.json', [receipt(item)]);
   const adapter = {
     preflight: async () => {},
+    crossAccountPreflight: async () => ({ checkedDays: [] }),
     schedule: async () => 'metricool-1',
     publication: async () => ({ id: '123', url: 'https://www.tiktok.com/@streamersclips/video/123?share=1', publishedAt: item.scheduledAt, source: 'metricool_scheduler' }),
     metrics: async (_target, _pub, now) => ({ views: 10, completionRate: 0.5, observedAt: iso(now), timing: 'provider_observation_time', source: 'metricool_post_analytics' }),
@@ -429,11 +434,12 @@ test('a destination schedules at most five distinct, freshest eligible items', a
   const calls = [];
   const report = await runClippersDailyLearning({ workspaceRoot: f.root, now: NOW, adapter: {
     preflight: async () => {},
+    crossAccountPreflight: async () => ({ checkedDays: [] }),
     schedule: async (destination, item) => { assert.deepEqual(destination, target); calls.push(item.id); return item.id; },
   } });
   assert.deepEqual(calls, ['item-5', 'item-4', 'item-3', 'item-2', 'item-1']);
   assert.equal(report.destinations[0].shortfall, 0);
-  assert.deepEqual(report.destinations.slice(1).map(row => row.shortfall), [5, 5, 5]);
+  assert.deepEqual(report.destinations.slice(1).map(row => row.shortfall), [5, 5, 5, 5]);
 });
 
 test('a normalized provider video must match the approved hash and never receives the account credential', async () => {

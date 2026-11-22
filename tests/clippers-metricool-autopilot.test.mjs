@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+// The shared cross-account ledger guard has its own tests (tests/clippers-mac-ledger-guard.test.mjs).
+const allowGuard = { reserve: async () => ({ ok: true, evidence: { ledger: "test" } }) };
+
 import {
   buildPublicationSchedule,
   runMetricoolAutopilot,
@@ -67,7 +70,7 @@ test("counts existing TikTok posts toward the daily limit and avoids occupied sl
 });
 
 test("does not schedule without explicit authorization", async () => {
-  const result = await runMetricoolAutopilot({ env: {}, queue: { targetDailyClips: 5, items: [eligible] } });
+  const result = await runMetricoolAutopilot({ env: { CLIPPERS_RUNTIME: 'cloud' }, queue: { targetDailyClips: 5, items: [eligible] } });
   assert.equal(result.status, "blocked");
   assert.equal(result.scheduled, 0);
 });
@@ -77,8 +80,9 @@ test("dry-run validates a verified media receipt without credentials or network 
   try {
     const result = await runMetricoolAutopilot({
       dryRun: true,
-      env: { CLIPPERS_METRICOOL_BLOG_ID: "6431687", CLIPPERS_TIKTOK_ACCOUNT: "streamersclipusa" },
+      env: { CLIPPERS_RUNTIME: 'cloud',  CLIPPERS_METRICOOL_BLOG_ID: "6431687", CLIPPERS_TIKTOK_ACCOUNT: "streamersclipusa" },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       queue: { targetDailyClips: 5, items: [eligible] },
       ledger: [],
       mediaReceipts: [mediaReceipt],
@@ -99,13 +103,14 @@ test("blocks an item whose public URL has no matching upload receipt", async () 
   const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-metricool-receipt-"));
   try {
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
         CLIPPERS_METRICOOL_BLOG_ID: "6431687",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       queue: { targetDailyClips: 5, items: [eligible] },
       ledger: [],
       mediaReceipts: [],
@@ -125,7 +130,7 @@ test("schedules eligible unique rows through Metricool MCP and writes no paid sp
   const calls = [];
   try {
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
@@ -133,6 +138,7 @@ test("schedules eligible unique rows through Metricool MCP and writes no paid sp
         CLIPPERS_TIKTOK_ACCOUNT: "streamersclipusa",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: { targetDailyClips: 5, items: [eligible] },
       ledger: [],
@@ -182,7 +188,7 @@ test("records an uncertain Metricool outcome and never retries it silently", asy
   try {
     let mcpCalls = 0;
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
@@ -190,6 +196,7 @@ test("records an uncertain Metricool outcome and never retries it silently", asy
         CLIPPERS_TIKTOK_ACCOUNT: "streamersclipusa",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: { targetDailyClips: 5, items: [eligible] },
       ledger: [],
@@ -220,13 +227,14 @@ test("records an uncertain Metricool outcome and never retries it silently", asy
     assert.equal(mcpCalls, 1);
 
     const retry = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
         CLIPPERS_METRICOOL_BLOG_ID: "6431687",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: { targetDailyClips: 5, items: [eligible] },
       ledger: result.results,
@@ -251,13 +259,14 @@ test("blocks a queue item routed to a different Metricool blog", async () => {
   const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-metricool-blog-"));
   try {
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
         CLIPPERS_METRICOOL_BLOG_ID: "6431687",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: { targetDailyClips: 5, items: [{ ...eligible, blogId: 6595747 }] },
       ledger: [],
@@ -278,13 +287,14 @@ test("blocks a slot that would run after the verified campaign expiry", async ()
   let mcpCalls = 0;
   try {
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
         CLIPPERS_METRICOOL_BLOG_ID: "6431687",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: {
         targetDailyClips: 5,
@@ -313,13 +323,14 @@ test("blocks an already expired campaign without calling Metricool", async () =>
   let fetchCalls = 0;
   try {
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
         CLIPPERS_METRICOOL_BLOG_ID: "6431687",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: {
         targetDailyClips: 5,
@@ -345,13 +356,14 @@ test("deduplicates identical items inside one queue before calling Metricool", a
   let mcpCalls = 0;
   try {
     const result = await runMetricoolAutopilot({
-      env: {
+      env: { CLIPPERS_RUNTIME: 'cloud', 
         CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true",
         METRICOOL_USER_TOKEN: "token",
         METRICOOL_USER_ID: "3558197",
         CLIPPERS_METRICOOL_BLOG_ID: "6431687",
       },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: { targetDailyClips: 5, items: [eligible, { ...eligible }] },
       ledger: [],
@@ -394,8 +406,9 @@ test("skips a concurrent autopilot run while its lock is active", async () => {
   const lock = await open(path.join(reportDir, "metricool-autopilot.lock"), "wx", 0o600);
   try {
     const result = await runMetricoolAutopilot({
-      env: { CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true" },
+      env: { CLIPPERS_RUNTIME: 'cloud',  CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: "true" },
       workspaceRoot,
+      ledgerGuard: allowGuard,
       mediaReceipts: [mediaReceipt],
       queue: { targetDailyClips: 5, items: [eligible] },
     });
@@ -404,5 +417,27 @@ test("skips a concurrent autopilot run while its lock is active", async () => {
   } finally {
     await lock.close();
     await rm(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+
+test('marketplace counts its TikTok network only and keeps complete drafts as reservations rather than active quota', async () => {
+  for (const draftComplete of [true, false, 'contradictory-provider']) {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'quota-network-'));
+    try {
+      const calls = [];
+      const row = (network, time, id, extra = {}) => ({ id, text:`outside ${id}`, publicationDate:{dateTime:`2026-07-28T${time}`}, providers:[{network,status:'PENDING'}], draft:false, autoPublish:true, ...extra });
+      const old = [...['10:00:00','12:30:00','15:00:00','17:30:00'].map((h,i)=>row('tiktok',h,`tt-${i}`)), row('tiktok','18:00:00','held-draft',{draft:true,autoPublish:draftComplete?false:undefined,...(draftComplete==='contradictory-provider'?{providers:[{network:'tiktok',status:'PENDING'},{network:'tiktok',status:'PUBLISHING'}]}:{})}), ...['10:00:00','12:00:00','14:00:00','16:00:00','18:00:00'].map((h,i)=>row('facebook',h,`fb-${i}`))];
+      const result = await runMetricoolAutopilot({ env:{CLIPPERS_RUNTIME:'cloud',CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED:'true',METRICOOL_USER_TOKEN:'fixture-token',METRICOOL_USER_ID:'3558197',CLIPPERS_METRICOOL_BLOG_ID:'6431687',CLIPPERS_TIKTOK_ACCOUNT:'streamersclipusa'}, workspaceRoot, ledgerGuard:allowGuard, mediaReceipts:[mediaReceipt], queue:{targetDailyClips:5,items:[eligible]}, ledger:[], now:new Date('2026-07-28T05:00:00Z'),
+        async fetch(url,init) {
+          if(url==='https://ai.metricool.com/mcp'){calls.push(JSON.parse(init.body));return Response.json({jsonrpc:'2.0',result:{content:[]}});}
+          if(!calls.length)return Response.json({data:old});
+          const info=JSON.parse(calls[0].params.arguments.info);return Response.json({data:[{id:'confirmed-new',text:eligible.caption,publicationDate:info.publicationDate,providers:[{network:'tiktok'}]}]});
+        }
+      });
+      assert.equal(calls.length,1); assert.equal(result.scheduled,1);
+      const date=JSON.parse(calls[0].params.arguments.info).publicationDate.dateTime;
+      assert.equal(date,draftComplete===true?'2026-07-28T20:00:00':'2026-07-29T10:00:00');
+    } finally { await rm(workspaceRoot,{recursive:true,force:true}); }
   }
 });

@@ -12,6 +12,9 @@ import { runClippersWeeklyScheduling, parseWeeklySchedulingArgs } from '../scrip
 import { buildClippersOrchestraReport } from '../script/clippers-orchestra-report.mjs';
 import { renderClippersPortfolio, confirmedRenderReceipt } from '../script/clippers-portfolio-render.mjs';
 import { runClippersPortfolioPrepare, publicDriveUrl } from '../script/clippers-portfolio-prepare.mjs';
+// Many fixtures here rely on the process env default; they exercise the write paths, so opt in like an Actions
+// runner (shared/clippers-metricool-writer.mjs). The Mac refusal itself is covered in clippers-metricool-writer.test.mjs.
+process.env.CLIPPERS_RUNTIME = 'cloud';
 const exec=promisify(execFile),NOW=new Date('2026-11-18T15:00:00Z'),target=DESTINATIONS[0];
 const WINDOW={startDate:'2026-11-18',endDate:'2026-11-22'},SHA='a'.repeat(64),CONFIG='config/clippers-daily-learning',REPORT='reports/clippers-daily-learning';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -71,7 +74,7 @@ async function readyFixture(t,{sameDay=false}={}){
  assert.equal(prepared.prepared,1);assert.equal(calls.upload,1);
  const configured=await f.read(`${CONFIG}/approved-input.json`);configured.publish=true;await f.write(`${CONFIG}/approved-input.json`,configured);
  let scheduledId=null;
- const adapter={weeklyPreflight:async(d,item)=>{calls.preflight++;const evidence={destination:d,day:item.scheduledAt.slice(0,10),observedAt:NOW.toISOString(),source:'fresh_rest_calendar_and_account_analytics',scheduled:[],published:[]};return{day:evidence.day,confirmedCount:scheduledId?1:0,scheduledIds:scheduledId?[scheduledId]:[],publishedIds:[],evidence,evidenceSha256:digest(evidence)};},schedule:async(d,item)=>{calls.schedule++;scheduledId='actual-fake-get-receipt';return{id:scheduledId,mediaUrl:item.mediaUrl};},confirmSchedule:async(d,item)=>({id:scheduledId,mediaUrl:item.mediaUrl})};
+ const adapter={weeklyPreflight:async(d,item)=>{calls.preflight++;const evidence={destination:d,day:item.scheduledAt.slice(0,10),observedAt:NOW.toISOString(),source:'fresh_rest_calendar_and_account_analytics',scheduled:[],published:[]};return{day:evidence.day,confirmedCount:scheduledId?1:0,scheduledIds:scheduledId?[scheduledId]:[],publishedIds:[],evidence,evidenceSha256:digest(evidence)};},schedule:async(d,item)=>{calls.schedule++;scheduledId='actual-fake-get-receipt';return{id:scheduledId,mediaUrl:item.mediaUrl};},confirmSchedule:async(d,item)=>({id:scheduledId,mediaUrl:item.mediaUrl}),crossAccountPreflight:async()=>({checkedDays:[]})};
  return{...f,calls,adapter,p,packet};
 }
 test('actual FFmpeg preparation binds future exact-slot evergreen and weekly receipt replay is idempotent', {skip:!tools},async t=>{
@@ -233,4 +236,19 @@ test('Office never double counts a local scheduled ACK after the same calendar I
  const state=await f.read(`${REPORT}/state.json`),delivery=state.deliveries[0],proof=delivery.preflightEvidence;proof.scheduled=[{id:delivery.metricoolId,scheduledAt:delivery.scheduledAt,status:'published',platformPostId:'111',publicationTimeVerified:false}];proof.published=[];proof.calendarPublished=[{id:delivery.metricoolId,platformPostId:'111'}];const {sha256,...p}=proof;proof.sha256=digest(p);await f.write(`${REPORT}/state.json`,state);
  let report=await buildClippersOrchestraReport({workspaceRoot:f.root,now:new Date(+NOW+3*3600000)});assert.equal(report.accounts[0].confirmedScheduledOrPublished,1);assert.equal(report.accounts[0].shortfall,4);
  proof.scheduled=[];proof.published=[{id:'111',publishedAt:'2026-11-18T14:00:00.000Z'}];const {sha256:old,...updated}=proof;proof.sha256=digest(updated);await f.write(`${REPORT}/state.json`,state);report=await buildClippersOrchestraReport({workspaceRoot:f.root,now:new Date(+NOW+3*3600000)});assert.equal(report.accounts[0].confirmedScheduledOrPublished,1);
+});
+
+
+test('weekly coverage separates definite drafts and other networks without losing hour/content/UUID guards', async () => {
+ const tt=DESTINATIONS.find(d=>d.brandId===6591612&&d.network==='tiktok'),fb=DESTINATIONS.find(d=>d.brandId===6591612&&d.network==='facebook');let rows=[];
+ const row=(d,h,id,extra={})=>({id,uuid:`uuid-${id}`,text:`outside ${id}`,media:[`https://example.com/${id}.mp4`],draft:false,autoPublish:true,providers:[{network:d.network,status:'PENDING'}],publicationDate:{dateTime:`2026-11-23T${h}:00:00`,timezone:'America/New_York'},...extra});
+ const adapter=createPortfolioMetricool({token:'synthetic-token',userId:12,fetcher:async resource=>new URL(resource).pathname.endsWith('/simpleProfiles')?Response.json([{id:6591612,canPublish:true,tiktok:tt.account,facebook:fb.account}]):Response.json(rows)});
+ const item={scheduledAt:'2026-11-24T01:00:00.000Z',caption:'unique',mediaUrl:'https://example.com/new.mp4'};
+ const draft=row(fb,'18','draft',{draft:true,autoPublish:false});
+ rows=[...['10','12','14','16','18'].map((h,i)=>row(tt,h,`tt-${i}`)),...['10','12','14','16'].map((h,i)=>row(fb,h,`fb-${i}`)),draft];
+ const coverage=await adapter.weeklyPreflight(fb,item,{now:NOW});assert.equal(coverage.confirmedCount,4);assert.equal(coverage.activeCoverageCount,4);assert.deepEqual(coverage.reservedDraftIds,['draft']);assert.equal(coverage.calendarIds.includes('draft'),false);assert.equal(coverage.evidence.draftReservations.length,1);
+ await assert.rejects(adapter.weeklyPreflight(fb,{...item,caption:draft.text},{now:NOW}),/daily_cap/);
+ await assert.rejects(adapter.weeklyPreflight(fb,{...item,scheduledAt:'2026-11-23T23:00:00.000Z'},{now:NOW}),/daily_cap/);
+ const conflict={...row(fb,'19','other'),uuid:draft.uuid};rows.push(conflict);await assert.rejects(adapter.weeklyPreflight(fb,item,{now:NOW}),/identity_conflict/);rows.pop();
+ delete draft.autoPublish;await assert.rejects(adapter.weeklyPreflight(fb,item,{now:NOW}),/schedule_unverified/);
 });
