@@ -27,6 +27,7 @@ const REQUIRE_SAMPLE_BEFORE_SCALE = envFlag("DROPSHIPPING_REQUIRE_SAMPLE_BEFORE_
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 
 const liveProductSignalSourceSchema = z.enum([
+  "tiktok_shop",
   "tiktok_creative_center",
   "tiktok_search",
   "aliexpress_search",
@@ -626,6 +627,8 @@ type DropshippingSocialPost = {
 
 type DropshippingSocialMetric = Omit<DropshippingSocialMetricsInput, "platform"> & {
   id: string;
+  /** Analytics provider for read-only snapshots; absent on manual/legacy rows. */
+  provider?: string;
   createdAt: string;
   platform: DropshippingSocialPlatform;
   campaignId: string;
@@ -2451,6 +2454,13 @@ function buildScoutValidation(
   const query = encodedQuery(input.candidateName);
   const evidence: DropshippingProductScoutCandidate["validation"]["evidence"] = [
     {
+      source: "tiktok_shop",
+      label: "TikTok Shop listing and seller check",
+      url: `https://www.tiktok.com/search?q=${query}%20tiktok%20shop`,
+      status: "needs_review",
+      signal: "Buscar listings en TikTok Shop: precio, unidades vendidas, rating, comision de afiliados, tiendas y creadores top, y si la categoria esta permitida en US. Solo investigacion: no abrir tienda, no contactar sellers ni creadores, no gastar.",
+    },
+    {
       source: "tiktok_creative_center",
       label: "TikTok Creative Center trend/ad check",
       url: `https://ads.tiktok.com/creative/creativeCenter?query=${query}`,
@@ -2649,7 +2659,7 @@ function rankAutopilotCandidates(candidateList: DropshippingProductScoutCandidat
       const shippingPenalty = candidate.shippingDaysMax > 21 ? 10 : candidate.shippingDaysMax > 18 ? 4 : 0;
       const qualityPenalty = candidate.qualityRisk === "medium" ? 4 : candidate.qualityRisk === "high" ? 30 : 0;
       const legalPenalty = candidate.legalRisk === "medium" ? 6 : candidate.legalRisk === "high" ? 40 : 0;
-      const sourceBonus = candidate.validation.evidence.some((item) => (item.source === "tiktok_creative_center" || item.source === "tiktok_search") && item.status === "verified") ? 6 : 0;
+      const sourceBonus = candidate.validation.evidence.some((item) => (item.source === "tiktok_shop" || item.source === "tiktok_creative_center" || item.source === "tiktok_search") && item.status === "verified") ? 6 : 0;
       const score = candidate.scorecard.total + candidate.validation.evidenceScore + sourceBonus - samplePenalty - shippingPenalty - qualityPenalty - legalPenalty;
       return {
         candidate,
@@ -4861,6 +4871,55 @@ export async function publishDropshippingSocialPost(
     return { published: false, post, guardrail, snapshot: getDropshippingCeoSnapshot() };
   }
 }
+
+export type SocialAnalyticsSnapshot = {
+  /** Stable, opaque id for one post observation (no URLs or captions).
+   * `metricool-…` (legacy, kept readable) or `social-analytics-<provider>-…`. */
+  id: string;
+  /** Analytics provider that produced the row (e.g. "metricool"). */
+  provider?: string;
+  platform: "tiktok";
+  views: number;
+  impressions: number;
+  likes: number;
+  comments: number;
+  shares: number;
+};
+
+/** @deprecated use SocialAnalyticsSnapshot */
+export type MetricoolSocialSnapshot = SocialAnalyticsSnapshot;
+
+const SNAPSHOT_PREFIXES = ["metricool-", "social-analytics-"] as const;
+const isSnapshotId = (id: string) => SNAPSHOT_PREFIXES.some((prefix) => id.startsWith(prefix));
+const SNAPSHOT_CAP = 2000;
+
+/** Read-only organic analytics snapshots (any provider). Orders, revenue and
+ * spend are not attributed by organic analytics, so they are recorded as 0 and the
+ * note says so; office audits never sum campaign metrics into revenue. Rows with
+ * an existing id are replaced (idempotent re-sync). Returns rows written. */
+export function recordSocialAnalyticsSnapshots(items: SocialAnalyticsSnapshot[], now: Date = new Date()): number {
+  loadAll();
+  const valid = items.filter((item) => isSnapshotId(item.id) && item.id.length <= 200).slice(0, 1000);
+  if (!valid.length) return 0;
+  const createdAt = now.toISOString();
+  const ids = new Set(valid.map((item) => item.id));
+  const kept = socialMetrics.filter((metric) => !ids.has(metric.id));
+  const fresh: DropshippingSocialMetric[] = valid.map((item) => {
+    const provider = (item.provider || (item.id.startsWith("metricool-") ? "metricool" : "unknown")).slice(0, 40);
+    const parsed = dropshippingSocialMetricsSchema.parse({ ...item, postId: item.id, notes: `${provider}_organic_read_only; orders/revenue/spend not attributed` });
+    const visible = parsed.views || parsed.impressions;
+    const engagementRatePercent = visible > 0 ? Number((((parsed.likes + parsed.comments + parsed.shares) / visible) * 100).toFixed(2)) : 0;
+    return { ...parsed, id: item.id, provider, createdAt, platform: "tiktok", campaignId: "", productId: "", post: null, calculated: { engagementRatePercent, clickRatePercent: 0, conversionRatePercent: 0, profitUsd: 0, roas: 0 } };
+  });
+  let snapshotsSeen = 0;
+  const bounded = [...fresh, ...kept].filter((metric) => !isSnapshotId(metric.id) || ++snapshotsSeen <= SNAPSHOT_CAP);
+  socialMetrics.splice(0, socialMetrics.length, ...bounded);
+  persistSocialMetrics();
+  return fresh.length;
+}
+
+/** @deprecated backward-compatible alias; use recordSocialAnalyticsSnapshots. */
+export const recordMetricoolSocialSnapshots = recordSocialAnalyticsSnapshots;
 
 export function recordDropshippingSocialMetrics(input: DropshippingSocialMetricsInput) {
   assertCeoDomainActive("dropshipping");

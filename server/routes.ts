@@ -70,6 +70,9 @@ import { registerKongRepairRoutes } from "./kong-repair-routes";
 import { registerKongMirrorRoutes, readKongMirrorSummarySpend } from "./kong-mirror-routes";
 import { getFactoryOfficeAdmission } from "./software-factory-office-connection";
 import { getAuthenticatedCurrentUserId } from "./user-context";
+import { CLIPPERS_OFFICE_INGEST_PATH, hasValidClippersOfficeIngestToken, ingestClippersOfficeBridge } from "./clippers-office-ingest";
+import { queueOfficeSourceDocument } from "./office-source-document-sync";
+import { registerSocialHubRoutes, startSocialHubScheduler } from "./social-hub/routes";
 import { officeRuntime } from "./office-runtime";
 import { loadOfficePullRequest } from "./office-github";
 
@@ -867,6 +870,9 @@ export async function registerRoutes(
   registerAgentCouncilRoutes(app);
   // Per-agent chat: threads, deterministic routing and hand-offs recorded as company orders. Owner-only.
   registerAgentChatRoutes(app);
+  // Social Hub (Metricool propio): owner-only; agent posts wait for approval; external posting gated by SOCIAL_HUB_PUBLISHING_ENABLED.
+  registerSocialHubRoutes(app);
+  startSocialHubScheduler();
   // Black Room team (CEO, analiticas, competencia, publicador, guiones, website). Owner-only; approvals before anything outward.
   registerBlackRoomTeamRoutes(app);
   // Chat with the CEO Black Room (owner + partners): routes requests to the team and runs them; approvals stay explicit.
@@ -3595,6 +3601,18 @@ export async function registerRoutes(
       res.json({ intakeKit: result.intakeKit });
     } catch (error: any) {
       res.status(500).json({ error: error.message || "Failed to prepare clippers intake kit" });
+    }
+  });
+
+  // Mac Clippers worker -> office bridge. Public for session auth; the bearer
+  // token is checked here and the route fails closed without it.
+  app.post(CLIPPERS_OFFICE_INGEST_PATH, (req, res) => {
+    if (!hasValidClippersOfficeIngestToken(req.get("authorization"))) return res.status(401).json({ ok: false, error: "UNAUTHORIZED" });
+    try {
+      const result = ingestClippersOfficeBridge(req.body, { owner: getSystemUserId(), queue: queueOfficeSourceDocument });
+      return res.status(result.status).json(result.body);
+    } catch {
+      return res.status(500).json({ ok: false, error: "INGEST_FAILED" });
     }
   });
 

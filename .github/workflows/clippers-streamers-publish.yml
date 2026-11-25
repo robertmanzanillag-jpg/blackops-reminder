@@ -83,7 +83,8 @@ jobs:
       - name: Install deterministic runtime dependencies
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        # The production runner imports TypeScript via tsx (a locked devDependency).
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - name: Read-only approved-hour due check
         id: due
         run: |
@@ -91,6 +92,8 @@ jobs:
           printf '%s\n' "$result"
           due="$(printf '%s' "$result" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const r=JSON.parse(s);process.stdout.write(["due","maintenance"].includes(r.status)&&Number.isSafeInteger(r.dueCount)&&Number.isSafeInteger(r.maintenanceCount)&&r.dueCount+r.maintenanceCount>0?"true":"false")})')"
           echo "run=$due" >> "$GITHUB_OUTPUT"
+          # While this opt-in is on, the raw publisher job is skipped: an idle check means nothing is published.
+          printf '%s' "$result" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const r=JSON.parse(s);if(r.status==="idle")console.log(`::warning::STREAMER_PUBLISH_STALLED reviewed-hour-window idle (${String(r.stallReason??"unknown").replace(/[^a-z_]/g,"")}; pending owner reviews: ${Number.isSafeInteger(r.pendingReviewCount)?r.pendingReviewCount:"unknown"}). The raw publisher is off while CLIPPERS_REVIEWED_HOUR_WINDOW_ENABLED=true.`)})'
       - name: Install final-file verification tools only when due
         if: steps.due.outputs.run == 'true'
         run: |
@@ -256,6 +259,7 @@ jobs:
           CLIPPERS_STREAMER_LANE_AUTOPUBLISH: ${{ vars.CLIPPERS_STREAMER_LANE_AUTOPUBLISH || 'true' }}
           # Owner override (kill switch: set the repo variable to "off" / "" -> drafts + owner approval again).
           CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE: ${{ vars.CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE || 'default' }}
+          CLIPPERS_OFFICE_SOURCES_SYNC: ${{ vars.CLIPPERS_OFFICE_SOURCES_SYNC || 'true' }}
           CLIPPERS_STREAMER_GROWTH_INTERVAL_HOURS: ${{ vars.CLIPPERS_STREAMER_GROWTH_INTERVAL_HOURS || '6' }}
           EVENT: ${{ github.event_name }}
         run: |
@@ -434,6 +438,7 @@ jobs:
           CLIPPERS_STREAMER_LANE_AUTOPUBLISH: ${{ vars.CLIPPERS_STREAMER_LANE_AUTOPUBLISH || 'true' }}
           # Owner override (kill switch: set the repo variable to "off" / "" -> drafts + owner approval again).
           CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE: ${{ vars.CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE || 'default' }}
+          CLIPPERS_OFFICE_SOURCES_SYNC: ${{ vars.CLIPPERS_OFFICE_SOURCES_SYNC || 'true' }}
           CLIPPERS_STREAMER_GROWTH_INTERVAL_HOURS: ${{ vars.CLIPPERS_STREAMER_GROWTH_INTERVAL_HOURS || '6' }}
           EVENT: ${{ github.event_name }}
         run: |
@@ -513,4 +518,5 @@ jobs:
           CLIPPERS_STREAMER_LANES_ENABLED: 'true'
           # Owner override (kill switch: set the repo variable to "off" / "" -> drafts + owner approval again).
           CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE: ${{ vars.CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE || 'default' }}
+          CLIPPERS_OFFICE_SOURCES_SYNC: ${{ vars.CLIPPERS_OFFICE_SOURCES_SYNC || 'true' }}
         run: node --import tsx script/clippers-streamer-cloud-worker.mjs --growth-only
