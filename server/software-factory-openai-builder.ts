@@ -1,3 +1,4 @@
+import { FACTORY_OPENAI_REQUEST_REJECTED_PATTERN } from "./factory-api-cache-usage";
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { FactoryBuilderDependencies, FactoryPatchDiagnostic } from "./software-factory-builder";
@@ -145,7 +146,7 @@ export function createOpenAiFactoryPatchGenerator(options: {
     });
     // The existing builder checks/apply/tests the exact returned diff. Failed
     // terminal calls settle known usage; ambiguous calls keep its reservation.
-    if (result.status === "unknown") throw new Error("FACTORY_MODEL_EXECUTION_UNCONFIRMED");
+    if (result.status === "unknown") { const sub = /^FACTORY_[A-Z]+_EXECUTION_UNCONFIRMED:([A-Z_]{2,40})$/.exec(result.reason)?.[1]; throw new Error(`FACTORY_MODEL_EXECUTION_UNCONFIRMED${sub ? `:${sub}` : ""}`); }
     // Model text may omit its final line delimiter. Add only that delimiter;
     // never trim hunk whitespace, unwrap commentary, or repair truncated hunks.
     // The strict downstream parser still validates the entire resulting patch.
@@ -164,11 +165,13 @@ export function createOpenAiFactoryPatchGenerator(options: {
         // price profile, e.g. FACTORY_API_PRICING_CONFIG missing cache rates.
         result.status === "blocked" && (reason === "FACTORY_OPENAI_CACHE_PRICING_REQUIRED" || reason === "FACTORY_OPENAI_PRICING_EXPIRED") ? "PROVIDER_PRICING_UNVERIFIED" :
         result.status === "blocked" ? (BLOCKED_DIAGNOSTICS[reason] ?? "PROVIDER_BLOCKED") : "PROVIDER_FAILED";
-      const cause = result.status === "blocked" && typeof result.cause === "string" && /^(?:FACTORY|CREDIT)_[A-Z0-9_]{2,80}$/.test(result.cause) ? result.cause : undefined;
+      const cause = result.status === "blocked" && typeof result.cause === "string" && (/^(?:FACTORY|CREDIT)_[A-Z0-9_]{2,80}$/.test(result.cause) || FACTORY_OPENAI_REQUEST_REJECTED_PATTERN.test(result.cause)) ? result.cause : undefined;
       return { patch: "", costCents: result.costCents, diagnostic, ...(cause ? { cause } : {}) };
     }
     const text = result.text;
-    const patch = patchMode === "exactSourceEdits" ? exactSourcePatch(contents,text,reason=>{diagnostic=reason;return "";},options.requireTestEdit===true) : patchMode === "plainTextEdits" ? plainTextPatch(contents[0].text, text, reason => { diagnostic = reason; return ""; }) : text && !text.endsWith("\n") ? `${text}\n` : text;
+    let patch: string;
+    try { patch = patchMode === "exactSourceEdits" ? exactSourcePatch(contents,text,reason=>{diagnostic=reason;return "";},options.requireTestEdit===true) : patchMode === "plainTextEdits" ? plainTextPatch(contents[0].text, text, reason => { diagnostic = reason; return ""; }) : text && !text.endsWith("\n") ? `${text}\n` : text; }
+    catch { throw new Error("FACTORY_MODEL_PATCH_PARSE_FAILED"); }
     return { patch, costCents: result.costCents, ...(!patch ? { diagnostic: diagnostic ?? "EMPTY_PATCH" as const } : {}) };
   };
 }

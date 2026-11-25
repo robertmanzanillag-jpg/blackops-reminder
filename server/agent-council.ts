@@ -1,6 +1,7 @@
 import { ceoFocusIntegrations } from "./ceo-domain-policy";
 import { advanceKongCareers, isKongCompanyAgent, isKongSnapshotAgent, type KongCompanyObservation } from "./kong-company";
 import { parseInternalWork } from "./office-internal-work";
+import { createDeskWorkRunner, parseDeskWork, readDeskSources } from "./office-desk-work";
 import {parseRoleAcademy} from "./office-role-academy";
 import {parseCapabilityTraining} from "./office-capability-training";
 import {parseRoleWork} from "./office-role-work";
@@ -8,7 +9,7 @@ import { roleWorkActivityView } from "../shared/office-role-work-activity";
 import { FACTORY_AGENT_NAMES, factoryAgentsView, isFactoryAgentId, parseFactoryCareerLedger } from "../shared/factory-office-agents";
 import { CLIPPERS_AGENT_NAMES } from "../shared/clippers-office-agents";
 import { parseSelfHealState, selfHealOfficeView } from "./office-self-heal";
-import { creditPacerView, parseCreditPacerState } from "./credit-pacer";
+import { creditPacerView, parseCreditPacerState, taskEfficiency } from "./credit-pacer";
 import { getSystemUserId } from "./user-context";
 import { createChatOrder } from "../shared/agent-chat-routing";
 import type { OfficeKongAuditResult } from "./office-kong";
@@ -97,7 +98,7 @@ import {
 } from "@shared/agent-company";
 import { advanceBlackRoomAcademy, scheduleBlackRoomAcademy, BLACKROOM_ACADEMY_ROLES } from "@shared/blackroom-academy";
 import { applyVitality, closeStaleVitalityFlags, deriveVitalityFlagProposals, publicCareerVitality, vitalityView } from "@shared/agent-vitality";
-import { clippersAcademyLessons, deriveSelfImprovementProposals, learnClippersLessons, pipelineHolds, roleWorkVitalityEvidence, stampSelfImprovementCooldowns, streamerVitalityEvidence } from "@shared/agent-self-improvement";
+import { applyOutcomeLessons, collectOutcomeSamples, type CostTrend, clippersAcademyLessons, deriveSelfImprovementProposals, learnClippersLessons, pipelineHolds, roleWorkVitalityEvidence, stampSelfImprovementCooldowns, streamerVitalityEvidence } from "@shared/agent-self-improvement";
 import type { BlackRoomTeamLessonRule } from "@shared/blackroom-team";
 import { blackRoomCurriculumModules } from "./office-role-blackroom-curricula";
 
@@ -327,6 +328,8 @@ function advanceCompanyCycle(
   const clippersLessons = clippersAcademyLessons(vitalityInput.streamerState);
   company = learnClippersLessons(company, clippersLessons, now);
   const execution = state.officeExecution;
+  // Generic outcome-learning loop: every agent with recorded jobs learns from its own outcomes ($0).
+  company = applyOutcomeLessons(company, collectOutcomeSamples({ roleWorkJobs, internalWorkJobs: execution?.internalWork?.jobs, deskWorkJobs: execution?.deskWork?.jobs, factoryLedger: execution?.factoryCareers }), now, outcomeCostTrends(execution?.creditPacer, now));
   const holds: Record<string, string> = {
     ...pipelineHolds({ now, roleWorkJobs, internalWorkJobs: execution?.internalWork?.jobs, seats: execution?.roles?.roles as Record<string, { status?: string }> | undefined,
       factoryLedger: execution?.factoryCareers, streamerState: vitalityInput.streamerState, streamerRead: vitalityInput.streamerRead, scoutLastRunAt: state.scout.lastRunAt, scoutError: state.scout.error,
@@ -398,6 +401,15 @@ function parseDurableCouncilState(raw: string | null, owner: string): CouncilSta
     parseFactoryCareerLedger(value.officeExecution.factoryCareers);
     parseSelfHealState(value.officeExecution.selfHeal,owner);
     parseCreditPacerState(value.officeExecution.creditPacer);
+    // Desk work is an advisory journal: a malformed one is dropped, never allowed to brick the cycle.
+    if (value.officeExecution.deskWork !== undefined) {
+      try { parseDeskWork(value.officeExecution.deskWork); }
+      catch (error) {
+        console.warn("[agent-council] dropping invalid desk work journal:", error instanceof Error ? error.message : error);
+        delete value.officeExecution.deskWork;
+        raw = JSON.stringify(value);
+      }
+    }
   }
   return parseCouncilState(raw);
 }
@@ -1422,6 +1434,7 @@ export async function startAgentCouncilScheduler(env: NodeJS.ProcessEnv = proces
       setTimeout(upkeep, 60_000).unref?.();
       setInterval(upkeep, KONG_UPKEEP_INTERVAL_MS).unref?.();
     }
+    startDeskWork(getAgentCouncil());
     return;
   }
   setAgentCouncilUser(getSystemUserId());
@@ -1433,6 +1446,32 @@ export async function startAgentCouncilScheduler(env: NodeJS.ProcessEnv = proces
   };
   setTimeout(tick, 60_000).unref?.();
   setInterval(tick, COUNCIL_CYCLE_MS).unref?.();
+  startDeskWork(instance);
+}
+
+/**
+ * Daily recorded desk review for the Black Room team and KONG desks ($0, deterministic, review only).
+ * Needs shared durable storage (AGENT_COUNCIL_STORAGE=postgres); without it nothing is recorded.
+ * Disable with OFFICE_DESK_WORK_ENABLED=false.
+ */
+function startDeskWork(instance: ReturnType<typeof getAgentCouncil>, env: NodeJS.ProcessEnv = process.env) {
+  if (String(env.OFFICE_DESK_WORK_ENABLED || "").trim().toLowerCase() === "false") return;
+  const runner = createDeskWorkRunner({ council: instance, readSources: () => readDeskSources(() => instance.load()) });
+  let warned = false;
+  const run = () => { runner.tick().catch((error) => { if (!warned) { warned = true; console.warn("[agent-council] desk work unavailable:", error instanceof Error ? error.message : error); } }); };
+  setTimeout(run, 3 * 60_000).unref?.();
+  setInterval(run, COUNCIL_CYCLE_MS).unref?.();
 }
 
 export { emptyCouncilState };
+
+/** Cost trend per task type, only when exactly one pacer ledger measured it (ambiguity = no lesson). */
+function outcomeCostTrends(pacer: unknown, now: number): CostTrend[] {
+  try {
+    const parsed = parseCreditPacerState(pacer);
+    const today = new Date(now).toISOString().slice(0, 10);
+    const rows = Object.values(parsed.ledgers).flatMap(ledger => taskEfficiency(ledger, today));
+    return rows.filter(row => rows.filter(other => other.taskType === row.taskType).length === 1)
+      .map(row => ({ taskType: row.taskType, avgMicroUsd: row.avgMicroUsd, previousAvgMicroUsd: row.previousAvgMicroUsd }));
+  } catch { return []; }
+}

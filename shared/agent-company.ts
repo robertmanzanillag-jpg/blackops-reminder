@@ -39,6 +39,8 @@ export type AgentCareer = {
   qualitySignalIds?: string[];
   /** Cadence-based vida clock (shared/agent-vitality.ts). Absent until the first vitality tick. */
   vitality?: import("./agent-vitality").CareerVitality;
+  /** Deterministic lessons from this agent's own measured job outcomes (shared/agent-self-improvement.ts). */
+  learning?: import("./agent-self-improvement").AgentLearning;
 };
 
 export type SkillSource = "academia" | "orden" | "leccion";
@@ -185,6 +187,8 @@ export type SelfHealOrderMarker = {
   role: string; code: string; recordId: string; prNumber?: number;
   /** KNOWN_TEST_FAILURE only: the allowlisted test file; must hash to recordId. */
   testPath?: string;
+  /** app-qa APP_QA_* only: the page/route App QA reported; must hash (with code) to recordId. */
+  qaRoute?: string;
   chain?: { status: string; readyToMerge: boolean; updatedAt: string; finding: Record<string, string>; failedReason?: string; prClosedAt?: string;
     factory?: Record<string, unknown>; preMerge?: Record<string, unknown>; postMerge?: Record<string, unknown> };
 };
