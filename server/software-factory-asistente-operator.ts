@@ -13,7 +13,8 @@ import type { FactoryJobInput } from "./software-factory-store";
 import { configuredSoftwareFactoryStore } from "./software-factory-store-provider";
 import { loadSharedCreditRuntime } from "./shared-openai-credit-runtime";
 import { getCouncilStore } from "./agent-council-store";
-import { companyOrderJob, createCompanyOrderDiscovery, ASISTENTE_REPOSITORY } from "./software-factory-company";
+import { companyOrderJob, createCompanyOrderDiscovery, classifyCompanyOrderAdmission, ASISTENTE_REPOSITORY } from "./software-factory-company";
+import { companyOrderRetryAttempt, isZeroCostInfrastructureChain } from "./software-factory-order-retry";
 import { createFactoryCompanyOrderScheduler } from "./software-factory-company-scheduler";
 import { createTrustedFactoryProposalWorkerOptions } from "./software-factory-runtime";
 import { createAsistenteFactoryBuild } from "./software-factory-asistente-build";
@@ -91,7 +92,9 @@ export function countAutoAdmissionsToday(jobs: readonly FactoryJob[], now: Date,
     if (!Array.isArray(jobs) || (jobs.length >= listLimit && jobs.every(job => Date.parse(job.createdAt) >= since))) throw Error("FACTORY_AUTO_ADMISSION_COUNT_UNVERIFIED");
     return jobs.filter(job => {
         const source = job.payload?.companyOrder as { orderId?: unknown; revision?: unknown } | undefined;
-        return job.ownerKey === ownerKey && job.kind === "discover" && Date.parse(job.createdAt) >= since && typeof source?.orderId === "string" && typeof source.revision === "string" && !isMapped(source.orderId, source.revision);
+        return job.ownerKey === ownerKey && job.kind === "discover" && Date.parse(job.createdAt) >= since && typeof source?.orderId === "string" && typeof source.revision === "string" && !isMapped(source.orderId, source.revision)
+            // A zero-cost infrastructure stop never reached a provider (#550): it does not consume autoAdmit.maxPerDay.
+            && !isZeroCostInfrastructureChain(jobs, job);
     }).length;
 }
 /** Admission-side variant: an unprovable count defers admission (no hold). */
@@ -178,7 +181,15 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     /** System self-heal orders need autoAdmit.systemOrders and an exact template match; owner orders are unchanged. */
     const autoEligible = (order: CompanyOrder) => !!auto && !config.orders.some(m => m.id === order.id) && Date.parse(order.createdAt) >= auto.since &&
         (isSelfHealOrder(order) ? auto.systemOrders && isValidSelfHealOrder(order) : true);
-    const resolve = async (order: CompanyOrder) => { const p = await project(), input = companyOrderJob(order, p, config.reservations.discover), revision = (input.payload!.companyOrder as {
+    /** Infrastructure retry index the factory may admit now: only when the API
+     * readiness check passes; otherwise the latest admitted attempt (idempotent). */
+    const apiReady = async () => { const read = (store as { apiBudgetStatus?: (o: string) => Promise<{ paidAdmissionReady?: boolean }> }).apiBudgetStatus; if (typeof read !== "function") return false; try { return (await read.call(store, owner)).paidAdmissionReady === true; } catch { return false; } };
+    const retryIndex = async (order: CompanyOrder, jobs?: readonly FactoryJob[]) => { const p = await project(), base = companyOrderJob(order, p, config.reservations.discover), revision = (base.payload!.companyOrder as { revision: string }).revision;
+        const list = jobs ?? await store.list(owner), next = companyOrderRetryAttempt(list, ownerKey, order.id, revision);
+        if (next === 0) return 0; const admitted = list.some(j => j.ownerKey === ownerKey && j.kind === "discover" && j.key === companyOrderJob(order, p, 1, next).key);
+        return admitted || await apiReady() ? next : next - 1; };
+    const retries = new Map<string, number>();
+    const resolve = async (order: CompanyOrder, retry = 0) => { const p = await project(), input = companyOrderJob(order, p, config.reservations.discover, retry), revision = (input.payload!.companyOrder as {
         revision: string;
     }).revision; const mapping = config.orders.find(m => m.id === order.id && m.revision === revision); if (mapping)
         return { input, revision, mapping }; if (autoEligible(order))
@@ -207,7 +218,10 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         const order = source?.orderId ? await readMainOrder(owner, source.orderId) : undefined;
         if (!order)
             throw Error("FACTORY_OPERATOR_ORDER_REQUIRED");
-        const resolved = await resolve(order), expected = resolved.input;
+        const requestedRetry = (source as { retry?: unknown }).retry ?? 0;
+        if (requestedRetry !== 0 && requestedRetry !== await retryIndex(order))
+            throw Error("FACTORY_OPERATOR_ADMISSION_MISMATCH");
+        const resolved = await resolve(order, requestedRetry as number), expected = resolved.input;
         if (hash(input) !== hash(expected))
             throw Error("FACTORY_OPERATOR_ADMISSION_MISMATCH");
         const state = await store.status(owner);
@@ -306,24 +320,35 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             return { kind: selected.kind, regressionScenarioId: COMPANY_ORDER_CHECKS_ID, sourcePaths: selected.paths, costCents: selected.costCents, ...(selected.modelProvider ? { modelProvider: selected.modelProvider } : {}) };
         } if (baseSha !== mapping.baseSha)
             throw Error("FACTORY_OPERATOR_ACCEPTANCE_BASE_CHANGED"); return { kind: mapping.kind, regressionScenarioId: mapping.scenarioId, sourcePaths: [...mapping.paths] }; } });
-    const schedule = createFactoryCompanyOrderScheduler({ owner, project, readOrders: async () => { const rows = await orders(), jobs = await store.list(owner), at = now(); if (countDraftPullRequestsTodaySafe(jobs, at, ownerKey) >= config.maxDraftPullRequestsPerDay) return [];
+    /** Safe schedule summary: decision codes and counts only (no ids, text or amounts). */
+    const logSchedule = (rows: readonly CompanyOrder[], decide: (order: CompanyOrder) => string) => { const reasons: Record<string, number> = {};
+        for (const order of rows) { if (order.doneAt) continue; const code = decide(order); reasons[code] = (reasons[code] ?? 0) + 1; }
+        deps.log?.(`Factory schedule: ${JSON.stringify({ open: Object.values(reasons).reduce((a, b) => a + b, 0), reasons })}`); };
+    const ineligibleCode = (order: CompanyOrder) => { const c = classifyCompanyOrderAdmission(order, undefined); return c === "self_heal_order" || c === "auto_admit_disabled" ? "ineligible" : c; };
+    const schedule = createFactoryCompanyOrderScheduler({ owner, project, readOrders: async () => { const rows = await orders(), jobs = await store.list(owner), at = now();
+            if (countDraftPullRequestsTodaySafe(jobs, at, ownerKey) >= config.maxDraftPullRequestsPerDay) { logSchedule(rows, () => "draft_pr_cap"); return []; }
             // Daily credit pace reached: no new admission today (already admitted jobs continue).
-            if (!(await paceAdmits())) return [];
+            if (!(await paceAdmits())) { logSchedule(rows, () => "daily_credit_pace"); return []; }
+            retries.clear();
+            for (const order of rows) { try { const n = await retryIndex(order, jobs); if (n) retries.set(order.id, n); } catch { /* ineligible */ } }
             const explicit = rows.filter(o => config.orders.some(m => m.id === o.id)).sort(newestFirst);
-            if (!auto) return explicit;
+            if (!auto) { logSchedule(rows, o => explicit.includes(o) ? "mapped" : "auto_admit_disabled"); return explicit; }
             let admittedToday: number;
             try { admittedToday = countAutoAdmissionsToday(jobs, at, ownerKey, isMapped); } catch { admittedToday = Number.POSITIVE_INFINITY; }
-            const p = await project(), automatic: CompanyOrder[] = [];
+            const p = await project(), automatic: CompanyOrder[] = [], decided = new Map<string, string>();
             for (const order of rows.filter(autoEligible).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id))) {
                 let input: FactoryJobInput;
-                try { input = companyOrderJob(order, p, config.reservations.discover); } catch { continue; } // Ineligible (Kong, closed, too long, no engineering assignee).
+                try { input = companyOrderJob(order, p, config.reservations.discover, retries.get(order.id) ?? 0); } catch { decided.set(order.id, ineligibleCode(order)); continue; } // Ineligible (Kong, closed, too long, no engineering assignee).
                 // Recent admissions stay visible so a pending one stops the scan;
                 // older settled admissions are history and never re-admitted.
-                if (jobs.some(j => j.ownerKey === ownerKey && j.kind === "discover" && j.key === input.key)) { automatic.push(order); continue; }
-                if (await settledAdmission(input.key)) continue;
-                if (admittedToday < auto.maxPerDay) automatic.push(order);
+                if (jobs.some(j => j.ownerKey === ownerKey && j.kind === "discover" && j.key === input.key)) { automatic.push(order); decided.set(order.id, "already_admitted"); continue; }
+                if (await settledAdmission(input.key)) { decided.set(order.id, "settled"); continue; }
+                if (admittedToday < auto.maxPerDay) { automatic.push(order); decided.set(order.id, retries.get(order.id) ? "retry_eligible" : "admissible"); }
+                else decided.set(order.id, "daily_auto_admission_limit");
             }
-            return [...explicit, ...automatic]; }, ordering: "as-read", ledger: credits.ledger, reservationCents: config.reservations.discover, admit: admitWithinCredits });
+            logSchedule(rows, o => explicit.includes(o) ? "mapped" : decided.get(o.id) ?? (Date.parse(o.createdAt) < auto.since ? "before_since"
+                : isSelfHealOrder(o) && !auto.systemOrders ? "not_system_allowed" : isSelfHealOrder(o) ? "invalid_self_heal" : "not_eligible"));
+            return [...explicit, ...automatic]; }, ordering: "as-read", retryFor: order => retries.get(order.id) ?? 0, ledger: credits.ledger, reservationCents: config.reservations.discover, admit: admitWithinCredits });
     // Reconciliation sweep over verified, recorded draft PRs: crash-safe because
     // every (factory job, head) maps to one permanent office idempotency key.
     const reviewSweep = deps.enqueueOfficeReview ? createFactoryOfficeReviewSweep({ owner, maxPerDay: config.maxDraftPullRequestsPerDay, enqueue: deps.enqueueOfficeReview,
