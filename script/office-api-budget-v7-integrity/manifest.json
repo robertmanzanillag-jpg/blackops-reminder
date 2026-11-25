@@ -87,7 +87,7 @@
     },
     {
       "path": "server/shared-openai-credit-ledger.ts",
-      "sha256": "7358a04214feb25b01b6fe8753864493b9fd0e95004d62e23b6d8e0094196f43"
+      "sha256": "62d88e96520ed83ee49877b4e41c9fce52ae08ebbb452dfb2f7328812ff72ca1"
     },
     {
       "path": "server/shared-openai-credit-runtime.ts",
@@ -107,7 +107,7 @@
     },
     {
       "path": "server/software-factory-asistente-operator.ts",
-      "sha256": "3a2339bd9f7e59d525a3cc1574269a95d0538e9d9e477c12cca7c7b445a61e1b"
+      "sha256": "95f77205fbcca3f3765f7b6fd043734230bf647fa69f5a865a247b47aa93760a"
     },
     {
       "path": "server/software-factory-asistente-review.ts",
@@ -115,11 +115,11 @@
     },
     {
       "path": "server/software-factory-company-auto.ts",
-      "sha256": "627f86f2c6649ab539acf0c7a8b2edd59d1203dd094de6d8c99e7ccadc36bcaa"
+      "sha256": "9c134480af7081f04fbadc0300e1690a3de99bd96ec3c08969d97ad09261c327"
     },
     {
       "path": "server/software-factory-model-routes.ts",
-      "sha256": "a3bac866195f6772dac36a1148727cd848b8d27c7fa6639de1403443a31b21f3"
+      "sha256": "3cffad5e95efadf5114525641d1c011da07ad94d4fdb3701e83061ba57e36821"
     },
     {
       "path": "server/software-factory-object-store.ts",
@@ -127,7 +127,7 @@
     },
     {
       "path": "server/software-factory-openai-builder.ts",
-      "sha256": "3b27afeb6e30a5d87a2a7d1645f060574f1bde76c92e8195105d1cf924529259"
+      "sha256": "824d91bf2adef5cc466ce53470099dba44e90314de51e31e214711e129ef7d08"
     },
     {
       "path": "server/software-factory-openai-count.ts",
@@ -139,7 +139,7 @@
     },
     {
       "path": "server/software-factory-openai.ts",
-      "sha256": "dd91bf77ae213bc91949e3c6c37841f9152a4081396ef4c8c306cb2f21d88bb4"
+      "sha256": "fe82a0c3f67ce08b010dee396bee409276394f82034a907b0ae80f4d4422b64c"
     },
     {
       "path": "server/software-factory-pilot-review.ts",
