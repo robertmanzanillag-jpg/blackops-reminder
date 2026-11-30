@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, clipsOnDay, describeBadReply, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, clipsOnDay, describeBadReply, withHttpInput, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -35,4 +35,12 @@ test("cloud clips report status, path and content-type for a non-JSON reply", ()
   assert.match(html, /SOCIAL_HUB_URL/);
   const moved = describeBadReply("GET", "/social-hub-agent/accounts", { status: 301, headers: h({ location: "https://www.example.com/x" }) }, "");
   assert.match(moved, /301 content-type=\(none\) location=https:\/\/www\.example\.com\/x/);
+});
+
+test("cloud clips read huge sets over HTTP with Range seeks instead of a full download", () => {
+  const args = withHttpInput(["-y", "-ss", "120", "-i", "set.mp4", "-t", "30", "out.mp4"], "https://hub/x/sets/abc", "tok");
+  assert.deepEqual(args.slice(0, 3), ["-y", "-ss", "120"]);
+  assert.ok(args.includes("https://hub/x/sets/abc") && !args.includes("set.mp4"));
+  assert.ok(args.includes("Authorization: Bearer tok\r\n"));
+  assert.deepEqual(args.slice(-3), ["-t", "30", "out.mp4"]);
 });

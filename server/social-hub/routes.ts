@@ -8,7 +8,7 @@ import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredenti
 import { publishingCapability } from "../social-publishing/provider";
 import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
-import { classifyDriveSetsError, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
+import { classifyDriveSetsError, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
 
 let hub: SocialHub | undefined;
@@ -224,11 +224,16 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   const driveErr = (res: Response, e: unknown) => { const c = classifyDriveSetsError(e); console.warn(`[social-hub] drive/sets ${c.code}: ${c.error}${c.upstream ? ` (${c.upstream})` : ""}`); res.status(c.status).json({ ...c, folderId: setsFolderId() }); };
   app.get("/social-hub-agent/drive/sets", async (req, res) => {
     if (!agentAuth(req, res)) return;
-    try { res.json(await listSetVideos()); } catch (e) { driveErr(res, e); }
+    try {
+      const sets = await listSetVideos();
+      res.setHeader("X-Drive-Folder", setsFolderId());
+      res.setHeader("X-Drive-Account", await driveAccountEmail());
+      res.json(sets);
+    } catch (e) { driveErr(res, e); }
   });
   app.get("/social-hub-agent/drive/sets/:id", async (req, res) => {
     if (!agentAuth(req, res)) return;
-    try { await streamSetVideo(req.params.id, res); } catch (e) { if (!res.headersSent) driveErr(res, e); else res.destroy(); }
+    try { await streamSetVideo(req.params.id, res, req.headers.range); } catch (e) { if (!res.headersSent) driveErr(res, e); else res.destroy(); }
   });
   app.post("/social-hub-agent/drive/sets/:id/trash", async (req, res) => {
     if (!agentAuth(req, res)) return;
