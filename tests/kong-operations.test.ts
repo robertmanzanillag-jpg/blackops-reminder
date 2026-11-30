@@ -393,3 +393,20 @@ test("repeated fresh metric reads never award company points, battery or complet
   assert.equal(company.careers["kong-metrics"].battery, 80);
   assert.equal(company.careers["kong-metrics"].cyclesWorking, 0);
 });
+
+test("Metricas KONG shows measured analytics posts (published by Codex) instead of 'Sin publicaciones confirmadas'", async () => {
+  const { recordObservedAnalytics, OBSERVED_MAX_AGE_MS } = await import("../shared/kong-operations");
+  const post = { network: "tiktok", postId: "7311", publishedAt: at(NOW - 60 * MIN), views: 950, likes: 41, comments: 3, shares: 5, hook: "We said one more song", format: "stock_broll", language: "en" };
+  const bad = { ...post, postId: "x y" };
+  const leaky = { ...post, postId: "7312", hook: "llama al +58 412 555 1234" };
+  const brief = { generatedAt: at(NOW), totals: { posts: 1, views: 950, medianViews: 950 }, recommendations: { hour: "18" }, ideas: ["Variante del hook"], heldReasons: ["SMALL_SAMPLE"] };
+  const state = recordObservedAnalytics(emptyKongOperations(), { posts: [post, bad, leaky], brief }, NOW);
+  assert.equal(state.observed?.posts.length, 1);
+  assert.equal(state.publications.length, 0, "analytics never become office publications");
+  const status = kongOperationsStatus(state, NOW + MIN)["kong-metrics"];
+  assert.equal(status.state, "checking");
+  assert.match(status.label, /^1 publicaciones de KONG medidas/);
+  assert.equal(kongOperationsStatus(state, NOW + OBSERVED_MAX_AGE_MS + MIN)["kong-metrics"].state, "needs-setup", "stale analytics do not look healthy");
+  assert.deepEqual(parseKongOperations(JSON.parse(JSON.stringify(state))).observed, state.observed);
+  assert.throws(() => recordObservedAnalytics(emptyKongOperations(), { posts: "nope" }, NOW), KongOpsError);
+});
