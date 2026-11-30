@@ -2896,14 +2896,20 @@ function productApprovals(input: DropshippingProductResearchInput, status: Drops
   return approvals;
 }
 
-export function researchDropshippingProduct(input: DropshippingProductResearchInput) {
-  assertCeoDomainActive("dropshipping");
-  loadProducts();
+/** Pure product-research evaluation (economics, scorecard, subagent reviews, status). No IO. */
+export function evaluateDropshippingProductResearch(input: DropshippingProductResearchInput) {
   const parsed = dropshippingProductResearchSchema.parse(input);
   const economics = calculateProductEconomics(parsed);
   const scorecard = buildProductScorecard(parsed, economics);
   const subagentReviews = buildProductSubagentReviews(parsed, economics, scorecard);
   const status = deriveProductStatus(parsed, economics, scorecard, subagentReviews);
+  return { parsed, economics, scorecard, subagentReviews, status };
+}
+
+export function researchDropshippingProduct(input: DropshippingProductResearchInput) {
+  assertCeoDomainActive("dropshipping");
+  loadProducts();
+  const { parsed, economics, scorecard, subagentReviews, status } = evaluateDropshippingProductResearch(input);
   const now = new Date().toISOString();
   const product: DropshippingProduct = {
     ...parsed,
@@ -2928,9 +2934,8 @@ export function researchDropshippingProduct(input: DropshippingProductResearchIn
   return { product, snapshot: getDropshippingCeoSnapshot() };
 }
 
-export function reviewDropshippingSupplier(input: DropshippingSupplierReviewInput) {
-  assertCeoDomainActive("dropshipping");
-  loadSuppliers();
+/** Pure supplier-review evaluation (score, status, risk flags). No IO. */
+export function evaluateDropshippingSupplier(input: DropshippingSupplierReviewInput) {
   const parsed = dropshippingSupplierReviewSchema.parse(input);
   const riskFlags = [
     parsed.rating < 4 && "rating menor a 4",
@@ -2949,7 +2954,14 @@ export function reviewDropshippingSupplier(input: DropshippingSupplierReviewInpu
     (parsed.hasTracking ? 10 : 0) +
     (parsed.hasReturns ? 5 : 0) +
     (parsed.hasMultipleSuppliers ? 5 : 0);
-  const status = score >= 75 && riskFlags.length <= 2 ? "approved_candidate" : score >= 50 ? "needs_backup_supplier" : "blocked";
+  const status: DropshippingSupplierReview["status"] = score >= 75 && riskFlags.length <= 2 ? "approved_candidate" : score >= 50 ? "needs_backup_supplier" : "blocked";
+  return { parsed, score, riskFlags, status };
+}
+
+export function reviewDropshippingSupplier(input: DropshippingSupplierReviewInput) {
+  assertCeoDomainActive("dropshipping");
+  loadSuppliers();
+  const { parsed, score, riskFlags, status } = evaluateDropshippingSupplier(input);
   const now = new Date().toISOString();
   const review: DropshippingSupplierReview = {
     ...parsed,
@@ -6770,6 +6782,66 @@ export async function sendDropshippingDailyReport(userId: string, cadence: "morn
     reason: sent ? "Reporte enviado por Telegram." : "Telegram rechazo el envio.",
     snapshot: getDropshippingCeoSnapshot(),
   };
+}
+
+/**
+ * Continuous hot-products loop (server/dropshipping-hot-products.ts): upsert research rows under stable
+ * ids through the same product-research / supplier-review logic. Research only: never orders, lists,
+ * publishes or spends; launch and spend approvals are not touched. Rows previously written by the loop
+ * that left the rolling list are removed (`retireIds`).
+ */
+export function upsertDropshippingHotProductResearch(input: {
+  items: Array<{ id: string; product: DropshippingProductResearchInput; supplier: DropshippingSupplierReviewInput }>;
+  retireIds?: string[];
+  now?: Date;
+}) {
+  assertCeoDomainActive("dropshipping");
+  loadProducts();
+  loadSuppliers();
+  const at = (input.now ?? new Date()).toISOString();
+  const ids = new Set(input.items.map((item) => item.id));
+  const retire = new Set((input.retireIds ?? []).filter((id) => !ids.has(id)));
+  const productIds = new Set([...ids, ...retire].map((id) => `hot-product-${id}`));
+  const supplierIds = new Set([...ids, ...retire].map((id) => `hot-supplier-${id}`));
+  const out: Array<{ id: string; productStatus: DropshippingProduct["status"]; supplierStatus: DropshippingSupplierReview["status"]; supplierScore: number }> = [];
+  const nextProducts: DropshippingProduct[] = [];
+  const nextSuppliers: DropshippingSupplierReview[] = [];
+  for (const item of input.items) {
+    const evaluated = evaluateDropshippingProductResearch(item.product);
+    const previous = products.find((p) => p.id === `hot-product-${item.id}`);
+    nextProducts.push({
+      ...evaluated.parsed,
+      id: `hot-product-${item.id}`,
+      createdAt: previous?.createdAt ?? at,
+      updatedAt: at,
+      status: evaluated.status,
+      economics: evaluated.economics,
+      scorecard: evaluated.scorecard,
+      subagentReviews: evaluated.subagentReviews,
+      requiredApprovals: productApprovals(evaluated.parsed, evaluated.status),
+      nextActions: ["investigacion continua (hot products); no comprar, listar ni gastar sin aprobacion"],
+    });
+    const supplier = evaluateDropshippingSupplier(item.supplier);
+    const previousSupplier = suppliers.find((s) => s.id === `hot-supplier-${item.id}`);
+    nextSuppliers.push({
+      ...supplier.parsed,
+      id: `hot-supplier-${item.id}`,
+      createdAt: previousSupplier?.createdAt ?? at,
+      updatedAt: at,
+      status: supplier.status,
+      score: supplier.score,
+      riskFlags: supplier.riskFlags,
+      nextActions: ["verificar proveedor y bodega US antes de cualquier muestra", "no contactar ni ordenar sin aprobacion"],
+    });
+    out.push({ id: item.id, productStatus: evaluated.status, supplierStatus: supplier.status, supplierScore: supplier.score });
+  }
+  const keptProducts = products.filter((p) => !productIds.has(p.id));
+  products.splice(0, products.length, ...nextProducts, ...keptProducts);
+  const keptSuppliers = suppliers.filter((s) => !supplierIds.has(s.id));
+  suppliers.splice(0, suppliers.length, ...nextSuppliers, ...keptSuppliers);
+  persistProducts();
+  persistSuppliers();
+  return { items: out, products: products.map((p) => ({ id: p.id, updatedAt: p.updatedAt, status: p.status })), suppliers: suppliers.map((s) => ({ id: s.id, updatedAt: s.updatedAt, status: s.status, score: s.score })) };
 }
 
 export function setDropshippingProductsPathForTests(value: string | null) {
