@@ -173,6 +173,24 @@ jobs:
           # 15 minutes: the worker's own 13-minute budget, then SIGTERM for bounded settlement.
           timeout --signal=TERM --kill-after=3m 15m node --import tsx script/office-worker-once.ts
 
+      - name: Dropshipping hot products (daily, research only)
+        # TikTok Shop hot-products loop for the Dropshipping role: once per UTC day, deterministic ranking of
+        # public trend signals + reviewed seed (estimates), written to office_source_documents through the
+        # engine's server-side logic. Never buys, lists, publishes or spends; failures never fail the office.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+          OPENAI_API_KEY: ${{ secrets.OFFICE_OPENAI_API_KEY }}
+          DROPSHIPPING_HOT_SUMMARY_ENABLED: ${{ vars.DROPSHIPPING_HOT_SUMMARY_ENABLED || 'true' }}
+          DROPSHIPPING_HOT_PRODUCTS_ENABLED: ${{ vars.DROPSHIPPING_HOT_PRODUCTS_ENABLED || 'true' }}
+        run: |
+          if [ "$DROPSHIPPING_HOT_PRODUCTS_ENABLED" != "true" ] || [ ! -f script/dropshipping-hot-products.ts ]; then echo "hot products: disabled or absent"; exit 0; fi
+          node --import tsx script/dropshipping-hot-products.ts
+
       - name: Remove private configuration
         if: always()
         run: rm -rf "$RUNNER_TEMP/office-config"

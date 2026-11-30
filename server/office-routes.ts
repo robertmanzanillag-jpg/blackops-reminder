@@ -76,7 +76,18 @@ export function registerOfficeRoutes(app: Express, dependencies: {
       const { buildAgentJournal } = await import("../shared/agent-journal");
       const state = await getAgentCouncil().load(), at = now();
       const roster = buildOfficeRoster(state, at).agents.map(a => ({ id: a.id, name: a.name }));
-      return res.json(buildAgentJournal(state, at, {}, roster));
+      // Dropshipping hot-products loop (cloud office worker): daily top-list changes, read-only.
+      let notes: Record<string, string[]> = {};
+      try {
+        const { readHotState, hotProductsJournalLines } = await import("./dropshipping-hot-products");
+        const { getSystemUserId } = await import("./user-context");
+        const { Pool } = await import("pg");
+        const { resolveDatabaseConnectionString } = await import("./database-url");
+        const pool = new Pool({ connectionString: resolveDatabaseConnectionString(), max: 1, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
+        try { const lines = hotProductsJournalLines(await readHotState(pool, getSystemUserId()), new Date(at).toISOString().slice(0, 10)); if (lines.length) notes = { dropshipping: lines }; }
+        finally { await pool.end().catch(() => {}); }
+      } catch { notes = {}; }
+      return res.json(buildAgentJournal(state, at, {}, roster, notes));
     } catch { return res.status(503).json({ error: "No se pudo leer la bitácora de los agentes." }); }
   });
   app.post("/api/agents-office/contact-action", async (req, res) => {
