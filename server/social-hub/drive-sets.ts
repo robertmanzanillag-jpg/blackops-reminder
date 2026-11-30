@@ -10,6 +10,39 @@ const ID = /^[A-Za-z0-9_-]{10,128}$/;
 
 export interface SetVideo { id: string; name: string; size: number | null; createdTime: string | null }
 
+const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
+const READ_SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/drive.readonly"];
+export const DRIVE_SCOPE_REAUTH_HINT = "El token de Drive solo tiene drive.file (ve solo archivos creados por la app). Re-autoriza en /api/google-drive/auth con la cuenta dueña de la carpeta (y actualiza GOOGLE_DRIVE_REFRESH_TOKEN en Replit Secrets si lo usas; quita GOOGLE_DRIVE_SCOPES si fija drive.file).";
+
+/** True when the granted scopes can see files the app did not create. Unknown scopes (null) = assume ok. */
+export function hasDriveReadScope(scopes: string[] | null): boolean {
+  return scopes === null || scopes.some((s) => READ_SCOPES.includes(s));
+}
+
+export class DriveScopeInsufficientError extends Error {
+  constructor(public scopes: string[]) { super(`Scope de Drive insuficiente: ${scopes.join(" ") || "(vacío)"}`); }
+}
+
+/** Best-effort read of the scopes on the current access token; null if they can't be read. */
+async function grantedScopes(d: any): Promise<string[] | null> {
+  try {
+    const auth = d?.context?._options?.auth;
+    if (!auth?.getAccessToken || !auth?.getTokenInfo) return null;
+    const { token } = await auth.getAccessToken();
+    if (!token) return null;
+    const info = await auth.getTokenInfo(token);
+    return Array.isArray(info?.scopes) ? info.scopes : null;
+  } catch { return null; }
+}
+
+/** Maps a Drive list entry to a set video: direct videos, or shortcuts whose target is a video. */
+export function toSetVideo(f: any): SetVideo | null {
+  const isVideo = String(f?.mimeType || "").startsWith("video/");
+  const sc = f?.mimeType === SHORTCUT_MIME ? f.shortcutDetails : null;
+  if (!isVideo && !(sc?.targetId && String(sc.targetMimeType || "").startsWith("video/"))) return null;
+  return { id: sc ? sc.targetId : f.id, name: f.name, size: f.size ? Number(f.size) : null, createdTime: f.createdTime ?? null };
+}
+
 async function drive() { return getDriveClient(getSystemUserId()); }
 
 export async function listSetVideos(): Promise<SetVideo[]> {
@@ -18,20 +51,30 @@ export async function listSetVideos(): Promise<SetVideo[]> {
   let pageToken: string | undefined;
   do {
     const r = await d.files.list({
-      q: `'${setsFolderId()}' in parents and trashed = false and mimeType contains 'video/'`,
-      fields: "nextPageToken, files(id, name, size, createdTime)", pageSize: 200, pageToken,
+      q: `'${setsFolderId()}' in parents and trashed = false and (mimeType contains 'video/' or mimeType = '${SHORTCUT_MIME}')`,
+      fields: "nextPageToken, files(id, name, size, createdTime, mimeType, shortcutDetails(targetId, targetMimeType))", pageSize: 200, pageToken,
       supportsAllDrives: true, includeItemsFromAllDrives: true,
     });
-    for (const f of r.data.files ?? []) out.push({ id: f.id, name: f.name, size: f.size ? Number(f.size) : null, createdTime: f.createdTime ?? null });
+    for (const f of r.data.files ?? []) { const v = toSetVideo(f); if (v && !out.some((o) => o.id === v.id)) out.push(v); }
     pageToken = r.data.nextPageToken || undefined;
   } while (pageToken);
+  if (!out.length) {
+    const scopes = await grantedScopes(d);
+    if (!hasDriveReadScope(scopes)) throw new DriveScopeInsufficientError(scopes!);
+  }
   return out;
 }
 
 async function assertInFolder(d: any, id: string) {
   if (!ID.test(id)) throw new Error("ID de Drive inválido.");
   const m = await d.files.get({ fileId: id, fields: "id, name, size, mimeType, parents, trashed", supportsAllDrives: true });
-  if (!(m.data.parents ?? []).includes(setsFolderId()) || !String(m.data.mimeType || "").startsWith("video/")) throw new Error("El archivo no está en la carpeta de sets.");
+  if (!String(m.data.mimeType || "").startsWith("video/")) throw new Error("El archivo no está en la carpeta de sets.");
+  if (!(m.data.parents ?? []).includes(setsFolderId())) {
+    // A shortcut in the folder may point at a video stored elsewhere.
+    const sc = await d.files.list({ q: `'${setsFolderId()}' in parents and trashed = false and mimeType = '${SHORTCUT_MIME}'`,
+      fields: "files(shortcutDetails(targetId))", pageSize: 200, supportsAllDrives: true, includeItemsFromAllDrives: true });
+    if (!(sc.data.files ?? []).some((f: any) => f?.shortcutDetails?.targetId === id)) throw new Error("El archivo no está en la carpeta de sets.");
+  }
   return m.data;
 }
 
@@ -102,6 +145,10 @@ export function classifyDriveSetsError(e: any): DriveSetsError {
   const url = String(e?.config?.url || e?.response?.config?.url || "");
   const text = `${msg} ${upstream || ""}`;
   const auth = "Reconecta Google Drive en /api/google-drive/auth, o renueva GOOGLE_DRIVE_REFRESH_TOKEN (Replit Secrets) con el mismo GOOGLE_CLIENT_ID/SECRET; si la app OAuth está en modo Testing el token caduca a los 7 días.";
+  const reason = String(data?.error?.errors?.[0]?.reason || data?.error?.details?.[0]?.reason || "");
+  if (e instanceof DriveScopeInsufficientError || /insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(`${reason} ${text}`)) {
+    return { status: 403, code: "drive_scope_insufficient", error: msg, hint: DRIVE_SCOPE_REAUTH_HINT, upstream };
+  }
   if (/DEFAULT_USER_ID/.test(msg)) return { status: 500, code: "drive_system_user_missing", error: msg, hint: "Define DEFAULT_USER_ID en Replit Secrets.", upstream };
   if (/not configured|not connected|connector/i.test(msg)) return { status: 503, code: "drive_not_connected", error: msg, hint: auth, upstream };
   if (/invalid_grant|invalid_client|unauthorized_client|expired or revoked/i.test(text) || /oauth2|token/i.test(url) || status === 401) {

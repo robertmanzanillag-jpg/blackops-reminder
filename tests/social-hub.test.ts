@@ -1,4 +1,4 @@
-import { classifyDriveSetsError, parseByteRange, setsFolderId } from "../server/social-hub/drive-sets";
+import { classifyDriveSetsError, DriveScopeInsufficientError, hasDriveReadScope, parseByteRange, setsFolderId, toSetVideo } from "../server/social-hub/drive-sets";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateSocialPost } from "@shared/social-hub";
@@ -215,4 +215,23 @@ test("drive sets: env folder overrides the default and ranges are parsed for 9 G
   assert.deepEqual(parseByteRange("bytes=-100", size), { start: size - 100, end: size - 1 });
   assert.equal(parseByteRange(undefined, size), null);
   assert.equal(parseByteRange("bytes=9999999999-", size), "invalid");
+});
+
+test("drive sets: drive.file-only token is reported as drive_scope_insufficient with re-auth hint", () => {
+  assert.equal(hasDriveReadScope(["https://www.googleapis.com/auth/drive.file"]), false);
+  assert.equal(hasDriveReadScope(["https://www.googleapis.com/auth/drive.readonly"]), true);
+  assert.equal(hasDriveReadScope(["https://www.googleapis.com/auth/drive"]), true);
+  assert.equal(hasDriveReadScope(null), true);
+  const c = classifyDriveSetsError(new DriveScopeInsufficientError(["https://www.googleapis.com/auth/drive.file"]));
+  assert.equal(c.code, "drive_scope_insufficient");
+  assert.match(c.hint, /\/api\/google-drive\/auth/);
+  const g = Object.assign(new Error("Request had insufficient authentication scopes."), { code: 403, response: { status: 403, data: { error: { errors: [{ reason: "insufficientPermissions" }] } } } });
+  assert.equal(classifyDriveSetsError(g).code, "drive_scope_insufficient");
+});
+
+test("drive sets: shortcuts to videos resolve to their target; other files are skipped", () => {
+  assert.deepEqual(toSetVideo({ id: "s1", name: "SET.mp4", mimeType: "application/vnd.google-apps.shortcut", shortcutDetails: { targetId: "t1", targetMimeType: "video/mp4" } }),
+    { id: "t1", name: "SET.mp4", size: null, createdTime: null });
+  assert.equal(toSetVideo({ id: "s2", name: "doc", mimeType: "application/vnd.google-apps.shortcut", shortcutDetails: { targetId: "t2", targetMimeType: "application/pdf" } }), null);
+  assert.equal(toSetVideo({ id: "x", name: "a.mp4", mimeType: "video/mp4", size: "9600000000" })!.size, 9600000000);
 });
