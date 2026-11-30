@@ -51,3 +51,31 @@ export async function trashSetVideo(id: string): Promise<{ id: string; trashed: 
   await d.files.update({ fileId: id, requestBody: { trashed: true }, supportsAllDrives: true });
   return { id, trashed: true };
 }
+
+export interface DriveSetsError { status: number; code: string; error: string; hint: string; upstream?: string }
+
+/**
+ * Turns Google/auth failures into an actionable error instead of a bare 502 "Bad Request".
+ * A token-endpoint 400 (invalid_grant / invalid_client) surfaces from googleapis as just "Bad Request".
+ */
+export function classifyDriveSetsError(e: any): DriveSetsError {
+  const msg = String(e?.message || "Drive error");
+  const data = e?.response?.data;
+  const upstreamCode = typeof data?.error === "string" ? data.error : data?.error?.status || data?.error?.errors?.[0]?.reason || "";
+  const upstreamDesc = data?.error_description || data?.error?.message || "";
+  const upstream = [upstreamCode, upstreamDesc].filter(Boolean).join(": ") || undefined;
+  const status = Number(e?.status || e?.code || e?.response?.status) || 0;
+  const url = String(e?.config?.url || e?.response?.config?.url || "");
+  const text = `${msg} ${upstream || ""}`;
+  const auth = "Reconecta Google Drive en /api/google-drive/auth, o renueva GOOGLE_DRIVE_REFRESH_TOKEN (Replit Secrets) con el mismo GOOGLE_CLIENT_ID/SECRET; si la app OAuth está en modo Testing el token caduca a los 7 días.";
+  if (/DEFAULT_USER_ID/.test(msg)) return { status: 500, code: "drive_system_user_missing", error: msg, hint: "Define DEFAULT_USER_ID en Replit Secrets.", upstream };
+  if (/not configured|not connected|connector/i.test(msg)) return { status: 503, code: "drive_not_connected", error: msg, hint: auth, upstream };
+  if (/invalid_grant|invalid_client|unauthorized_client|expired or revoked/i.test(text) || /oauth2|token/i.test(url) || status === 401) {
+    return { status: 503, code: "drive_auth_failed", error: "Google rechazó las credenciales de Drive.", hint: auth, upstream: upstream || msg };
+  }
+  if (status === 403) return { status: 503, code: "drive_permission_denied", error: msg, hint: "La cuenta conectada no tiene acceso a la carpeta de sets; compártela con esa cuenta.", upstream };
+  if (status === 404 || /File not found/i.test(text)) return { status: 503, code: "drive_folder_not_found", error: msg, hint: "BLACKROOM_SETS_DRIVE_FOLDER_ID debe ser el ID al final de la URL de la carpeta (drive.google.com/drive/folders/<ID>).", upstream };
+  if (status === 400 || /Bad Request|Invalid Value/i.test(text)) return { status: 502, code: "drive_bad_request", error: msg, hint: `Drive devolvió 400. Si upstream está vacío suele ser el refresh del token (ver drive_auth_failed): ${auth} Revisa también BLACKROOM_SETS_DRIVE_FOLDER_ID.`, upstream };
+  if (/inválido|no está en la carpeta/i.test(msg)) return { status: 400, code: "drive_set_invalid", error: msg, hint: "Usa un ID listado por /social-hub-agent/drive/sets.", upstream };
+  return { status: 502, code: "drive_error", error: msg, hint: "Error de Google Drive.", upstream };
+}

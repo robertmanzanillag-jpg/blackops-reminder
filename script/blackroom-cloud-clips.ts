@@ -72,12 +72,27 @@ export function pickDrops(samples: BlackRoomEnergySample[], total: number, count
   return picks.map((t) => Math.max(0, Math.round((t - 2) * 10) / 10)); // start 2 s before the drop
 }
 
+/** Error text for a Social Hub reply that is not what the worker expects (status, path, content-type, final URL). */
+export function describeBadReply(method: string, p: string, r: { status: number; url?: string; redirected?: boolean; headers: { get(n: string): string | null } }, body: string): string {
+  const ct = r.headers.get("content-type") || "(none)";
+  const loc = r.headers.get("location");
+  const where = loc ? ` location=${loc}` : r.redirected && r.url ? ` redirected-to=${r.url}` : "";
+  const hint = /text\/html/i.test(ct) ? " (HTML: SPA fallback, proxy/CDN page or redirect, not the agent API; check SOCIAL_HUB_URL)" : "";
+  return `${method} ${p} -> ${r.status} content-type=${ct}${where}${hint} ${body.replace(/\s+/g, " ").slice(0, 200)}`;
+}
 async function api(p: string, init: RequestInit = {}) {
-  const r = await fetch(`${BASE}${p}`, { ...init, headers: { authorization: `Bearer ${TOKEN}`, ...(init.headers || {}) } });
-  if (!r.ok) throw new Error(`${init.method || "GET"} ${p} -> ${r.status} ${(await r.text()).slice(0, 300)}`);
+  const method = init.method || "GET";
+  // Manual redirects: following one silently can land on an HTML page (and drop the bearer cross-origin).
+  const r = await fetch(`${BASE}${p}`, { redirect: "manual", ...init, headers: { authorization: `Bearer ${TOKEN}`, ...(init.headers || {}) } });
+  if (!r.ok) throw new Error(describeBadReply(method, p, r, await r.text().catch(() => "")));
   return r;
 }
-const json = async (p: string, init?: RequestInit) => (await api(p, init)).json();
+const json = async (p: string, init?: RequestInit) => {
+  const r = await api(p, init);
+  const body = await r.text();
+  if (!/json/i.test(r.headers.get("content-type") || "")) throw new Error(describeBadReply(init?.method || "GET", p, r, body));
+  try { return JSON.parse(body); } catch { throw new Error(describeBadReply(init?.method || "GET", p, r, body)); }
+};
 const saveState = (s: CloudState) => DRY ? Promise.resolve() : api(`/social-hub-agent/state/${AGENT}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(s) });
 
 async function energy(file: string): Promise<BlackRoomEnergySample[]> {

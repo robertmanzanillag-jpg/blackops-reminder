@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, clipsOnDay, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, clipsOnDay, describeBadReply, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -26,4 +26,13 @@ test("cloud clips pick distinct drops away from intro and end", () => {
   for (const d of drops) assert.ok(d > 60);
   const sorted = [...drops].sort((a, b) => a - b);
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i] - sorted[i - 1] >= 180);
+});
+
+test("cloud clips report status, path and content-type for a non-JSON reply", () => {
+  const h = (m: Record<string, string>) => ({ get: (n: string) => m[n.toLowerCase()] ?? null });
+  const html = describeBadReply("GET", "/social-hub-agent/state/blackroom-cloud", { status: 200, headers: h({ "content-type": "text/html; charset=utf-8" }) }, "<!DOCTYPE html><html>");
+  assert.match(html, /^GET \/social-hub-agent\/state\/blackroom-cloud -> 200 content-type=text\/html/);
+  assert.match(html, /SOCIAL_HUB_URL/);
+  const moved = describeBadReply("GET", "/social-hub-agent/accounts", { status: 301, headers: h({ location: "https://www.example.com/x" }) }, "");
+  assert.match(moved, /301 content-type=\(none\) location=https:\/\/www\.example\.com\/x/);
 });
