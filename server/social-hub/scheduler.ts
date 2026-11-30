@@ -9,6 +9,7 @@ import {
   type SocialNetwork,
   type SocialPost,
   type SocialPostInput,
+  type SocialPostReportRow,
   type SocialPostStatus,
 } from "@shared/social-hub";
 import { collectPostMetrics, summarizeMetrics } from "./analytics";
@@ -107,6 +108,11 @@ export class SocialHub {
     const problems = validateSocialPost(input);
     if (problems.length) throw new SocialHubValidationError(problems);
     const state = this.opts.store.load();
+    const key = input.idempotencyKey?.trim();
+    if (key) {
+      const prior = state.posts.find((p) => p.createdBy === input.createdBy && p.idempotencyKey === key);
+      if (prior) return structuredClone(prior);
+    }
     const publishAt = !input.publishAt || input.publishAt === "best"
       ? this.bestTime(input.targets.map((t) => t.network), state.metrics).toISOString()
       : new Date(input.publishAt).toISOString();
@@ -177,6 +183,40 @@ export class SocialHub {
       if (!prev || prev.capturedAt < m.capturedAt) latest.set(k, m);
     }
     return Array.from(latest.values());
+  }
+
+  /**
+   * Metricool-style post list: every post in [from, to] (by publishAt) with each target's latest
+   * metrics joined by network + externalId, plus per-post totals. Newest first.
+   */
+  report(filter: { from?: string; to?: string; brand?: string; status?: SocialPostStatus; createdBy?: string } = {}): SocialPostReportRow[] {
+    const state = this.opts.store.load();
+    const latest = new Map<string, SocialMetricSnapshot>();
+    for (const m of state.metrics) {
+      if (!m.externalId) continue;
+      const k = `${m.network}:${m.externalId}`;
+      const prev = latest.get(k);
+      if (!prev || prev.capturedAt < m.capturedAt) latest.set(k, m);
+    }
+    const from = filter.from ? new Date(filter.from).toISOString() : "";
+    const to = filter.to ? new Date(filter.to).toISOString() : "";
+    return state.posts
+      .filter((p) => (!from || p.publishAt >= from) && (!to || p.publishAt <= to)
+        && (!filter.brand || p.brand === filter.brand) && (!filter.status || p.status === filter.status)
+        && (!filter.createdBy || p.createdBy === filter.createdBy))
+      .sort((a, b) => b.publishAt.localeCompare(a.publishAt))
+      .map((p) => {
+        const totals = { views: 0, reach: 0, impressions: 0, likes: 0, comments: 0, shares: 0, saves: 0, clicks: 0, engagement: 0 };
+        const results = p.results.map((r) => {
+          const m = r.externalId ? latest.get(`${r.network}:${r.externalId}`) : undefined;
+          if (!m) return { ...r };
+          for (const f of ["views", "reach", "impressions", "likes", "comments", "shares", "saves", "clicks"] as const) totals[f] += m[f] ?? 0;
+          const engagement = engagementOf(m);
+          totals.engagement += engagement;
+          return { ...r, metrics: m, engagement };
+        });
+        return { ...structuredClone(p), results, totals };
+      });
   }
 
   analytics(days = 30) {

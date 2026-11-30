@@ -5,10 +5,11 @@
 //   cancel(ref, ctx)           -> { provider, status, reason? }
 //   freeSlots({ accountRef, day }, ctx) -> { provider, slots: ["YYYY-MM-DDTHH:mm:ss"], timezone? }
 // Unknown provider => nothing is posted, reason is logged (fail closed).
-// The blackops-hub adapter (./blackops-hub.mjs) is a template and is NOT registered by default.
+// The blackops-hub adapter (./blackops-hub.mjs) is registered but only used when selected explicitly.
 import { metricoolPublishingProvider } from './metricool.mjs';
+import { blackopsHubPublishingProvider } from './blackops-hub.mjs';
 
-export const SOCIAL_PUBLISHING_PROVIDERS = Object.freeze({ metricool: metricoolPublishingProvider });
+export const SOCIAL_PUBLISHING_PROVIDERS = Object.freeze({ metricool: metricoolPublishingProvider, 'blackops-hub': blackopsHubPublishingProvider });
 const REQUIRED = ['schedulePost', 'getPublication', 'cancel', 'freeSlots'];
 const defaultLog = (message) => console.warn(message);
 
