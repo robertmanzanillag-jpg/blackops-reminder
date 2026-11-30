@@ -47,6 +47,8 @@ export function normalizeMetricoolPost(row) {
     comments: num(first(row, "comments", "commentCount", "TKPO09")),
     shares: num(first(row, "shares", "shareCount", "TKPO10")),
     completionRate: rate,
+    text: clean(first(row, "text", "description", "title", "caption")).slice(0, 500),
+    durationSec: num(first(row, "duration", "videoDuration", "durationSeconds")),
   };
 }
 

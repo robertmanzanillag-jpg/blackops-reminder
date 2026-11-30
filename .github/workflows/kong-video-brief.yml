@@ -1,0 +1,85 @@
+name: KONG video brief
+
+# Daily, deterministic ($0 AI) KONG learning loop. Codex is the ONLY KONG video publisher; this job never
+# schedules or posts. It reads TikTok analytics for the KONG brands (6475033 kong.app, 6431692 KONG; same
+# @kongnightlife account) through the analytics seam, writes docs/kong-video-brief.md on the branch
+# auto/kong-video-brief (PR-first, never pushes to main) and stores the measured posts + brief in the KONG
+# operations state read by the Videos KONG and Metricas KONG desks.
+#
+# Off by default: the daily schedule runs only when repository variable KONG_CLIPS_ENABLED = 'true'.
+# A manual dispatch always runs; dry_run = true only renders the brief as a 1-day artifact (no PR, no DB write).
+# KONG_CLIPS_PUBLISH is reserved for a future in-house publisher and is refused by this build.
+
+on:
+  schedule:
+    - cron: "41 12 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Render the brief only (artifact); no PR and no office state write"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kong-video-brief
+  cancel-in-progress: false
+
+jobs:
+  brief:
+    if: >-
+      github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
+      (github.event_name == 'workflow_dispatch' || vars.KONG_CLIPS_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - name: Build the KONG video brief
+        env:
+          METRICOOL_USER_TOKEN: ${{ secrets.METRICOOL_USER_TOKEN }}
+          METRICOOL_USER_ID: ${{ secrets.METRICOOL_USER_ID }}
+          DATABASE_URL: ${{ env.DRY_RUN != 'true' && secrets.OFFICE_DATABASE_URL || '' }}
+          SOCIAL_ANALYTICS_PROVIDER: ${{ vars.SOCIAL_ANALYTICS_PROVIDER || 'metricool' }}
+          KONG_CLIPS_PUBLISH: ${{ vars.KONG_CLIPS_PUBLISH || 'false' }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            node --import tsx script/kong-video-brief.mjs --dry-run --out kong-brief-dry-run/kong-video-brief.md
+          else
+            node --import tsx script/kong-video-brief.mjs --out docs/kong-video-brief.md
+          fi
+      - name: Keep the dry-run brief
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kong-video-brief-dry-run
+          path: kong-brief-dry-run/
+          retention-days: 1
+      - name: Open or update the brief PR
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- docs/kong-video-brief.md && git ls-files --error-unmatch docs/kong-video-brief.md >/dev/null 2>&1; then echo "No brief change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B auto/kong-video-brief
+          git add docs/kong-video-brief.md
+          git commit -m "chore(kong): refresh KONG video brief"
+          git push --force origin auto/kong-video-brief
+          open=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY_OWNER}:auto/kong-video-brief&state=open" --jq 'length')
+          if [ "$open" = "0" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="chore(kong): brief diario de videos KONG" -f head=auto/kong-video-brief -f base=main \
+              -f body="Brief determinista (sin IA, costo \$0) desde la analitica de KONG para Codex, unico publicador de videos KONG. Solo informa; no publica nada. Revisar y fusionar."
+          fi
