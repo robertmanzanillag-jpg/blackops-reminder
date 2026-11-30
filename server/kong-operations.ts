@@ -13,6 +13,7 @@ import {
   parseKongOperations,
   planPublication,
   reconcileByUuid,
+  recordObservedAnalytics,
   recordAttempt,
   releaseLease,
   type ExternalPost,
@@ -131,6 +132,9 @@ export function createKongOperations(deps: { store: KongOpsStore; now: () => num
       mutate((state) => { const out = reconcileByUuid(state, posts, deps.now()); return { state: out.state, result: { confirmed: out.confirmed, retryable: out.retryable, duplicates: out.duplicates } }; }),
     measure: (rows: PostMetricsRow[]) =>
       mutate((state) => { const next = measurePublications(state, rows, deps.now()); return { state: next, result: next.results }; }),
+    /** Read-only KONG analytics + daily video brief (script/kong-video-brief.mjs). */
+    observe: (input: unknown) =>
+      mutate((state) => { const next = recordObservedAnalytics(state, input, deps.now()); return { state: next, result: next.observed ?? null }; }),
   };
 }
 

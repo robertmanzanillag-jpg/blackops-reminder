@@ -17,7 +17,7 @@ test("metricool adapter calls the REST analytics endpoint and returns neutral re
   assert.equal(seen.url.pathname, "/api/v2/analytics/posts/tiktok");
   for (const k of ["blogId", "userId", "from", "to", "timezone"]) assert.ok(seen.url.searchParams.get(k), k);
   assert.equal(seen.init.headers["X-Mc-Auth"], "tok");
-  assert.deepEqual(Object.keys(posts[0]).sort(), ["comments", "completionRate", "likes", "provider", "postId", "publishedAt", "shares", "url", "videoId", "views"].sort());
+  assert.deepEqual(Object.keys(posts[0]).sort(), ["comments", "completionRate", "likes", "provider", "postId", "publishedAt", "shares", "url", "videoId", "views", "text", "durationSec"].sort());
   assert.equal(posts[0].provider, "metricool"); assert.equal(posts[0].videoId, "123"); assert.equal(posts[0].views, 9);
   assert.deepEqual(parseMetricoolPostAnalytics("garbage"), []);
 });
