@@ -8,7 +8,7 @@ import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredenti
 import { publishingCapability } from "../social-publishing/provider";
 import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
-import { listSetVideos, streamSetVideo, trashSetVideo } from "./drive-sets";
+import { classifyDriveSetsError, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
 
 let hub: SocialHub | undefined;
@@ -221,7 +221,7 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     try { await kvFlushOrThrow(); res.json({ ok: true }); } catch (e) { res.status(500).json({ error: e instanceof Error ? e.message : "No se pudo guardar" }); }
   });
   // Drive "sets para clips" folder: credentials stay on the server; only files inside that folder are reachable.
-  const driveErr = (res: Response, e: unknown) => res.status(502).json({ error: e instanceof Error ? e.message : "Drive error" });
+  const driveErr = (res: Response, e: unknown) => { const c = classifyDriveSetsError(e); console.warn(`[social-hub] drive/sets ${c.code}: ${c.error}${c.upstream ? ` (${c.upstream})` : ""}`); res.status(c.status).json({ ...c, folderId: setsFolderId() }); };
   app.get("/social-hub-agent/drive/sets", async (req, res) => {
     if (!agentAuth(req, res)) return;
     try { res.json(await listSetVideos()); } catch (e) { driveErr(res, e); }
