@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessage, BetaMessageStreamParams, MessageCountTokensParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { currentFactoryApiParent } from "./factory-api-context";
 import type { FactoryTextResult } from "./software-factory-openai";
+import { isProviderCreditExhausted } from "./ai-provider-credit-cooldown";
 
 /** Claude fallback for Software Factory model calls. Anthropic-only code lives
  * here; OpenAI files never import the Anthropic SDK. */
@@ -16,7 +17,12 @@ export const ANTHROPIC_FACTORY_PRICES: Readonly<Record<string, Readonly<{ input:
   "claude-opus-5-5": Object.freeze({ input: 4000, output: 20000, cacheRead: 200, cacheWrite: 5000 }),
   "claude-opus-5": Object.freeze({ input: 5000, output: 25000, cacheRead: 500, cacheWrite: 6250 }),
   "claude-opus-4-8": Object.freeze({ input: 5000, output: 25000, cacheRead: 500, cacheWrite: 6250 }),
+  // Optional factory override (AI_MODEL_CODE_ANTHROPIC); list price verified 2026-11-25.
+  // Haiku 5.5 is NOT listed: its >100K-token tier would be under-counted on large builds.
+  "claude-sonnet-5-5": Object.freeze({ input: 2000, output: 10000, cacheRead: 100, cacheWrite: 2500 }),
 });
+/** Smallest max_tokens the factory accepts when clamping to the reservation. */
+export const ANTHROPIC_FACTORY_MIN_OUTPUT_TOKENS = 8192;
 /** Operator pricing must be re-verified by this date or calls block. */
 export const ANTHROPIC_FACTORY_PRICING_VALID_UNTIL = "2027-05-19T00:00:00.000Z";
 const MAX_PRICE = Object.freeze(Object.values(ANTHROPIC_FACTORY_PRICES).reduce((a, b) => ({
@@ -140,13 +146,22 @@ export function createAnthropicFactoryTextProvider(config: AnthropicFactoryModel
       const base = { model: c.model, system: input.instructions, messages: [{ role: "user" as const, content: input.text }],
         thinking: { type: "adaptive" as const }, output_config: { effort, ...(schema ? { format: { type: "json_schema" as const, schema } } : {}) } };
       const counted = await client.countTokens(base, { signal: controller.signal });
-      if (!count(counted?.input_tokens) || counted.input_tokens > c.maxInputTokens) return blocked("FACTORY_ANTHROPIC_COUNT_INVALID");
+      // Shape problems and over-cap inputs are different holds (same split as
+      // the OpenAI provider); both block before any paid dispatch.
+      if (!count(counted?.input_tokens)) return blocked("FACTORY_ANTHROPIC_COUNT_INVALID");
+      if (counted.input_tokens > c.maxInputTokens) return blocked("FACTORY_ANTHROPIC_INPUT_TOO_LARGE");
       // Worst case = the requested attempt plus one server-side fallback attempt,
       // both at full max_tokens. The fallback attempt is priced at the max rate.
       const budget = BigInt(input.maxCostCents) * 10000000n, inputNano = BigInt(counted.input_tokens) * BigInt(listed.input + MAX_PRICE.input);
       const perOutput = BigInt(listed.output + MAX_PRICE.output), affordable = budget > inputNano ? (budget - inputNano) / perOutput : 0n;
-      if (affordable < BigInt(input.maxOutputTokens)) return blocked("FACTORY_ANTHROPIC_BUDGET_UNAVAILABLE");
-      const maxTokens = Math.max(input.maxOutputTokens, Math.min(ceiling, Number(affordable)));
+      // Claude's worst case (attempt + server-side fallback at the max rate) is
+      // ~2.25x the OpenAI one, so a 32k-token request never fit a <=$1 build
+      // reservation and every Claude build blocked (PROVIDER_BUDGET_UNAVAILABLE).
+      // Clamp max_tokens down to what the reservation covers, never below a
+      // floor that still fits a real exact-source edit; below it, block.
+      const floor = BigInt(Math.min(input.maxOutputTokens, ANTHROPIC_FACTORY_MIN_OUTPUT_TOKENS));
+      if (affordable < floor) return blocked("FACTORY_ANTHROPIC_BUDGET_UNAVAILABLE");
+      const maxTokens = Math.min(Number(affordable), Math.max(input.maxOutputTokens, Math.min(ceiling, Number(affordable))));
       if (!fresh() || controller.signal.aborted) return blocked("FACTORY_ANTHROPIC_ADMISSION_EXPIRED");
       submitted = true;
       const stream = client.stream({ ...base, max_tokens: maxTokens, betas: [ANTHROPIC_FACTORY_FALLBACK_BETA], fallbacks: "default" }, { signal: controller.signal });
@@ -177,7 +192,9 @@ export function createAnthropicFactoryTextProvider(config: AnthropicFactoryModel
       // An HTTP error status before the stream connected means the request was
       // rejected and not executed. Anything else may have been billed.
       if (!connected && error instanceof Anthropic.APIError && typeof error.status === "number") {
-        const s = error.status;
+        const s = error.status, body = (error as { error?: any }).error, err = body && typeof body === "object" ? (body.error && typeof body.error === "object" ? body.error : body) : undefined;
+        const detailsCode = typeof err?.details?.error_code === "string" ? err.details.error_code : null, type = typeof err?.type === "string" ? err.type : null;
+        if (isProviderCreditExhausted("anthropic", s, type, detailsCode)) return blocked("FACTORY_ANTHROPIC_CREDIT_EXHAUSTED");
         if (s === 401 || s === 403) return blocked("FACTORY_ANTHROPIC_CREDENTIAL_REJECTED");
         if (s === 429) return blocked("FACTORY_ANTHROPIC_RATE_LIMITED");
         if (s === 529) return blocked("FACTORY_ANTHROPIC_OVERLOADED");

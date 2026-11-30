@@ -17,21 +17,25 @@
 // cancel it in Actions. A Metricool write is never retried blindly (an uncertain outcome is reconciled
 // read-only). Each run stops taking new clips after CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES (default 20).
 // Dry runs never write state. State: agent_council_state `clippers-streamers:<owner>` -> cloudPublish.
+import { createPublishingClient } from './social-publishing/provider.mjs';
 import { createHash } from 'node:crypto';
+import { seriesKeyOf } from '../shared/clippers-fair-queue.mjs';
 import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { STREAMER_STATE_NAMESPACE, STREAMER_APPROVAL_ACTION, parseStreamerState, parseStreamerStateStrict, localWorkQueue, createTwitchClient, createYoutubeClient, createPendingActionsQueue } from './clippers-streamer-discovery.mjs';
 import { resolveClipPolicy, takedownBlocks, captionHasCredit, buildCreditCaption, clipLengthAllowed, detectClipProhibition, STREAMER_CLIP_MAX_SECONDS } from '../shared/clippers-streamer-policy.mjs';
-import { sourceRightsGate } from '../shared/clippers-source-authorization.mjs';
+import { sourceRightsGate, rightsDestinationDetail } from '../shared/clippers-source-authorization.mjs';
+import { autoApproveConfig, autoApprovalDecision, applyStreamerRequirements, blocklistFromTakedowns, autoApprovedToday, recordAutoApproval, autoApprovalSummary, detectStreamerRequirements, ownerDefaultPolicyGrant, recordOwnerDefaultGrant, revokeOwnerDefaultGrants } from '../shared/clippers-auto-approval.mjs';
 import { KNOWN_PROHIBITED_CREATORS } from '../shared/clippers-priority-creators.mjs';
-import { DESTINATIONS, destinationKey, findDestination, createPortfolioMetricool, TIME_ZONE, localDay, localHour, canonicalDestinationKey } from './clippers-portfolio-metricool.mjs';
+import { DESTINATIONS, destinationKey, findDestination, TIME_ZONE, localDay, localHour, canonicalDestinationKey, tiktokTitle } from './clippers-portfolio-metricool.mjs';
 export { facebookOwnerActionReason, providerHealthFromRows } from './clippers-portfolio-metricool.mjs';
 import { downloadSource, renderVerticalClip, makeWorkDir, hookText, creditText, detectSpeechLanguage, whisperConfigured } from './clippers-streamer-cloud-render.mjs';
 import { computeLearning, chooseHookVariant, creatorBoostFor, OBSERVATION_WINDOW, computeGrowth, growthWeight, killedHooks, killedHours, promotedHours } from './clippers-streamer-cloud-learning.mjs';
 import { emptyCloudPublish, cloudPublishOf, mediaEntriesOf, isProtectedMediaClaim, retainLegacyUncertainReservation, legacyUncertainAttemptKey, upsertMediaLedgerClaim } from '../shared/clippers-media-ledger.mjs';
 import { laneById, routeCandidate, sourceSegment, streamKeyOf, mediaConflict, mediaEntry, streamOwnerLane, laneHook, laneCaption, laneSchedule, parseBestTimes, autoPublishAllowed, parseAutopublishOverride, CLIP_SECONDS, resolveCandidateLanguage, LANGUAGE_DETECT_MIN_CONFIDENCE, normalizeLanguage, SERVED_LANGUAGES } from '../shared/clippers-account-lanes.mjs';
 
+const LATE_OBSERVATION_MAX_HOURS = 168;
 const HOUR = 3_600_000;
 const MAX_POSTS = 600;
 const real = v => typeof v === 'string' && v.trim().length > 0 && !/^(replace|paste|your-|<|changeme)/i.test(v.trim());
@@ -56,7 +60,9 @@ export function parseSlots(raw) {
 
 export function cloudPublishConfig(env = process.env) {
   const keys = new Set(DESTINATIONS.map(destinationKey));
-  const requested = String(env.CLIPPERS_STREAMER_CLOUD_DESTINATIONS ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  // Legacy account aliases (e.g. 6431685:tiktok:streamersclips, 6591612:tiktok:ynb4b6r6) resolve to the current key,
+  // so a repo variable written with an old account name still connects that lane instead of silently dropping it.
+  const requested = [...new Set(String(env.CLIPPERS_STREAMER_CLOUD_DESTINATIONS ?? '').split(',').map(s => canonicalDestinationKey(s.trim())).filter(Boolean))];
   // Default: the three TikTok streamer accounts. Facebook stays off until Robert lists it explicitly.
   const defaults = DESTINATIONS.filter(d => d.network === 'tiktok').map(destinationKey);
   const destinations = (requested.length ? requested.filter(k => keys.has(k)) : defaults).map(k => DESTINATIONS.find(d => destinationKey(d) === k));
@@ -225,13 +231,13 @@ export async function liveDescriptionCheck({ candidate, env, fetch: fetchImpl })
       const client = createTwitchClient({ fetch: fetchImpl, clientId: env.TWITCH_CLIENT_ID, clientSecret: env.TWITCH_CLIENT_SECRET });
       const [user] = await client.helix('users', [['id', id]]);
       if (!user) return { checked: false, reason: 'creator_not_found' };
-      return { checked: true, ...detectClipProhibition(user.description ?? '') };
+      return { checked: true, description: String(user.description ?? '').slice(0, 2000), ...detectClipProhibition(user.description ?? '') };
     }
     if (platform === 'youtube' && real(env.YOUTUBE_API_KEY)) {
       const client = createYoutubeClient({ fetch: fetchImpl, apiKey: env.YOUTUBE_API_KEY, unitBudget: 2 });
       const [channel] = await client.api('channels', { part: 'snippet', id, maxResults: 1 });
       if (!channel) return { checked: false, reason: 'creator_not_found' };
-      return { checked: true, ...detectClipProhibition(channel.snippet?.description ?? '') };
+      return { checked: true, description: String(channel.snippet?.description ?? '').slice(0, 2000), ...detectClipProhibition(channel.snippet?.description ?? '') };
     }
   } catch (e) { return { checked: false, reason: code(e, 'LIVE_CHECK_FAILED') }; }
   return { checked: false, reason: 'live_check_keys_missing' };
@@ -333,6 +339,37 @@ export function laneSortWeight(state, ledger, candidate, now) {
   return Math.max(...lane.destinations.map(d => growthWeight(ledger?.growth, { destinationKey: destinationKey(d), creatorKey: candidate.creatorKey, streamKey: streamKeyOf(candidate) }, now).weight));
 }
 
+/** Read-only: account analytics for each configured destination -> per-post observations + per-series stats. */
+export async function observeBrandPosts({ metricool, destinations = [], now, report }) {
+  const byDestination = {}, byId = new Map(), all = [];
+  let ok = 0;
+  for (const d of destinations) {
+    const key = destinationKey(d);
+    try {
+      const r = await metricool.accountAnalytics(d, new Date(now));
+      const posts = (Array.isArray(r?.posts) ? r.posts : []).filter(p => p?.id && Number.isSafeInteger(p.views)).slice(0, 100)
+        .map(p => ({ id: String(p.id), publishedAt: p.publishedAt, observedAt: p.observedAt, views: p.views, completionRate: p.completionRate ?? null,
+          likes: p.likes ?? null, comments: p.comments ?? null, shares: p.shares ?? null, saves: p.saves ?? null, series: seriesKeyOf(p.text) }));
+      byDestination[key] = { observedAt: iso(now), posts };
+      (report.brandAnalyticsDiag ??= {})[key] = { received: r?.receivedRows ?? null, kept: posts.length, reasons: r?.rejectReasons ?? null, sampleKeys: r?.rejectedSampleKeys ?? null };
+      const texts = new Map((r.posts ?? []).map(x => [String(x?.id), String(x?.text ?? '')]));
+      for (const p of posts) { byId.set(`${key}:${p.id}`, p); all.push({ ...p, key, text: texts.get(p.id) ?? '' }); }
+      ok++;
+    } catch (e) { report.heldReasons.push(`brand_analytics:${d.brandId}:${code(e)}`); }
+  }
+  const series = {};
+  for (const [k, v] of Object.entries(byDestination)) series[k] = seriesPerformanceFromKeys(v.posts);
+  report.counts.observedBrand = all.length;
+  return { destinations: ok, byDestination, byId, series, all };
+}
+function seriesPerformanceFromKeys(posts) {
+  const groups = {};
+  for (const p of posts) (groups[p.series] ??= []).push(p.views);
+  const out = {};
+  for (const [k, v] of Object.entries(groups)) { const s = [...v].sort((a, b) => a - b), m = Math.floor(s.length / 2); out[k] = { posts: s.length, medianViews: s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }; }
+  return out;
+}
+
 /** Read-only growth pass: Metricool account analytics + best-time -> computeGrowth (stored in the ledger). */
 export async function refreshGrowth({ metricool, ledger, now, report, override = new Set() }) {
   const accountPosts = {}, bestTimes = { ...(ledger.bestTimes ?? {}) };
@@ -422,6 +459,33 @@ export function createApprovalLedger(query) {
       await query(`UPDATE pending_actions SET status='executed', executed_at=COALESCE(executed_at, CURRENT_TIMESTAMP), execution_result=$4::jsonb, updated_at=CURRENT_TIMESTAMP
         WHERE user_id=$1 AND action_type=$2 AND id=$3 AND status IN ('approved','executed')`, [owner, STREAMER_APPROVAL_ACTION, id, JSON.stringify(result)]);
     },
+    // Policy auto-approval: only a still-pending row moves (an owner rejection is never overridden).
+    async autoApprove(owner, id, rule) {
+      const r = await query(`UPDATE pending_actions SET status='approved', approved_by='clippers-auto-approve-policy', approved_at=CURRENT_TIMESTAMP, approval_reason=$4, updated_at=CURRENT_TIMESTAMP
+        WHERE user_id=$1 AND action_type=$2 AND id=$3 AND status='pending' RETURNING id`, [owner, STREAMER_APPROVAL_ACTION, id, `CLIPPERS_AUTO_APPROVE_ENABLED policy:${rule}`]);
+      return (r?.rows?.length ?? 0) > 0;
+    },
+    // Policy auto-approval for a candidate no request was ever queued for: one approved row, idempotent per
+    // candidate (an existing live row is reused; a still-pending one is moved by autoApprove, never a rejected one).
+    async insertAutoApproved(owner, candidate, rule) {
+      const r = await query(`WITH existing AS (
+          SELECT id, status FROM pending_actions WHERE user_id=$1 AND action_type=$2 AND resource_id=$3 AND status NOT IN ('rejected','failed') ORDER BY created_at LIMIT 1
+        ), inserted AS (
+          INSERT INTO pending_actions (user_id, created_by_actor_type, created_by_actor_id, origin, action_type, resource_type, resource_id, title, description, risk_level, permission_level_required, status, input, approved_by, approved_at, approval_reason)
+          SELECT $1,'scheduler','clippers-streamers','scheduler',$2,'clippers_streamer_candidate',$3,$4,$5,'medium','execute_after_approval','approved',$6::jsonb,'clippers-auto-approve-policy',CURRENT_TIMESTAMP,$7
+          WHERE NOT EXISTS (SELECT 1 FROM existing) RETURNING id, status
+        ) SELECT id, status FROM inserted UNION ALL SELECT id, status FROM existing LIMIT 1`,
+        [owner, STREAMER_APPROVAL_ACTION, candidate.id, `Clip de @${String(candidate.handle).slice(0, 40)}: ${String(candidate.title).slice(0, 80)}`,
+          'Auto-aprobado por política (el streamer no prohíbe clips). Publicación sólo por la ruta Metricool existente.',
+          JSON.stringify({ candidateId: candidate.id, platform: candidate.platform, sourceUrl: candidate.sourceUrl, handle: candidate.handle, approvalMode: 'auto_approve_policy' }),
+          `CLIPPERS_AUTO_APPROVE_ENABLED policy:${rule}`]);
+      const row = r?.rows?.[0];
+      if (!row) return null;
+      const id = String(row.id), status = String(row.status);
+      if (['approved', 'executed'].includes(status)) return id;
+      if (status === 'pending' && await this.autoApprove(owner, id, rule)) return id;
+      return null;
+    },
   };
 }
 
@@ -429,11 +493,58 @@ export function createApprovalLedger(query) {
 /**
  * deps: { store, approvals, metricool (createPortfolioMetricool-like), stager, fetch, download, render, outputDir }
  */
+/** Why the work queue is what it is: every discovered candidate lands in exactly one bucket (counts only, no URLs). */
+// With CLIPPERS_AUTO_APPROVE_ENABLED, both a pending request and a candidate never queued are judged by the policy.
+const AUTO_APPROVABLE = new Set(['pending', 'not_requested']);
+export function queueFunnel(state, ledger, config, now) {
+  const dropped = {};
+  const drop = r => { dropped[r] = (dropped[r] ?? 0) + 1; };
+  const workIds = new Set(localWorkQueue(state).map(w => w.candidateId));
+  let eligible = 0;
+  for (const c of state.candidates ?? []) {
+    const clip = ledger.clips?.[c.id];
+    if (!config.platforms.includes(c.platform)) drop(`platform_not_served:${c.platform}`);
+    else if (c.approval?.status !== 'approved' && !(config.autoApprove?.enabled && AUTO_APPROVABLE.has(c.approval?.status ?? 'not_requested'))) drop(`approval_${c.approval?.status ?? 'missing'}`);
+    else if (!workIds.has(c.id) && !(config.autoApprove?.enabled && autoApprovalDecision(state, c, { now, config: config.autoApprove, maxSourceAgeHours: config.maxSourceAgeHours, ledger }).approve)) drop('policy_or_takedown');
+    else if (clip && !(['failed', 'deferred'].includes(clip.status) && (clip.attempts ?? 0) < config.maxAttempts))
+      drop(['failed', 'deferred'].includes(clip.status) ? `attempts_exhausted:${clip.status}` : `already_${String(clip.status ?? 'done').split(':')[0]}`);
+    else if (!(now - Date.parse(c.publishedAt) <= config.maxSourceAgeHours * HOUR)) drop('source_too_old');
+    else if (config.lanesEnabled && !(laneSortWeight(state, ledger, c, now) > 0)) drop('lane_weight_zero');
+    else eligible++;
+  }
+  return { candidates: (state.candidates ?? []).length, eligible, dropped };
+}
+
+/** Count of held clips per lane (every occurrence, not deduped): miami, memes, unrouted:<reason>. */
+export function heldByLane(reasons = []) {
+  const out = {};
+  for (const r of reasons ?? []) {
+    const m = /^lane_destination_not_connected:([a-z0-9_-]+)/.exec(r) ?? /^lane_unrouted:(?:language_not_served:)?([a-z0-9_-]+)/.exec(r);
+    if (!m) continue;
+    const key = r.startsWith('lane_unrouted:') ? `unrouted:${m[1]}` : m[1];
+    out[key] = (out[key] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** One safe line: candidates found -> dropped per reason -> rendered -> scheduled (so a 0 is always explained). */
+export function funnelSummary(report) {
+  const f = report.funnel;
+  if (!f) return `clippers funnel: status=${report.status} (no queue evaluated) rendered=${report.counts?.rendered ?? 0} scheduled=${report.counts?.scheduled ?? 0}`;
+  const drops = Object.entries(f.dropped).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(' ') || 'none';
+  const held = [...new Set(report.heldReasons ?? [])].slice(0, 8).join(',') || 'none';
+  const byLane = heldByLane(report.heldReasons);
+  const lanes = Object.keys(byLane).length ? ` held_by_lane[${Object.entries(byLane).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(' ')}]` : '';
+  return `clippers funnel: candidates=${f.candidates} -> dropped[${drops}] -> eligible=${f.eligible} -> rendered=${report.counts.rendered} -> scheduled=${report.counts.scheduled} (held: ${held}; status=${report.status}; ${autoApprovalSummary(report)})${lanes}`;
+}
+
 export async function runCloudPublisher({ env = process.env, now = Date.now(), owner, store, approvals, metricool, stager, fetch: fetchImpl = globalThis.fetch,
   download = downloadSource, render = renderVerticalClip, detectLanguage = detectSpeechLanguage, makeDir = makeWorkDir, outputDir = null, minIntervalMs = 0, clock = () => Date.now(), growthOnly = false }) {
   // A growth-only pass (read-only analytics) runs even while publishing is off; the kill switch still stops it.
-  const config = { ...cloudPublishConfig(env), ...(growthOnly ? { enabled: true } : {}) };
+  const config = { ...cloudPublishConfig(env), ...(growthOnly ? { enabled: true } : {}), autoApprove: autoApproveConfig(env) };
   const ns = STREAMER_STATE_NAMESPACE(owner);
+  const ownerKeys = config.destinations.map(destinationKey); // owner standing-policy grants cover all of Robert's configured accounts
+  const rightsWhy = (r, st, id, routed) => r === 'rights_destination_mismatch' ? rightsDestinationDetail(st, id, routed) : r;
   const report = { at: iso(now), status: 'completed', heldReasons: [], errors: [], counts: { rendered: 0, scheduled: 0, heldQueued: 0, heldReleased: 0, verificationPending: 0, deferred: 0, blocked: 0, failed: 0, reconciled: 0, observed: 0, assetsRemoved: 0 }, dryRun: config.dryRun, paidSpendUsd: 0, aiSpendUsd: 0 };
   if (!config.enabled) return { report: { ...report, status: 'disabled' }, skipped: true };
   if (config.killSwitch) return { report: { ...report, status: 'kill_switch' }, skipped: true };
@@ -493,13 +604,27 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
             });
             if(changed)report.counts.reconciled++;
           }
-        } else if (post.status === 'scheduled' && post.metricoolId && !post.observation) {
+        } else if (post.status === 'scheduled' && post.metricoolId && !post.observation && !post.observationGaveUp) {
           const age = (now - Date.parse(post.scheduledAt)) / HOUR;
-          if (age < OBSERVATION_WINDOW.minHours || age >= OBSERVATION_WINDOW.maxHours) continue;
+          // Learning only ranks 24-48 h observations; a post missed in that window is still observed late (<= 7 days)
+          // so office clip_metrics gets its real numbers (learning ignores ageHours >= 48 by design).
+          if (age < OBSERVATION_WINDOW.minHours || age >= LATE_OBSERVATION_MAX_HOURS) continue;
+          const missed = reason => { const k = `observationMiss_${reason || 'unknown'}`; report.counts[k] = (report.counts[k] ?? 0) + 1; };
+          metricool.lastObservationMiss = undefined;
           const publication = await metricool.publication(post.destination, post, new Date(now));
-          if (!publication) continue;
+          if (!publication) {
+            // Not in the calendar and not in account analytics: the clip never reached the queue (e.g. the day was
+            // already full). That is not an observation miss; stop expecting it once the window has passed.
+            if (metricool.lastObservationMiss === 'scheduler_row_missing') {
+              report.counts.observationSkipped_not_in_calendar = (report.counts.observationSkipped_not_in_calendar ?? 0) + 1;
+              if (age >= OBSERVATION_WINDOW.maxHours) await update((s, c) => { const p = c.posts.find(x => x.id === post.id); if (p && !p.observation) p.observationGaveUp = { at: iso(now), reason: 'not_in_calendar' }; });
+              continue;
+            }
+            missed(metricool.lastObservationMiss); continue;
+          }
+          metricool.lastObservationMiss = undefined;
           const metrics = await metricool.metrics(post.destination, publication, new Date(now));
-          if (!metrics) continue;
+          if (!metrics) { missed(metricool.lastObservationMiss); continue; }
           const ageHours = (Date.parse(metrics.observedAt) - Date.parse(publication.publishedAt)) / HOUR;
           await update((s, c) => { const p = c.posts.find(x => x.id === post.id); if (p) p.observation = { views: metrics.views, completionRate: metrics.completionRate, likes: metrics.likes ?? null, comments: metrics.comments ?? null, shares: metrics.shares ?? null, saves: metrics.saves ?? null, observedAt: metrics.observedAt, publishedAt: publication.publishedAt, platformPostId: publication.id, ageHours: Math.round(ageHours * 100) / 100 }; });
           report.counts.observed++;
@@ -507,7 +632,32 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       } catch (e) { report.heldReasons.push(`metricool_read:${code(e)}`); }
     }
   }
-  const learning = await update((s, c) => (c.learning = computeLearning(c.posts, { now })));
+  // One account-analytics read per destination per run, shared by brand observation and the growth loop.
+  const analyticsMemo = new Map();
+  const analyticsOnce = metricool?.accountAnalytics ? { ...metricool, accountAnalytics: (d, at) => {
+    const k = destinationKey(d); if (!analyticsMemo.has(k)) analyticsMemo.set(k, metricool.accountAnalytics(d, at)); return analyticsMemo.get(k); } } : metricool;
+  // 1a) Brand-wide observation: every published post on the configured accounts (streamer clips and other series,
+  // e.g. the manual "Serie educativa" batch) is matched by provider id and measured from account analytics.
+  if (metricool?.accountAnalytics && !config.missing.length) {
+    const brand = await observeBrandPosts({ metricool: analyticsOnce, destinations: config.destinations, now, report });
+    if (brand.destinations) await update((s, c) => {
+      c.brandObservations = brand.byDestination;
+      c.seriesPerformance = brand.series;
+      for (const p of c.posts) {
+        if (p.observation || p.status !== 'scheduled') continue;
+        const dk = canonicalDestinationKey(p.destinationKey ?? '');
+        const title = tiktokTitle(p.caption).replace(/…$/, '').trim(), slot = Date.parse(p.scheduledAt);
+        const near = title.length >= 8 && Number.isFinite(slot) ? brand.all.filter(b => b.key === dk && b.text.includes(title) && Math.abs(Date.parse(b.publishedAt) - slot) <= 20 * 60_000) : [];
+        const urlId = /\/(?:video|videos|posts)\/(\d+)/.exec(String(p.publicUrl ?? p.publication?.url ?? ''))?.[1];
+        const hit = (p.platformPostId && brand.byId.get(`${dk}:${p.platformPostId}`)) || (urlId && brand.byId.get(`${dk}:${urlId}`)) || (near.length === 1 ? near[0] : null);
+        if (!hit) continue;
+        const ageHours = Math.round(((Date.parse(hit.observedAt) - Date.parse(hit.publishedAt)) / HOUR) * 100) / 100;
+        p.observation = { views: hit.views, completionRate: hit.completionRate ?? null, likes: hit.likes ?? null, comments: hit.comments ?? null, shares: hit.shares ?? null, saves: hit.saves ?? null, observedAt: hit.observedAt, publishedAt: hit.publishedAt, platformPostId: hit.id, ageHours, source: 'metricool_account_analytics' };
+        report.counts.observed++;
+      }
+    });
+  }
+  const learning = await update((s, c) => (c.learning = { ...computeLearning(c.posts, { now }), seriesPerformance: c.seriesPerformance ?? {} }));
 
   // 1b) Owner-action holds (e.g. Facebook "Confirm your identity"): read-only provider probe, one per network.
   if (metricool?.providerHealth && !config.missing.length) {
@@ -556,9 +706,9 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
         if (fresh.clips[q.candidateId]?.status === 'held_media_review') { report.heldReasons.push('held_release_gate:rights_media_binding_unverified'); continue; }
         const sourceState = parseStreamerStateStrict(await store.read(ns));
         const source = { id: q.candidateId, creatorKey: q.creatorKey, sourceUrl: q.sourceUrl };
-        const rights = sourceRightsGate(sourceState, source, { now: clock(), destinationKey: destinationKey(destination) });
+        const rights = sourceRightsGate(sourceState, source, { now: clock(), ownerDestinations: ownerKeys, destinationKey: destinationKey(destination) });
         if (!rights) { await drop(); report.heldReasons.push('held_release:authorized_rerender_required'); }
-        else report.heldReasons.push(`held_release_gate:${rights}`);
+        else report.heldReasons.push(`held_release_gate:${rightsWhy(rights, sourceState, q.candidateId, destinationKey(destination))}`);
         continue; // a fresh render is required; never send a removed public asset
       }
       if (!mediaUrl || !await verifyPublicMedia(mediaUrl, fetchImpl)) { await drop(); report.heldReasons.push('held_release:media_unavailable'); continue; }
@@ -571,11 +721,13 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
         draft: !(config.lanesEnabled && config.laneAutoPublish && autoPublishAllowed(plan.account, { evaluatedAt: fresh.growth?.evaluatedAt ?? null, now, override: overrideApplies(config, destination) })) } : null; // override: TikTok only, so Facebook releases need the real 1k gate
       const item = postItem({ candidate: { id: q.candidateId, creatorKey: q.creatorKey }, destination, scheduledAt, caption: q.caption, mediaUrl, mediaSha256: q.mediaSha256, hookVariant: q.hookVariant, lane });
       if (!lane) item.draft = true; // queued without lane fields (lanes off): owner approves it as a draft, whatever the current lane mode
+      if (q.autoApproval) item.autoApproval = q.autoApproval;
       const blocked = await update((s, c) => {
         const cand = s.candidates.find(x => x.id === q.candidateId);
         const queuedSource = cand ? { ...cand, id: q.candidateId, creatorKey: q.creatorKey, sourceUrl: q.sourceUrl } : null;
-        const reason = cand ? publishGate(s, queuedSource, { now: clock(), destinationKey: destinationKey(destination), scheduledAt,segment:item.segment,mediaSha256:item.mediaSha256 }) : 'candidate_missing';
+        const reason = cand ? publishGate(s, queuedSource, { now: clock(), ownerDestinations: ownerKeys, destinationKey: destinationKey(destination), scheduledAt,segment:item.segment,mediaSha256:item.mediaSha256 }) : 'candidate_missing';
         if (reason) { if (!reason.startsWith('rights_')) c.heldQueue = c.heldQueue.filter(x => x.id !== q.id); return reason; }
+        if (q.autoApproval && autoApprovedToday(c.posts, item.destinationKey, localDay(new Date(scheduledAt)), localDay) >= config.autoApprove.dailyCapPerAccount) return 'auto_approve_daily_cap';
         const prior = c.posts.find(x => x.id === item.id);
         if (prior && prior.status !== 'deferred') { c.heldQueue = c.heldQueue.filter(x => x.id !== q.id); return 'already_attempted'; }
         if (lane) { // Same one-file-one-account check + claim as the main write path, inside this transaction.
@@ -603,8 +755,8 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       try {
         const current = parseStreamerStateStrict(await store.read(ns));
         const queuedCandidate = current?.candidates.find(x => x.id === q.candidateId);
-        const rights = publishGate(current, queuedCandidate ? { ...queuedCandidate, id: q.candidateId, creatorKey: q.creatorKey, sourceUrl: q.sourceUrl, caption: q.caption } : null, { now: clock(), destinationKey: destinationKey(destination), scheduledAt:item.scheduledAt,segment:item.segment,mediaSha256:item.mediaSha256 });
-        if (rights) { await update((s, c) => { c.posts = c.posts.filter(x => x.id !== item.id); dropClaim(c, item); }); report.heldReasons.push(`held_release_gate:${rights}`); continue; }
+        const rights = publishGate(current, queuedCandidate ? { ...queuedCandidate, id: q.candidateId, creatorKey: q.creatorKey, sourceUrl: q.sourceUrl, caption: q.caption } : null, { now: clock(), ownerDestinations: ownerKeys, destinationKey: destinationKey(destination), scheduledAt:item.scheduledAt,segment:item.segment,mediaSha256:item.mediaSha256 });
+        if (rights) { await update((s, c) => { c.posts = c.posts.filter(x => x.id !== item.id); dropClaim(c, item); }); report.heldReasons.push(`held_release_gate:${rightsWhy(rights, current, q.candidateId, destinationKey(destination))}`); continue; }
         const found = await metricool.schedule(destination, item); status = found ? 'scheduled' : 'verification_pending'; metricoolId = found?.id ?? null; confirmedMediaUrl = found?.mediaUrl ?? null; }
       catch (e) { reason = code(e); status = PRE_WRITE_ERRORS.has(reason) ? 'deferred' : 'verification_pending'; }
       await update((s, c) => {
@@ -623,7 +775,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       // which temporary public assets to retain, even when the release loop skipped that destination.
       await update((s, c) => {
         for (const q of c.heldQueue) {
-          const reason = sourceRightsGate(s, { id: q.candidateId, creatorKey: q.creatorKey, sourceUrl: q.sourceUrl }, { now: clock(), destinationKey: canonicalDestinationKey(q.destinationKey) });
+          const reason = sourceRightsGate(s, { id: q.candidateId, creatorKey: q.creatorKey, sourceUrl: q.sourceUrl }, { now: clock(), ownerDestinations: ownerKeys, destinationKey: canonicalDestinationKey(q.destinationKey) });
           if (reason) {
             q.status = 'held_rights'; q.rightsHoldReason = reason;
             const activePost = c.posts.some(p => p.candidateId === q.candidateId && !['deferred', 'not_found', 'blocked'].includes(p.status));
@@ -654,7 +806,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     const cur = cloudPublishOf(parseStreamerState(await store.read(ns)));
     if (growthOnly || !cur.growth?.evaluatedAt || now - Date.parse(cur.growth.evaluatedAt) >= config.growthIntervalMs) {
       try {
-        const { growth, bestTimes } = await refreshGrowth({ metricool, ledger: cur, now, report, override: config.autopublishOverride });
+        const { growth, bestTimes } = await refreshGrowth({ metricool: analyticsOnce, ledger: cur, now, report, override: config.autopublishOverride });
         await update((s, c) => { c.growth = growth; c.bestTimes = bestTimes; });
         report.growth = { accounts: growth.accounts, decisions: growth.decisions.slice(0, 20) };
       } catch (e) { report.heldReasons.push(`growth:${code(e)}`); }
@@ -666,11 +818,25 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     return { report: { ...report, status: report.growth ? 'growth_updated' : 'growth_unavailable' }, skipped: false };
   }
 
-  // 3) New clips.
+  // 3) New clips. Any takedown/complaint first lands on the permanent auto-approve blocklist.
+  report.autoApproval = { enabled: config.autoApprove.enabled, approved: 0, rules: {}, held: {}, capPerAccount: config.autoApprove.dailyCapPerAccount };
+  await update((s, c) => { report.autoApproval.blocklistAdded = blocklistFromTakedowns(s, c, now);
+    // Takedown/complaint/blocklist revokes every standing-policy grant for that streamer.
+    const keys = [...new Set([...(c.autoApproveBlocklist ?? []).map(b => b.key), ...config.autoApprove.blocklist])];
+    const ck = Object.entries(s.creators ?? {}).filter(([k, v]) => keys.includes(k) || (v?.creatorGroupId && keys.includes(v.creatorGroupId))).map(([k]) => k);
+    report.autoApproval.grantsRevoked = revokeOwnerDefaultGrants(s, { creatorKeys: [...new Set([...keys, ...ck])] }, 'takedown_or_blocklist', now); });
   const state = parseStreamerState(await store.read(ns));
   const ledger = cloudPublishOf(state);
+  const holdAuto = r => { report.autoApproval.held[r] = (report.autoApproval.held[r] ?? 0) + 1; };
+  const autoIds = new Set(), autoPicked = new Map();
+  if (config.autoApprove.enabled) for (const c of state.candidates) if (AUTO_APPROVABLE.has(c.approval?.status ?? 'not_requested')) {
+    const d = autoApprovalDecision(state, c, { now, config: config.autoApprove, maxSourceAgeHours: config.maxSourceAgeHours, ledger });
+    if (d.approve && c.download?.mode === 'needs_local_download') autoIds.add(c.id); else if (!d.approve) holdAuto(d.reason);
+  }
   const candidatesById = new Map(state.candidates.map(c => [c.id, c]));
-  const queue = localWorkQueue(state).map(w => candidatesById.get(w.candidateId)).filter(Boolean)
+  const funnel = queueFunnel(state, ledger, config, now);
+  report.funnel = funnel;
+  const queue = [...localWorkQueue(state).map(w => w.candidateId), ...autoIds].map(id => candidatesById.get(id)).filter(Boolean)
     .filter(c => { const clip = ledger.clips[c.id]; return !clip || (['failed', 'deferred'].includes(clip.status) && (clip.attempts ?? 0) < config.maxAttempts); })
     .filter(c => now - Date.parse(c.publishedAt) <= config.maxSourceAgeHours * HOUR)
     .filter(c => config.platforms.includes(c.platform))
@@ -693,15 +859,51 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     if (clock() - runStartedAt > config.runDeadlineMs) { report.heldReasons.push('run_deadline_reached'); break; }
     const setClip = (patch) => update((s, c) => { c.clips[candidate.id] = { ...(c.clips[candidate.id] ?? { attempts: 0 }), ...patch, updatedAt: iso(clock()) }; });
     // Approval gate (live): only approved/executed rows publish. AUTO_PUBLISH rows are inserted as approved.
-    const approval = live.get(candidate.approval?.pendingActionId);
+    let approval = live.get(candidate.approval?.pendingActionId);
+    const unrequested = !candidate.approval?.pendingActionId && AUTO_APPROVABLE.has(candidate.approval?.status ?? 'not_requested');
+    if (autoIds.has(candidate.id) && (approval === 'pending' || (unrequested && !approval))) {
+      // Policy auto-approval: re-check every signal on the freshest state + a fresh description read.
+      const freshState = parseStreamerStateStrict(await store.read(ns));
+      const freshLedger = cloudPublishOf(freshState);
+      const desc = await liveDescriptionCheck({ candidate, env, fetch: fetchImpl });
+      const decision = desc.checked && desc.prohibited ? { approve: false, reason: 'description_prohibits_clipping' }
+        : autoApprovalDecision(freshState, candidate, { now: clock(), config: config.autoApprove, maxSourceAgeHours: config.maxSourceAgeHours, ledger: freshLedger, description: desc.description ?? null });
+      const dayKey = localDay(new Date(clock()));
+      const usedToday = config.destinations.reduce((n, d) => n + autoApprovedToday(freshLedger.posts, destinationKey(d), dayKey, localDay), 0);
+      if (!decision.approve) {
+        holdAuto(decision.reason);
+        if (!['auto_approve_disabled', 'duplicate', 'source_too_old', 'clip_too_long', 'live_stream_not_clipped'].includes(decision.reason) && !config.dryRun)
+          await update(s => { report.autoApproval.grantsRevoked = (report.autoApproval.grantsRevoked ?? 0) + revokeOwnerDefaultGrants(s, { candidateId: candidate.id }, decision.reason, clock()); });
+        continue;
+      }
+      if (usedToday >= config.autoApprove.dailyCapPerAccount * Math.max(1, config.destinations.length)) { holdAuto('auto_approve_daily_cap'); continue; }
+      if (!config.dryRun) {
+        let ok;
+        if (unrequested) {
+          const id = approvals?.insertAutoApproved ? await approvals.insertAutoApproved(owner, candidate, decision.rule).catch(() => null) : null;
+          if (!id) { holdAuto('auto_approve_row_not_created'); continue; }
+          const approvalState = { status: 'approved', pendingActionId: id, requestedAt: iso(clock()), mode: 'auto_approve_policy' };
+          await update(s => { const sc = s.candidates.find(x => x.id === candidate.id); if (sc) sc.approval = approvalState; });
+          candidate = { ...candidate, approval: approvalState }; ok = true;
+        } else ok = approvals?.autoApprove ? await approvals.autoApprove(owner, candidate.approval.pendingActionId, decision.rule).catch(() => false) : false;
+        if (!ok) { holdAuto('auto_approve_row_not_pending'); continue; }
+        const grant = ownerDefaultPolicyGrant(candidate, decision.evidence, { now: clock(), destinations: config.destinations.map(destinationKey) });
+        await update((s, c) => { const granted = recordOwnerDefaultGrant(s, grant); recordAutoApproval(c, { grant: granted ? { basis: grant.basis, policyVersion: grant.policy.version, evidenceSha256: grant.evidence.sha256 } : null, candidateId: candidate.id, creatorKey: candidate.creatorKey, pendingActionId: candidate.approval.pendingActionId, rule: decision.rule,
+          evidence: { ...decision.evidence, liveDescription: desc.checked ? 'checked' : desc.reason }, at: iso(clock()) }); });
+      }
+      autoPicked.set(candidate.id, { rule: decision.rule, requirements: decision.evidence.requirements });
+      report.autoApproval.approved++; report.autoApproval.rules[decision.rule] = (report.autoApproval.rules[decision.rule] ?? 0) + 1;
+      approval = 'approved';
+    }
     if (!['approved', 'executed'].includes(approval)) {
       if (['rejected', 'failed'].includes(approval)) { await setClip({ status: 'blocked', reason: `approval_${approval}` }); report.counts.blocked++; }
+      else report.heldReasons.push(`approval_not_live:${approval ?? 'missing'}`);
       continue;
     }
     const gate = publishGate(parseStreamerStateStrict(await store.read(ns)), candidate, { now: clock() });
     if (gate) { const rightsHeld = gate.startsWith('rights_'); await setClip({ status: rightsHeld ? 'deferred' : 'blocked', reason: gate }); report.counts[rightsHeld ? 'deferred' : 'blocked']++; if (rightsHeld) report.heldReasons.push(gate); continue; }
     const fresh = await liveDescriptionCheck({ candidate, env, fetch: fetchImpl });
-    if (fresh.checked && fresh.prohibited) { await setClip({ status: 'blocked', reason: 'live_description_prohibits_clipping', evidence: fresh.excerpt }); report.counts.blocked++; continue; }
+    if (fresh.checked && fresh.prohibited) { await update(s => revokeOwnerDefaultGrants(s, { creatorKeys: [candidate.creatorKey] }, 'live_description_prohibits_clipping', clock())); await setClip({ status: 'blocked', reason: 'live_description_prohibits_clipping', evidence: fresh.excerpt }); report.counts.blocked++; continue; }
     if (!fresh.checked && fresh.reason !== 'live_check_keys_missing') {
       // Keys are configured but the re-check failed: fail closed (retry on a later run, bounded by attempts).
       await setClip({ status: 'deferred', reason: `live_check_unavailable:${fresh.reason}`, attempts: (ledger.clips[candidate.id]?.attempts ?? 0) + 1 });
@@ -831,9 +1033,11 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     let { variant: hookVariant, mode: hookMode } = chooseHookVariant(learning, candidate.id);
     if (lanePick?.killedHooks?.includes(hookVariant)) { hookVariant = hookVariant === 'title' ? 'teaser' : 'title'; hookMode = 'killed_arm_swap'; }
     const creatorName = state.creators?.[candidate.creatorKey]?.displayName ?? candidate.handle;
-    const caption = lanePick
+    let caption = lanePick
       ? laneCaption({ lane: lanePick.lane, title: candidate.title, name: creatorName, handle: candidate.handle, platform: candidate.platform, sourceUrl: candidate.sourceUrl })
       : clipCaption(candidate, hookVariant);
+    const autoInfo = autoPicked.get(candidate.id) ?? null;
+    if (autoInfo) caption = applyStreamerRequirements(caption, autoInfo.requirements, candidate);
     if (!captionHasCredit(caption, candidate.handle, candidate.sourceUrl)) { await discardPre(); await setClip({ status: 'blocked', reason: 'caption_missing_credit' }); report.counts.blocked++; continue; }
     let workDir = null, rendered = null, asset = null;
     try {
@@ -867,8 +1071,8 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       // Temporary release media is public too: it needs explicit staging rights and a permitted target.
       const stageTarget = plan[0] ?? heldTargets[0];
       const stageState = parseStreamerStateStrict(await store.read(ns));
-      const stageRights = sourceRightsGate(stageState, candidate, { now: clock(), destinationKey: destinationKey(stageTarget.destination), scheduledAt: stageTarget.scheduledAt ?? null });
-      if (stageRights) { report.heldReasons.push(stageRights); report.counts.deferred++; await setClip({ ...base, attempts: priorAttempts, status: 'deferred', reason: stageRights }); continue; }
+      const stageRights = sourceRightsGate(stageState, candidate, { now: clock(), ownerDestinations: ownerKeys, destinationKey: destinationKey(stageTarget.destination), scheduledAt: stageTarget.scheduledAt ?? null });
+      if (stageRights) { report.heldReasons.push(rightsWhy(stageRights, stageState, candidate.id, destinationKey(stageTarget.destination))); report.counts.deferred++; await setClip({ ...base, attempts: priorAttempts, status: 'deferred', reason: stageRights }); continue; }
       asset = await stager.upload(rendered.file, `stc-${rendered.sha256.slice(0, 24)}.mp4`);
       await setClip({ ...base, status: 'staged', mediaAsset: asset });
       // A fresh render cannot revive an old queue binding on a different account or with another hash.
@@ -886,11 +1090,13 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
           item.byteLength=Number.isSafeInteger(rendered.sizeBytes)?rendered.sizeBytes:null;
           item.segment??=sourceSegment(candidate,{start:(source.cut?.start??0)+(rendered.cutStart??0)});
           item.streamKey??=streamKeyOf(candidate);
+          if (autoInfo) item.autoApproval = { rule: autoInfo.rule };
           if (!lanePick) item.draft = true; // lanes off: single account, owner approves every post
           // Fresh gate + durable "pending_write" BEFORE the write (a crash can never authorise a resend).
           const blocked = await update((s, c) => {
-            const reason = publishGate(s, candidate, { now: clock(), destinationKey: destinationKey(p.destination), scheduledAt:at,segment:item.segment,mediaSha256:item.mediaSha256 });
+            const reason = publishGate(s, candidate, { now: clock(), ownerDestinations: ownerKeys, destinationKey: destinationKey(p.destination), scheduledAt:at,segment:item.segment,mediaSha256:item.mediaSha256 });
             if (reason) return reason;
+            if (autoInfo && autoApprovedToday(c.posts, item.destinationKey, localDay(new Date(at)), localDay) >= config.autoApprove.dailyCapPerAccount) return 'auto_approve_daily_cap';
             const prior = c.posts.find(x => x.id === item.id);
             if (prior && prior.status !== 'deferred') return 'already_attempted';
             if (lanePick) { // One video file / source segment -> one account (checked and claimed atomically).
@@ -903,7 +1109,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
             c.posts.push({ ...item, attemptedAt: iso(clock()) });
             return null;
           });
-          if (blocked) { report.heldReasons.push(`publish_gate:${blocked}`); if (blocked !== 'already_attempted') report.counts[blocked.startsWith('rights_') ? 'deferred' : 'blocked']++; gateBlocked = blocked; at = null; break; }
+          if (blocked) { report.heldReasons.push(`publish_gate:${blocked === 'rights_destination_mismatch' ? rightsWhy(blocked, parseStreamerStateStrict(await store.read(ns)), candidate.id, destinationKey(p.destination)) : blocked}`); if (blocked !== 'already_attempted') report.counts[blocked.startsWith('rights_') ? 'deferred' : 'blocked']++; gateBlocked = blocked; at = null; break; }
           let status, metricoolId = null, reason = null, confirmedMediaUrl = null;
           try {
             await metricool.preflight(p.destination, item);
@@ -924,7 +1130,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
               tried.add(at);
               // Metricool's day is already at the cap (drafts count, e.g. another pipeline's drafts): skip the whole day.
               if (e?.detail === 'daily_cap') fullDays.add(localDay(new Date(at)));
-              slotMiss = `${e?.detail ?? 'slot_duplicate_or_daily_cap'}${e?.detail === 'daily_cap' && Number.isFinite(e?.dayRows) ? `:${e.dayRows}/${e.dayLimit}` : ''}`;
+              slotMiss = `${e?.detail ?? 'slot_duplicate_or_daily_cap'}${e?.detail === 'daily_cap' && Number.isFinite(e?.dayRows) ? `:${e.dayRows}/${e.dayLimit}` : ''}${e?.seriesReason && e.seriesReason !== 'daily_cap' ? `:${e.seriesReason}` : ''}`;
               const freshPosts = cloudPublishOf(parseStreamerState(await store.read(ns))).posts;
               const slotConfig = lanePick ? { ...config, slots: lanePick.slots, dailyCap: lanePick.dailyLimit } : config;
               at = nextSlot({ now: clock(), config: slotConfig, destination: p.destination, index: p.index, posts: freshPosts, skip: tried, skipDays: fullDays });
@@ -935,7 +1141,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
           }
           try {
             const current = parseStreamerStateStrict(await store.read(ns));
-            const rights = publishGate(current, candidate, { now: clock(), destinationKey: destinationKey(p.destination), scheduledAt:item.scheduledAt,segment:item.segment,mediaSha256:item.mediaSha256 });
+            const rights = publishGate(current, candidate, { now: clock(), ownerDestinations: ownerKeys, destinationKey: destinationKey(p.destination), scheduledAt:item.scheduledAt,segment:item.segment,mediaSha256:item.mediaSha256 });
             if (rights) {
               await update((s, c) => { c.posts = c.posts.filter(x => x.id !== item.id); dropClaim(c, item); });
               report.heldReasons.push(rights); report.counts[rights.startsWith('rights_') ? 'deferred' : 'blocked']++;
@@ -965,7 +1171,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
             const lane = h.lane ? { lane: h.lane.lane, language: h.lane.language, streamKey: h.lane.streamKey,
               segment: sourceSegment(candidate, { start: (source.cut?.start ?? 0) + (rendered.cutStart ?? 0) }), dailyLimit: h.lane.dailyLimit, draft: h.lane.draft, countDrafts: true, allowDuetStitch: true } : null;
             c.heldQueue.push({ id, candidateId: candidate.id, creatorKey: candidate.creatorKey, sourceUrl: candidate.sourceUrl, destination: { ...h.destination }, destinationKey: key, index: h.index,
-              caption, mediaSha256: rendered.sha256, hookVariant, queuedAt: iso(clock()), status: HOLD_OWNER_ACTION, lane, draft: lane ? lane.draft : true });
+              caption, mediaSha256: rendered.sha256, hookVariant, queuedAt: iso(clock()), status: HOLD_OWNER_ACTION, lane, draft: lane ? lane.draft : true, ...(autoInfo ? { autoApproval: { rule: autoInfo.rule } } : {}) });
             report.counts.heldQueued++;
           }
           c.heldQueue = c.heldQueue.slice(-100);
@@ -1035,7 +1241,7 @@ async function main() {
   const owner = process.env.DEFAULT_USER_ID.trim();
   let metricool = null, stager = null;
   if (!config.missing.length) {
-    try { metricool = createPortfolioMetricool({ token: process.env.METRICOOL_USER_TOKEN.trim(), userId: process.env.METRICOOL_USER_ID.trim() }); }
+    try { metricool = createPublishingClient({ token: process.env.METRICOOL_USER_TOKEN.trim(), userId: process.env.METRICOOL_USER_ID.trim() }, { site: 'clippers-streamer-cloud-worker' }); }
     catch (e) { console.log(`::warning::Metricool adapter unavailable: ${code(e)}`); }
   } else console.log(`::notice::Missing secrets for publishing: ${config.missing.join(', ')}.`);
   if (!config.dryRun && !growthOnly) {
@@ -1063,8 +1269,9 @@ async function main() {
     console.log(JSON.stringify({reviewedDerivative:derivativeReport}));
   }
   // Counts and codes only (public repository logs): no URLs, captions or tokens.
-  console.log(JSON.stringify({ status: report.status, skipped, heldReasons: report.heldReasons, errors: report.errors, counts: report.counts, dryRun: report.dryRun, captions: report.captions ?? null, learning: report.learning ?? null,
+  console.log(JSON.stringify({ status: report.status, skipped, heldReasons: report.heldReasons, errors: report.errors, counts: report.counts, dryRun: report.dryRun, autoApproval: report.autoApproval ?? null, captions: report.captions ?? null, learning: report.learning ?? null, brandAnalyticsDiag: report.brandAnalyticsDiag ?? null,
     growth: report.growth ? { accounts: Object.fromEntries(Object.entries(report.growth.accounts).map(([k, a]) => [k, { weeklyPosts: a.weeklyPosts, weeklyViews: a.weeklyViews, weeklyMedian: a.weeklyMedian, autoPublish: a.autoPublish, autoPublishMode: a.autoPublishMode }])), decisions: report.growth.decisions.length } : null }));
+  console.log(funnelSummary({ ...report, status: report.status }));
   for (const d of report.diagnostics ?? []) console.log(`clip diagnostics: ${JSON.stringify(d)}`);
   // Handled per-clip failures (e.g. a YouTube bot block) are recorded for the office, not a red job.
   if (report.errors.length) console.log(`::warning::Streamer cloud publisher: ${report.errors.length} handled error(s): ${report.errors.slice(0, 5).join(', ')}`);

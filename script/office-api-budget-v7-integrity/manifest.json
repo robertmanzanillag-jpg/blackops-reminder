@@ -27,11 +27,15 @@
     },
     {
       "path": "server/ai-model-router.ts",
-      "sha256": "3468a213bcf27c90923e9cf09efaa8912a4e2ff8e3feacbfc99cbb04e3cb1b49"
+      "sha256": "b67a8589be3a7565ba3891d710124d7fe779005a7f2e38cc708408a8f80e2c54"
+    },
+    {
+      "path": "server/ai-provider-credit-cooldown.ts",
+      "sha256": "4a3d4e35764f7de97f742095bc1b3d86041bb078b170b24b4abad6437ae54f6a"
     },
     {
       "path": "server/clippers-local-news-translation.ts",
-      "sha256": "56e86cad0c8b03672a2df9f1cbbc623c3531d25aa8fe48255705c67716cda03c"
+      "sha256": "e1b3ee3ea3288395bc4fe3bb842303fa13374af92d7f31089cd09ed47d33fd94"
     },
     {
       "path": "server/factory-api-cache-usage.ts",
@@ -58,8 +62,12 @@
       "sha256": "c1cf4c0a763d99813a68e588dfad22e5c7a3c75e8df431f4bb0683abaf59dbf8"
     },
     {
+      "path": "server/office-anthropic-credits.ts",
+      "sha256": "5a3b14421630cf9477884c18df48729869836226f64ef22e185906775280e97a"
+    },
+    {
       "path": "server/office-execution.ts",
-      "sha256": "9d5590522a50b148c42ca69ac717726b78ec69acb8a3151d942e31228a3161da"
+      "sha256": "6aa8021f8d90aaba401ed9644821b83337cb20d9a1e35c0b69c4ad980118ef7b"
     },
     {
       "path": "server/office-openai.ts",
@@ -71,11 +79,11 @@
     },
     {
       "path": "server/office-shared-credits.ts",
-      "sha256": "63c8906c4e48fffd60a8d6987fb2c2e82da683997371387e6b0b00cd93a4887f"
+      "sha256": "70740224e526d2f99fe5b62e61b758485afa13df998c75738547fe160bb2d0c3"
     },
     {
       "path": "server/office-token-budget.ts",
-      "sha256": "38284d938102822e2567f429524c4e70b4649e3d00d71f0b2b3a6ec1d3aa229b"
+      "sha256": "10dda76b80654dfccee10b0c7e2cd457ca74f16eb0be3cbc501b06a8ce603807"
     },
     {
       "path": "server/openai-client.ts",
@@ -94,8 +102,12 @@
       "sha256": "a41c76d9fd7751500a5bde35aac9bdc8d79908d431cc037ded34feb7932a64ca"
     },
     {
+      "path": "server/software-factory-anthropic-ledger.ts",
+      "sha256": "4c65bb68058b1d9139dc91d38c6deb793d508525fdaf6913e45ad857a324c082"
+    },
+    {
       "path": "server/software-factory-anthropic.ts",
-      "sha256": "3b3940f65d8c38ab16f0cbdc87b1fd97acfa414ee377813c65aba49234fbbdc2"
+      "sha256": "f1609bac80b621d6894651dc60f121a103b7fd5ed513aec548a139c58b6133f0"
     },
     {
       "path": "server/software-factory-api-budget.ts",
@@ -103,11 +115,11 @@
     },
     {
       "path": "server/software-factory-asistente-build.ts",
-      "sha256": "8fc781309384bc4716a399301e242f25fffaa5cba62175d28265c8821587b896"
+      "sha256": "a920608dadb0fd718af0e8e9ec029e18a76db7f5bf46498f82bd8af1aed97c6f"
     },
     {
       "path": "server/software-factory-asistente-operator.ts",
-      "sha256": "3a6583c8a9b718277b5c7ef61d0913b0e87bf45c5a73bc83b82d9e7987a61a31"
+      "sha256": "1a128fe8fbae284c3b16cec39567703b30c428190173a5da1de4e5c885f6cf06"
     },
     {
       "path": "server/software-factory-asistente-review.ts",
@@ -115,11 +127,11 @@
     },
     {
       "path": "server/software-factory-company-auto.ts",
-      "sha256": "9c134480af7081f04fbadc0300e1690a3de99bd96ec3c08969d97ad09261c327"
+      "sha256": "758270ee79f682db761a0c6caf52195420c55f2ea87ff2cda22db3883f1c9737"
     },
     {
       "path": "server/software-factory-model-routes.ts",
-      "sha256": "9b5bafdc70ec5a36f814fdd3e9cb39174e8a93cd249c7a013cc5ca56cee076de"
+      "sha256": "4fb5cbccdfa06c6ea9d9684a91213c201247f9a183c41db9090d36fae49511f7"
     },
     {
       "path": "server/software-factory-object-store.ts",
@@ -127,7 +139,7 @@
     },
     {
       "path": "server/software-factory-openai-builder.ts",
-      "sha256": "8d1fdc8b31585a10effeab0359a2ddf5515c2b7c88554e5490c848e76246c6fd"
+      "sha256": "2a57da645e2379399bd1c23f1c7f583b59b61111569d6f7b348b68e4073b5f79"
     },
     {
       "path": "server/software-factory-openai-count.ts",

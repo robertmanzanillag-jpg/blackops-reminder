@@ -15,6 +15,7 @@ import { creditPacerView, parseCreditPacerState, taskEfficiency } from "./credit
 import { getSystemUserId } from "./user-context";
 import { createChatOrder } from "../shared/agent-chat-routing";
 import type { OfficeKongAuditResult } from "./office-kong";
+import { ceoRemedyView, councilRunning } from "./office-ceo-remedy";
 // Server side of the agent council (see shared/agent-council.ts).
 //
 // Cost: $0. It only reads data the agents already produce (local files and the
@@ -100,6 +101,8 @@ import {
 } from "@shared/agent-company";
 import { advanceBlackRoomAcademy, scheduleBlackRoomAcademy, BLACKROOM_ACADEMY_ROLES } from "@shared/blackroom-academy";
 import { applyVitality, closeStaleVitalityFlags, deriveVitalityFlagProposals, publicCareerVitality, vitalityView } from "@shared/agent-vitality";
+import { autoApplySkillImprovements } from "@shared/skill-auto-apply";
+import { stampPointsDaily } from "@shared/agent-journal";
 import { applyOutcomeLessons, collectOutcomeSamples, type CostTrend, clippersAcademyLessons, deriveSelfImprovementProposals, learnClippersLessons, pipelineHolds, roleWorkVitalityEvidence, stampSelfImprovementCooldowns, streamerVitalityEvidence } from "@shared/agent-self-improvement";
 import type { BlackRoomTeamLessonRule } from "@shared/blackroom-team";
 import { blackRoomCurriculumModules } from "./office-role-blackroom-curricula";
@@ -713,6 +716,11 @@ export function createAgentCouncil(deps: CouncilDeps) {
         const automejora = deriveSelfImprovementProposals({ proposals: next.proposals, lessons: next.lessons, roleWorkJobs: next.officeExecution?.roleWork?.jobs, clippersLessons: next.clippersAcademy?.lessons, now, names: { ...kongNamesOf(next), ...AGENT_NAMES }, exempt: unscored, company: flags.company });
         const company = stampSelfImprovementCooldowns(flags.company, automejora, now);
         next = { ...next, company, proposals: closeStaleVitalityFlags(pruneProposals([...repairs, ...specialists, ...flags.proposals, ...automejora, ...next.proposals]), company, now) };
+        // Skills Scout: low-risk skill text applies itself (rollback on regression); risky doc fixes become one factory order a day.
+        { const ex = next.officeExecution;
+          const samples = collectOutcomeSamples({ roleWorkJobs: ex?.roleWork?.jobs, internalWorkJobs: ex?.internalWork?.jobs, deskWorkJobs: ex?.deskWork?.jobs, factoryLedger: ex?.factoryCareers });
+          next = autoApplySkillImprovements(next, samples, now, statuses as never).state;
+          next = { ...next, company: { ...next.company, careers: Object.fromEntries(Object.entries(next.company.careers).map(([id, c]) => [id, { ...c, pointsDaily: stampPointsDaily(c.pointsDaily, c.points, now) }])) } }; }
         wroteRound = true;
         return next;
       });
@@ -977,7 +985,10 @@ export function createAgentCouncil(deps: CouncilDeps) {
       overrides: applyLessons(state.debates, state.lessons),
       nextCycleInMs: state.lastCycleAt ? Math.max(0, Date.parse(state.lastCycleAt) + COUNCIL_CYCLE_MS - deps.now()) : 0,
       costUsd: 0,
-      enabled: isAgentCouncilEnabled(),
+      // The web flag is false by design when rounds run in the office worker; the council is
+      // only "off" when no process ran a round recently (server/office-ceo-remedy.ts).
+      enabled: councilRunning({ webEnabled: isAgentCouncilEnabled(), lastCycleAt: state.lastCycleAt ?? null }, deps.now()),
+      ceoRemedy: ceoRemedyView(loaded.officeExecution?.ceoRemedy),
     };
   }
 
@@ -1251,6 +1262,12 @@ async function loadCurriculumReal(root = process.cwd()): Promise<CurriculumModul
   await doc("rules", "Reglas de la empresa", "AGENTS.md");
   await doc("claude", "Como trabajamos con IA y costos", "CLAUDE.md");
   await doc("map", "Mapa del codigo", "docs/codebase-map.md");
+  {
+    // Compact, versioned app context pack (regenerated on merge to main, no AI): the academy teaches its hash and size, never the whole file.
+    const { loadAppContextPack } = await import("./app-context-pack-loader");
+    const pack = loadAppContextPack(root);
+    if (pack) modules.push({ id: "context-pack", title: "Paquete de contexto de la app", summary: `${pack.project}@${pack.packHash.slice(0, 12)}: ${pack.files.length} archivos, ${pack.facts.routes.length} rutas, ${pack.facts.workflows.length} workflows. Pide un recorte, no leas el repo entero.` });
+  }
   await doc("ceo-plan", "Plan del CEO Assistant", "CEO_ASSISTANT_PLAN.md");
   try {
     const schema = await import("@shared/schema");
@@ -1478,6 +1495,6 @@ function outcomeCostTrends(pacer: unknown, now: number): CostTrend[] {
     const today = new Date(now).toISOString().slice(0, 10);
     const rows = Object.values(parsed.ledgers).flatMap(ledger => taskEfficiency(ledger, today));
     return rows.filter(row => rows.filter(other => other.taskType === row.taskType).length === 1)
-      .map(row => ({ taskType: row.taskType, avgMicroUsd: row.avgMicroUsd, previousAvgMicroUsd: row.previousAvgMicroUsd }));
+      .map(row => ({ taskType: row.taskType, avgMicroUsd: row.avgMicroUsd, previousAvgMicroUsd: row.previousAvgMicroUsd, count: row.count, previousCount: row.previousCount }));
   } catch { return []; }
 }

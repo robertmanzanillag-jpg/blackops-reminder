@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 const API = 'https://app.metricool.com';
 const MCP = 'https://ai.metricool.com/mcp';
 export const TIME_ZONE = 'America/New_York';
+import { fairSlotDecision, seriesKeyOf, STREAMER_SERIES } from '../shared/clippers-fair-queue.mjs';
 export const DAILY_LIMIT = 5;
 // Per-account scale-up ceiling (cloud streamer lanes, weekly median >= 1k views). Callers opt in per item.
 export const SCALED_DAILY_LIMIT = 8;
@@ -81,6 +82,31 @@ export function providerTimestamp(value) {
   const date = new Date(value);
   return Number.isFinite(+date) ? date.toISOString() : null;
 }
+/** Lenient analytics time: ISO (with or without offset), compact yyyyMMddHHmmss (UTC, as requested), epoch s/ms, {dateTime,timezone}. */
+export function analyticsTimestamp(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    if (value.timezone && !['UTC', 'Etc/UTC', 'GMT'].includes(value.timezone)) return null;
+    return analyticsTimestamp(value.dateTime ?? value.date ?? null);
+  }
+  if (typeof value === 'number' && Number.isSafeInteger(value)) value = String(value);
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  let m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?$/.exec(v);
+  if (m) {
+    const [, y, mo, d, h, mi, se = '00'] = m;
+    const ms = Date.UTC(+y, +mo - 1, +d, +h, +mi, +se), t = new Date(ms);
+    return t.getUTCFullYear() === +y && t.getUTCMonth() === +mo - 1 && t.getUTCDate() === +d && t.getUTCHours() === +h && t.getUTCMinutes() === +mi && +y >= 2000 ? t.toISOString() : null;
+  }
+  if (/^\d{10}$/.test(v)) return new Date(+v * 1000).toISOString();
+  if (/^\d{13}$/.test(v)) return new Date(+v).toISOString();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(v)) return providerTimestamp(v.replace(' ', 'T').replace(/^(.{16})$/, '$1:00') + 'Z');
+  // Offset without colon (+0000), space separator, fractional seconds, trailing UTC/GMT.
+  const norm = v.replace(' ', 'T').replace(/\s*(?:UTC|GMT)$/i, 'Z').replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const direct = providerTimestamp(norm) ?? (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(norm) ? providerTimestamp(norm + 'Z') : null);
+  if (direct) return direct;
+  const ms = Date.parse(v);
+  return /\b20\d{2}\b/.test(v) && /(?:Z|UTC|GMT|[+-]\d{2}:?\d{2})$/i.test(v) && Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
 function list(value) {
   if (value?.hasMore || value?.next || value?.page?.next || value?.metadata?.next || value?.metadata?.hasMore || value?.pagination?.next || value?.meta?.next || value?.paging?.next ||
       (Number.isInteger(value?.total) && value.total > (value.data?.length ?? -1))) throw new Error('metricool_pagination_unverified');
@@ -147,15 +173,15 @@ async function verifiedMedia(fetcher, row, item) {
   return length > 0 && (!Number.isSafeInteger(item.byteLength)||length===item.byteLength) && hash.digest('hex') === item.mediaSha256 ? media : null;
 }
 function analyticsPost(row, destination, id) {
-  const url = row.publicUrl ?? row.permalink ?? row.shareUrl ?? row.url;
+  const url = row.publicUrl ?? row.permalink ?? row.shareUrl ?? row.shareurl ?? row.url;
   const post = url ? exactPost(url, destination) : null;
   return url ? post?.id === id : String(row.postId ?? row.videoId ?? '') === id;
 }
 function analyticsPublicationTime(row) {
-  if (Number.isSafeInteger(row.createTime) && row.createTime >= 1_000_000_000 && row.createTime < 10_000_000_000) {
-    return new Date(row.createTime * 1000).toISOString();
+  for (const v of [row.publishedAt, row.createTime, row.created, row.publicationDate, row.date, row.published]) {
+    const at = analyticsTimestamp(v); if (at) return at;
   }
-  return providerTimestamp(row.publishedAt ?? row.createTime);
+  return null;
 }
 function statusOf(row, destination) {
   return row.providers?.find(p => p.network === destination.network)?.status ?? row.status;
@@ -170,12 +196,15 @@ export function confirmedNonPublishingDraft(row, network) {
 }
 function metricsFrom(row, destination) {
   const metrics = row.providers?.find(p => p.network === destination.network)?.metrics ?? row.metrics ?? row;
-  const views = metrics.views ?? metrics.videoViews ?? metrics.viewCount;
-  const completionRate = metrics.completionRate;
+  // Metricool analytics can report counts as numeric strings ("89"); accept only exact non-negative integers.
+  const int = v => typeof v === 'string' && /^\d{1,15}$/.test(v.trim()) ? Number(v.trim()) : v;
+  const views = int(metrics.views ?? metrics.videoViews ?? metrics.viewCount);
+  const rawRate = metrics.completionRate;
+  const completionRate = typeof rawRate === 'string' && /^\d+(?:\.\d+)?$/.test(rawRate.trim()) ? Number(rawRate) : rawRate;
   if (!Number.isSafeInteger(views) || views < 0 || (completionRate != null &&
       (!Number.isFinite(completionRate) || completionRate < 0 || completionRate > 1))) return null;
   // Optional engagement: only provider-reported non-negative integers (never invented).
-  const pick = (...keys) => { for (const k of keys) if (Number.isSafeInteger(metrics[k]) && metrics[k] >= 0) return metrics[k]; return null; };
+  const pick = (...keys) => { for (const k of keys) { const v = int(metrics[k]); if (Number.isSafeInteger(v) && v >= 0) return v; } return null; };
   return { views, completionRate: completionRate ?? null, likes: pick('likes', 'likeCount'), comments: pick('comments', 'commentCount'), shares: pick('shares', 'shareCount'), saves: pick('saves', 'saved', 'favorites') };
 }
 const schedulerId = row => String(row?.id ?? row?.uuid ?? '');
@@ -281,6 +310,19 @@ export function createPortfolioMetricool({ token, userId, fetcher = fetch, env =
     }
     return rows.filter(row=>provider(row,destination)&&(includeDrafts||row.draft!==true)&&!['deleted','cancelled','canceled','failed'].includes(String(statusOf(row,destination)).toLowerCase()));
   }
+  /** Published scheduler rows can leave Metricool's scheduler list. Attribute from post analytics only when exactly one
+   * post on this account was published within 20 min of the slot AND its text carries the clip's own title line. */
+  async function analyticsFallback(destination, item, now) {
+    const slot = Date.parse(item.scheduledAt), title = tiktokTitle(item.caption).replace(/…$/, '').trim();
+    if (!Number.isFinite(slot) || title.length < 8) return null;
+    const rows = await postAnalytics(destination, new Date(slot - 3_600_000).toISOString(), now);
+    const hits = rows.map(row => ({ row, at: analyticsPublicationTime(row), url: row.publicUrl ?? row.permalink ?? row.shareUrl ?? row.shareurl ?? row.url,
+      text: String(row.text ?? row.videoDescription ?? row.description ?? row.title ?? row.caption ?? '') }))
+      .filter(h => h.at && Math.abs(Date.parse(h.at) - slot) <= 20 * 60_000 && h.url && h.text.includes(title));
+    if (hits.length !== 1) return null;
+    const post = exactPost(hits[0].url, destination);
+    return post ? { ...post, publishedAt: hits[0].at, source: 'metricool_post_analytics_match' } : null;
+  }
   async function postAnalytics(destination, from, now) {
     await destinationSettings(destination);
     return list(await get('/api/v2/analytics/posts/' + destination.network, {
@@ -322,19 +364,26 @@ export function createPortfolioMetricool({ token, userId, fetcher = fetch, env =
     async accountAnalytics(destination, now = new Date()) {
       if (!findDestination(destination)) throw new Error('destination_not_allowlisted');
       const rows = await postAnalytics(destination, new Date(+now - 7 * 86400000).toISOString(), now);
+      const reasons = {}; let sampleKeys = null;
       const posts = rows.slice(0, 200).flatMap(row => {
-        const post = exactPost(row.publicUrl ?? row.permalink ?? row.shareUrl ?? row.url, destination);
+        // Provider id fallback: TikTok analytics rows may carry only the numeric video id (no public URL).
+        const providerId = String(row.postId ?? row.videoId ?? row.providerId ?? row.id ?? '');
+        const post = exactPost(row.publicUrl ?? row.permalink ?? row.shareUrl ?? row.shareurl ?? row.url, destination) ??
+          (destination.network === 'tiktok' && /^\d{15,25}$/.test(providerId) ? { id: providerId, url: `https://www.tiktok.com/@${destination.account}/video/${providerId}` } : null);
         const publishedAt = analyticsPublicationTime(row);
         const metric = metricsFrom(row, destination);
         const reported = row.observedAt ?? row.updatedAt;
-        const providerAt = providerTimestamp(reported);
+        const providerAt = analyticsTimestamp(reported);
+        const why = !post ? 'post' : !publishedAt ? 'publishedAt' : !metric ? 'metric' : (reported != null && !providerAt) ? 'observedAt' : null;
+        if (why) { reasons[why] = (reasons[why] ?? 0) + 1; if (!sampleKeys) sampleKeys = Object.keys(row ?? {}).slice(0, 40).map(k => `${k}:${Array.isArray(row[k]) ? 'array' : row[k] === null ? 'null' : typeof row[k]}`); if (typeof row?.createTime === 'string') sampleKeys.push('createTimeShape:' + row.createTime.slice(0, 40).replace(/[0-9]/g, '9').replace(/[A-Za-z]{4,}/g, 'W')); }
         if (!post || !publishedAt || !metric || Date.parse(publishedAt) > +now ||
             +now - Date.parse(publishedAt) > 7 * 86400000 || (reported != null && !providerAt) || (providerAt && Date.parse(providerAt) > +now)) return [];
-        return [{ ...post, publishedAt, ...metric, observedAt: providerAt ?? now.toISOString(),
+        const text = String(row.text ?? row.videoDescription ?? row.description ?? row.title ?? row.caption ?? '').slice(0, 300);
+        return [{ ...post, publishedAt, text, ...metric, observedAt: providerAt ?? now.toISOString(),
           timing: providerAt ? 'provider_observation_time' : 'retrieved_at_only',
           actualAgeHours: ((providerAt ? Date.parse(providerAt) : +now) - Date.parse(publishedAt)) / 3600000 }];
       }).filter(row => row.actualAgeHours >= 0);
-      return { posts, receivedRows: rows.length, rejectedRows: rows.length-posts.length };
+      return { posts, receivedRows: rows.length, rejectedRows: rows.length-posts.length, rejectReasons: reasons, rejectedSampleKeys: sampleKeys };
     },
     async preflight(destination, item) {
       if (!(await destinationSettings(destination)).canPublish) throw new Error('destination_publish_permission_missing');
@@ -347,10 +396,13 @@ export function createPortfolioMetricool({ token, userId, fetcher = fetch, env =
       const contentDuplicate = rows.some(row => row.text === item.caption || providerMedia(row) === item.mediaUrl);
       const hourClash = rows.some(row => localHour(scheduledTime(row)) === localHour(item.scheduledAt));
       const limit = Number.isSafeInteger(item.dailyLimit) ? Math.max(1, Math.min(SCALED_DAILY_LIMIT, item.dailyLimit)) : DAILY_LIMIT;
-      if (contentDuplicate || hourClash || quotaRows.length >= limit) {
+      // Fair queue: one series gets at most its per-series share of the day; a full day names the series that holds it.
+      const fair = fairSlotDecision({ rows: quotaRows.map(row => ({ text: row.text })), cap: limit, series: item.series ?? (item.candidateId ? STREAMER_SERIES : seriesKeyOf(item.caption)) });
+      if (contentDuplicate || hourClash || quotaRows.length >= limit || !fair.ok) {
         // Same public code for every caller; `detail` tells the streamer worker to stop (content), skip the day (cap) or try another hour.
         const e = new Error('metricool_slot_duplicate_or_daily_cap');
-        e.detail = contentDuplicate ? 'slot_duplicate_content' : quotaRows.length >= limit ? 'daily_cap' : 'slot_duplicate';
+        e.detail = contentDuplicate ? 'slot_duplicate_content' : quotaRows.length >= limit ? 'daily_cap' : !fair.ok ? 'daily_cap' : 'slot_duplicate';
+        e.seriesReason = fair.reason; e.seriesCounts = fair.counts;
         e.dayRows = quotaRows.length; e.dayLimit = limit; e.reservedDraftRows = rows.length - quotaRows.length;
         throw e;
       }
@@ -501,31 +553,36 @@ export function createPortfolioMetricool({ token, userId, fetcher = fetch, env =
       return {id:String(row.id),uuid:String(row.uuid),mediaUrl:native,status:draft?'nonpublishing_draft':active&&disclosure?'scheduled':'unverified',commercialDisclosureVerified:disclosure,confirmedNonPublishingDraft:draft};
     },
     async publication(destination, item, now = new Date()) {
+      // lastObservationMiss: a reason code (no data) so the worker can report why an observation was not taken.
+      const miss = code => { this.lastObservationMiss = code; return null; };
       const rows = await schedule(destination, localDay(new Date(item.scheduledAt)));
       const matches = rows.filter(row => schedulerId(row) === item.metricoolId);
-      if (matches.length !== 1 || !matchingContent(matches[0], item, destination)) return null;
+      if (matches.length > 1) return miss('scheduler_row_ambiguous');
+      if (!matches.length) return (await analyticsFallback(destination, item, now)) ?? miss('scheduler_row_missing');
+      if (!matchingContent(matches[0], item, destination)) return miss('scheduler_content_mismatch');
       const row = matches[0];
       const target = row.providers.find(p => p.network === destination.network);
-      if (!['published', 'posted'].includes(String(statusOf(row, destination)).toLowerCase()) ||
-          !await verifiedMedia(fetcher, row, item)) return null;
-      const post = exactPost(target.publicUrl ?? row.publicUrl ?? row.publishedPostUrl, destination);
-      if (!post) return null;
+      if (!['published', 'posted'].includes(String(statusOf(row, destination)).toLowerCase())) return miss('not_published_yet');
+      if (!await verifiedMedia(fetcher, row, item)) return miss('media_unverified');
+      const post = exactPost(target?.publicUrl ?? row.publicUrl ?? row.publishedPostUrl, destination);
+      if (!post) return miss('public_url_missing');
       let publishedAt = providerTimestamp(target.publishedAt ?? row.publishedAt);
       if (!publishedAt) {
         const analytics = await postAnalytics(destination, new Date(Date.parse(item.scheduledAt) - 3_600_000).toISOString(), now);
         const matches = analytics.filter(row => analyticsPost(row, destination, post.id));
         if (matches.length === 1) publishedAt = analyticsPublicationTime(matches[0]);
       }
-      return publishedAt ? { ...post, publishedAt, source: 'metricool_scheduler' } : null;
+      return publishedAt ? { ...post, publishedAt, source: 'metricool_scheduler' } : miss('published_at_missing');
     },
     async metrics(destination, publication, now) {
       const rows = await postAnalytics(destination, publication.publishedAt, now);
       const matches = rows.filter(row => analyticsPost(row, destination, publication.id));
-      if (matches.length !== 1) return null;
+      if (matches.length !== 1) { this.lastObservationMiss = matches.length ? 'analytics_ambiguous' : 'analytics_row_missing'; return null; }
       const metric = metricsFrom(matches[0], destination);
       const reportedAt = matches[0].observedAt ?? matches[0].updatedAt;
       const providerObservedAt = providerTimestamp(reportedAt);
-      if (reportedAt != null && !providerObservedAt) return null;
+      if (reportedAt != null && !providerObservedAt) { this.lastObservationMiss = 'analytics_time_invalid'; return null; }
+      if (!metric) this.lastObservationMiss = 'analytics_views_missing';
       return metric ? { ...metric, observedAt: providerObservedAt ?? now.toISOString(),
         timing: providerObservedAt ? 'provider_observation_time' : 'retrieved_at_only', source: 'metricool_post_analytics' } : null;
     },

@@ -31,7 +31,7 @@ import { FACTORY_DEFAULT_WRITE_ROOTS, FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY, F
 import type { FactoryJob } from "./software-factory-store";
 import { createFactoryOfficeReviewSweep, type FactoryOfficeReviewEnqueue } from "./software-factory-office-review";
 import { readFactoryOrderProposals } from "./software-factory-order-evidence";
-import { COMPANY_ORDER_CHECKS_ID, createFactoryOrderFileSelector, isFactoryTestPath, listFactorySelectablePaths } from "./software-factory-company-auto";
+import { COMPANY_ORDER_CHECKS_ID, createFactoryOrderFileSelector, previousCompanyOrderSelection, isFactoryTestPath, listFactorySelectablePaths } from "./software-factory-company-auto";
 import { isSelfHealOrder, isValidSelfHealOrder } from "./office-self-heal";
 import type { CreditPacer } from "./credit-pacer-runtime";
 import { blackopsApplicationName } from "./agent-council-store";
@@ -94,7 +94,8 @@ export function countAutoAdmissionsToday(jobs: readonly FactoryJob[], now: Date,
         const source = job.payload?.companyOrder as { orderId?: unknown; revision?: unknown } | undefined;
         return job.ownerKey === ownerKey && job.kind === "discover" && Date.parse(job.createdAt) >= since && typeof source?.orderId === "string" && typeof source.revision === "string" && !isMapped(source.orderId, source.revision)
             // A zero-cost infrastructure stop never reached a provider (#550): it does not consume autoAdmit.maxPerDay.
-            && !isZeroCostInfrastructureChain(jobs, job);
+            // A $0 provider credit/quota rejection was not billed either: it never consumes the daily count.
+            && !isZeroCostInfrastructureChain(jobs, job, { creditAvailable: true });
     }).length;
 }
 /** Admission-side variant: an unprovable count defers admission (no hold). */
@@ -139,6 +140,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     readOrders: (owner: string) => Promise<CompanyOrder[]>;
     githubRequest: (url: string, init: RequestInit) => Promise<Response>;
     modelRequest: (url: string, init: RequestInit) => Promise<Response>;
+    /** Claude routes reserve/settle on the factory monthly API authority too. */
+    anthropicApiAuthority?: import("./software-factory-model-routes").FactoryAnthropicApiAuthority;
     apiPrice?: FactoryApiPrice;
     download: typeof fetch;
     readUi: OperatorUiReader;
@@ -165,6 +168,9 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     priorLedgers?: Credits["ledger"][];
     /** Read-only admission history (e.g. every Claude ledger row, any month). */
     admissionHistory?: ((key: string) => Promise<{ status: string } | null>)[];
+    /** True only when the selected provider has credit (no active cooldown):
+     * $0 credit/quota rejections then become bounded-retry eligible. */
+    creditProviderAvailable?: boolean;
 }) {
     const config = validateAsistenteOperatorConfig(raw), { store, credits, now } = deps;
     if (config.ui.workflowId !== config.checks.workflowId || config.ui.workflowSha256 !== config.checks.workflowSha256 || new Set(config.orders.map(o => o.id)).size !== config.orders.length || typeof deps.readUi !== "function")
@@ -185,7 +191,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
      * readiness check passes; otherwise the latest admitted attempt (idempotent). */
     const apiReady = async () => { const read = (store as { apiBudgetStatus?: (o: string) => Promise<{ paidAdmissionReady?: boolean }> }).apiBudgetStatus; if (typeof read !== "function") return false; try { return (await read.call(store, owner)).paidAdmissionReady === true; } catch { return false; } };
     const retryIndex = async (order: CompanyOrder, jobs?: readonly FactoryJob[]) => { const p = await project(), base = companyOrderJob(order, p, config.reservations.discover), revision = (base.payload!.companyOrder as { revision: string }).revision;
-        const list = jobs ?? await store.list(owner), next = companyOrderRetryAttempt(list, ownerKey, order.id, revision);
+        const list = jobs ?? await store.list(owner), next = companyOrderRetryAttempt(list, ownerKey, order.id, revision, { creditAvailable: deps.creditProviderAvailable === true });
         if (next === 0) return 0; const admitted = list.some(j => j.ownerKey === ownerKey && j.kind === "discover" && j.key === companyOrderJob(order, p, 1, next).key);
         return admitted || await apiReady() ? next : next - 1; };
     const retries = new Map<string, number>();
@@ -248,6 +254,26 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         // queue alone: job present -> settle at 0; job absent -> release the hold.
         const queued = async () => (await store.list(owner)).filter(j => j.ownerKey === ownerKey && j.key === expected.key && j.projectId === config.projectId && j.kind === "discover");
         const noProviderEvidence = `factory-admission-no-provider:${hash([owner, expected.key])}`;
+        // An already-settled admission whose job is queued is returned as-is,
+        // before reserve(): job input fields derived from config (reservations,
+        // payload shape) may have changed since it was admitted, and re-reserving
+        // the same key with a different request hash is CREDIT_IDEMPOTENCY_CONFLICT,
+        // which quarantined every scheduling sweep. No new hold, no provider call.
+        if (!elsewhere) {
+            const prior = await credits.ledger.reservation(key);
+            if (prior && prior.status === "settled") {
+                const found = await queued();
+                if (found.length === 1) return found[0];
+                throw Error("FACTORY_OPERATOR_ADMISSION_RECEIPT_UNAVAILABLE");
+            }
+            // Same for an interrupted (stale) hold: decide it from the queue first.
+            if (prior && prior.status === "reserved" && now().getTime() - Date.parse((prior as { createdAt?: string }).createdAt ?? "") >= STALE_ADMISSION_HOLD_MS) {
+                const found = await queued();
+                if (found.length === 1) { await credits.ledger.settle({ key, actualMicroUsd: 0, evidenceId: noProviderEvidence }); return found[0]; }
+                if (found.length !== 0) throw Error("FACTORY_OPERATOR_ADMISSION_RECEIPT_UNAVAILABLE");
+                await credits.ledger.releaseUndispatched(key, (prior as { createdAt: string }).createdAt);
+            }
+        }
         let reservation = elsewhere ? { admitted: false as const, reservation: elsewhere } : await credits.ledger.reserve({ key, consumer: "factory", requestSha256, maximumMicroUsd });
         if (!elsewhere && !reservation.admitted && reservation.reservation.status === "reserved"
             && now().getTime() - Date.parse((reservation.reservation as { createdAt?: string }).createdAt ?? "") >= STALE_ADMISSION_HOLD_MS) {
@@ -296,8 +322,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     // OpenAI shared credit could not be admitted at startup. Undefined keeps
     // the exact single-provider behavior.
     const claudeModel = (pricing: Credits["pricing"], request: (url: string, init: RequestInit) => Promise<Response>) => ({ request, model: pricing.model, inputNanoUsdPerToken: pricing.inputNanoUsdPerToken, outputNanoUsdPerToken: pricing.outputNanoUsdPerToken, pricingValidUntil: pricing.validUntil, maxInputTokens: config.maxInputTokens, now, effort: "high" as const });
-    const claudeRoute: FactoryModelRoute | undefined = deps.provider === "anthropic" ? { provider: "anthropic", ledger: credits.ledger, model: claudeModel(credits.pricing, deps.modelRequest), historyLedgers: [...(deps.priorLedgers ?? [])] }
-        : deps.fallback ? { provider: "anthropic", ledger: deps.fallback.ledger, model: claudeModel(deps.fallback.pricing, deps.fallback.request) } : undefined;
+    const claudeRoute: FactoryModelRoute | undefined = deps.provider === "anthropic" ? { provider: "anthropic", ledger: credits.ledger, model: claudeModel(credits.pricing, deps.modelRequest), historyLedgers: [...(deps.priorLedgers ?? [])], ...(deps.anthropicApiAuthority ? { apiAuthority: deps.anthropicApiAuthority } : {}) }
+        : deps.fallback ? { provider: "anthropic", ledger: deps.fallback.ledger, model: claudeModel(deps.fallback.pricing, deps.fallback.request), ...(deps.anthropicApiAuthority ? { apiAuthority: deps.anthropicApiAuthority } : {}) } : undefined;
     const routesFor = (openAiModel: typeof model): FactoryModelRoute[] | undefined => deps.provider === "anthropic" ? [claudeRoute!]
         : claudeRoute ? [{ provider: "openai", ledger: credits.ledger, model: openAiModel }, claudeRoute] : undefined;
     const draftsToday = async (at: Date, signal?: AbortSignal) => { signal?.throwIfAborted(); return countDraftPullRequestsToday(await store.list(owner), at, ownerKey); };
@@ -309,13 +335,14 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             if (Number.isSafeInteger(data.size) && data.size! > 200000) throw Error("FACTORY_SELECTION_SOURCE_TOO_LARGE");
             if (data.encoding !== "base64" || typeof data.content !== "string" || !Number.isSafeInteger(data.size)) throw Error("FACTORY_SELECTION_SOURCE_INVALID");
             const bytes = Buffer.from(data.content.replace(/\s/g, ""), "base64"); if (bytes.length !== data.size) throw Error("FACTORY_SELECTION_SOURCE_INVALID");
-            return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } });
+            return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); },
+        previousSelection: async (orderId, revision) => previousCompanyOrderSelection(await store.list(owner), ownerKey, orderId, revision) });
     const discover = createCompanyOrderDiscovery({ readMainOrder: id => readMainOrder(owner, id), resolveHead: async (repo, signal) => { signal.throwIfAborted(); if (repo !== ASISTENTE_REPOSITORY)
             throw Error("FACTORY_OPERATOR_REPOSITORY_INVALID"); return (await client.git.getRef({ owner: "robertmanzanillag-jpg", repo: "blackops-reminder", ref: `heads/${config.baseBranch}` })).data.object.sha; }, inspectOrder: async (order, baseSha, signal, budget) => { signal.throwIfAborted(); const { mapping, revision } = await resolve(order); if (!mapping) {
             // Automatic order: current head of the base branch, code-owned generic
             // scenario, and a validated, persisted file selection. The order text is
             // requirements only; scope, kind and acceptance are enforced here.
-            const selected = await selectFiles({ orderId: order.id, revision, orderText: order.text, baseSha, maxCostCents: budget.maxCostCents, signal });
+            const selected = await selectFiles({ orderId: order.id, revision, orderText: order.text, baseSha, maxCostCents: budget.maxCostCents, signal, ...(budget.retry ? { retry: budget.retry } : {}) });
             if (selected.status !== "selected") return { blocked: selected.reason, costCents: selected.costCents };
             return { kind: selected.kind, regressionScenarioId: COMPANY_ORDER_CHECKS_ID, sourcePaths: selected.paths, costCents: selected.costCents, ...(selected.modelProvider ? { modelProvider: selected.modelProvider } : {}) };
         } if (baseSha !== mapping.baseSha)
@@ -381,6 +408,7 @@ const OPENAI_STARTUP_FALLBACK_CODES = new Set([
     "FACTORY_OPERATOR_CREDIT_UNAVAILABLE", "FACTORY_OPERATOR_CREDIT_UNCERTAIN", "FACTORY_OPERATOR_CREDIT_EXPIRED",
     "FACTORY_OPERATOR_CREDIT_OVERRUN", "FACTORY_OPERATOR_CREDIT_INSUFFICIENT", "FACTORY_OPERATOR_PRICING_EXPIRED",
     "CREDIT_RUNTIME_CONFIGURATION_REQUIRED", "CREDIT_NOT_INITIALIZED", "CREDIT_EXPIRED", "FACTORY_OPENAI_CREDENTIAL_REQUIRED",
+    "FACTORY_OPENAI_PROVIDER_COOLDOWN",
 ]);
 /** An admission reserve -> enqueue -> settle takes seconds; a `reserved`
  * admission hold older than this belongs to an interrupted run. */
@@ -396,13 +424,18 @@ export async function resolveFactoryModelCredits(input: { env: NodeJS.ProcessEnv
      * loaded OpenAI ledger available as admission history. */
     loadOpenAi: () => Promise<{ credits: Credits; apiPrice?: FactoryApiPrice; createRequest: () => (url: string, init: RequestInit) => Promise<Response> }>;
     loadAnthropic: () => Promise<{ credits: Credits; modelRequest: (url: string, init: RequestInit) => Promise<Response> }>;
-    log?: (message: string) => void; }) {
+    log?: (message: string) => void;
+    /** Active persisted out-of-credit flags (server/ai-provider-credit-cooldown). */
+    cooldowns?: Partial<Record<"openai" | "anthropic", { reason: string; until: string }>>; }) {
     const { factoryAnthropicFallbackEnabled } = await import("./software-factory-anthropic-ledger");
     const enabled = factoryAnthropicFallbackEnabled(input.env);
     let openAi: { credits: Credits; apiPrice?: FactoryApiPrice; modelRequest: (url: string, init: RequestInit) => Promise<Response> } | undefined, openAiLedger: Credits["ledger"] | undefined, openAiError: unknown;
     try {
         const loaded = await input.loadOpenAi();
         openAiLedger = loaded.credits.ledger;
+        // OpenAI said "out of credit" recently: go straight to Claude until the
+        // cooldown expires (then this job probes OpenAI again).
+        if (enabled && input.cooldowns?.openai) throw Error("FACTORY_OPENAI_PROVIDER_COOLDOWN");
         assertFactoryCreditReady(await loaded.credits.ledger.status(), input.requiredMicroUsd, loaded.credits.pricing.validUntil, input.now().getTime());
         openAi = { credits: loaded.credits, modelRequest: loaded.createRequest(), ...(loaded.apiPrice?{apiPrice:loaded.apiPrice}:{}) };
     } catch (error) {
@@ -415,9 +448,13 @@ export async function resolveFactoryModelCredits(input: { env: NodeJS.ProcessEnv
         // failure never blocks the OpenAI path.
         try {
             const claude = await input.loadAnthropic();
+            // Claude is out of credit: OpenAI alone; the Claude ledger stays as
+            // read-only history so a key is never replayed across providers.
+            if (input.cooldowns?.anthropic) { input.log?.("Factory Claude fallback paused (ANTHROPIC_CREDIT_EXHAUSTED cooldown); OpenAI only."); return { provider: "openai" as const, credits: openAi!.credits, modelRequest: openAi!.modelRequest, ...(openAi!.apiPrice?{apiPrice:openAi!.apiPrice}:{}), priorLedgers: [claude.credits.ledger] }; }
             return { provider: "openai" as const, credits: openAi!.credits, modelRequest: openAi!.modelRequest, ...(openAi!.apiPrice?{apiPrice:openAi!.apiPrice}:{}), fallback: { ledger: claude.credits.ledger, pricing: claude.credits.pricing, request: claude.modelRequest }, priorLedgers: [claude.credits.ledger] };
         } catch (error) { input.log?.(`Factory Claude fallback unavailable (${errorCode(error) ?? "FACTORY_ANTHROPIC_FALLBACK_UNAVAILABLE"}); continuing with OpenAI only.`); return { provider: "openai" as const, credits: openAi!.credits, modelRequest: openAi!.modelRequest, ...(openAi!.apiPrice?{apiPrice:openAi!.apiPrice}:{}) }; }
     }
+    if (input.cooldowns?.anthropic) throw Error("FACTORY_ALL_PROVIDERS_CREDIT_EXHAUSTED");
     // Surface the real code-owned cause (never exception text or data).
     const claude = await input.loadAnthropic().catch(error => { const code = errorCode(error); throw Error(code && /^(?:FACTORY_ANTHROPIC_|CREDIT_)/.test(code) ? (code.startsWith("CREDIT_") ? `FACTORY_ANTHROPIC_${code}` : code) : "FACTORY_ANTHROPIC_FALLBACK_UNAVAILABLE"); });
     try { assertFactoryCreditReady(await claude.credits.ledger.status(), input.requiredMicroUsd, claude.credits.pricing.validUntil, input.now().getTime()); }
@@ -444,7 +481,21 @@ async function installed(store: Store) {
     const config = validateAsistenteOperatorConfig(applyFactoryOperatorEnvOverride(JSON.parse(await privateFile(env.SOFTWARE_FACTORY_OPERATOR_CONFIG, 65536)), env));
     if (env.SOFTWARE_FACTORY_OWNER_ID !== config.owner || env.DEFAULT_USER_ID !== config.owner)
         throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
-    const selected = await resolveFactoryModelCredits({ env, now, requiredMicroUsd: (config.reservations.build + config.reservations.review) * 10000, log: message => console.error(message),
+    // Persisted out-of-credit flags shared with the office (read failure = none;
+    // each ledger still fails closed on its own).
+    const cooldown = await import("./ai-provider-credit-cooldown");
+    const cooldownStore = env.AGENT_COUNCIL_STORAGE === "postgres" ? await getCouncilStore() : undefined;
+    const { factoryAnthropicFallbackEnabled: claudeOn } = await import("./software-factory-anthropic-ledger");
+    // Expired OpenAI cooldown: zero-cost probe first; still out of credit = renew and use Claude.
+    const cooldowns = cooldownStore ? await cooldown.refreshExpiredOpenAiCooldown({ store: cooldownStore, now, env, claudeEnabled: claudeOn(env),
+        active: (await cooldown.readProviderCooldowns(cooldownStore, now())).active, log: message => console.error(message) }) : {};
+    if (cooldownStore) {
+        const { setFactoryProviderCreditHooks } = await import("./software-factory-model-routes");
+        setFactoryProviderCreditHooks({
+            onCreditExhausted: async (provider, reason) => { console.error(`[ai-provider-credit-exhausted] ${JSON.stringify({ consumer: "factory", provider, reason })}`); await cooldown.markProviderCreditExhausted(cooldownStore, provider, reason, now(), cooldown.providerCooldownMs(env)); },
+            onProviderCompleted: provider => cooldown.clearProviderCooldown(cooldownStore, provider) });
+    }
+    const selected = await resolveFactoryModelCredits({ env, now, cooldowns, requiredMicroUsd: (config.reservations.build + config.reservations.review) * 10000, log: message => console.error(message),
         loadOpenAi: async () => {
             const credits = await loadSharedCreditRuntime(env, now);
             // Monetary gate price: the operator catalog when configured, else the
@@ -505,7 +556,9 @@ async function installed(store: Store) {
             return { proposals: linkFactoryOfficeReviews(config.owner, read.proposals, runs as any), status: read.status };
         } });
     }
-    return createAsistenteOperatorComposition(config, { store, credits, githubRequest, modelRequest, provider: selected.provider,
+    // Claude spend also counts against the factory's monthly API authority (same reserve/settle path as OpenAI).
+    const anthropicApiAuthority = { store: configuredSoftwareFactoryStore, owner: () => config.owner };
+    return createAsistenteOperatorComposition(config, { store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
         ...("apiPrice" in selected && selected.apiPrice ? {apiPrice:selected.apiPrice}:{}),
         ...("fallback" in selected && selected.fallback ? { fallback: selected.fallback } : {}), ...("priorLedgers" in selected ? { priorLedgers: selected.priorLedgers } : {}),
         // Claude admission rows (any month) count as history even when the
