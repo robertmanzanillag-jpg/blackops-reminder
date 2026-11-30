@@ -85,7 +85,8 @@ export function journalTrend(today: JournalDay, yesterday: JournalDay): JournalT
 
 export type JournalInput = { company?: { careers?: Record<string, unknown> }; kongCompany?: { careers?: Record<string, unknown> }; officeExecution?: unknown; lessons?: Array<{ subject?: string }> };
 
-export function buildAgentJournal(state: JournalInput, now: number, names: Record<string, string> = {}, roster: Array<{ id: string; name: string }> = []): AgentJournalView {
+/** notes: extra persisted per-agent lines for today (e.g. the dropshipping hot-products top-list changes), shown first. */
+export function buildAgentJournal(state: JournalInput, now: number, names: Record<string, string> = {}, roster: Array<{ id: string; name: string }> = [], notes: Record<string, string[]> = {}): AgentJournalView {
   const today = dayOf(now), yesterday = dayOf(now - 86_400_000);
   const exec = isObj(state.officeExecution) ? state.officeExecution : {};
   const samples = collectOutcomeSamples({ roleWorkJobs: jobsOf(exec.roleWork), internalWorkJobs: jobsOf(exec.internalWork), deskWorkJobs: jobsOf(exec.deskWork), factoryLedger: exec.factoryCareers });
@@ -95,6 +96,7 @@ export function buildAgentJournal(state: JournalInput, now: number, names: Recor
   for (const r of roster) ids.set(r.id, r.name);
   for (const id of Object.keys(careers)) if (!ids.has(id)) ids.set(id, names[id] || id);
   for (const s of samples) if (!ids.has(s.agentId)) ids.set(s.agentId, names[s.agentId] || s.agentId);
+  for (const id of Object.keys(notes)) if (notes[id]?.length && !ids.has(id)) ids.set(id, names[id] || id);
   const ownedTypes = (id: string) => Object.entries(COST_OWNERS).filter(([, owner]) => owner === id).map(([type]) => type);
   const spentFor = (id: string, day: string) => {
     const types = ownedTypes(id);
@@ -112,8 +114,8 @@ export function buildAgentJournal(state: JournalInput, now: number, names: Recor
     const pointsToday = points !== null && tStart !== undefined ? points - tStart : null;
     const pointsYesterday = tStart !== undefined && yStart !== undefined ? tStart - yStart : null;
     const t = dayStats(mine, today, spentFor(id, today), pointsToday), y = dayStats(mine, yesterday, spentFor(id, yesterday), pointsYesterday);
-    const didToday = mine.filter(s => s.at.slice(0, 10) === today).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6)
-      .map(s => `${s.at.slice(11, 16)} UTC · ${s.status === "completed" ? "completado" : "bloqueado"}${s.reason ? ` (${s.reason})` : ""}${s.diagnostics.length ? ` · ${s.diagnostics.slice(0, 3).join(", ")}` : ""}`);
+    const didToday = [...(notes[id] || []).slice(0, 6), ...mine.filter(s => s.at.slice(0, 10) === today).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6)
+      .map(s => `${s.at.slice(11, 16)} UTC · ${s.status === "completed" ? "completado" : "bloqueado"}${s.reason ? ` (${s.reason})` : ""}${s.diagnostics.length ? ` · ${s.diagnostics.slice(0, 3).join(", ")}` : ""}`)].slice(0, 12);
     const eff = career && isObj(career.efficiency) ? career.efficiency : null;
     const effTrend = eff && ["mejor", "peor", "igual", "nuevo"].includes(String(eff.trend)) ? eff.trend as JournalAgent["efficiencyTrend"] : null;
     const skills = career && Array.isArray(career.skills) ? career.skills.filter(s => isObj(s) && typeof s.id === "string" && s.id.startsWith("leccion:")).length : 0;

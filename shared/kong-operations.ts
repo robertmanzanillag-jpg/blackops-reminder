@@ -130,10 +130,22 @@ export type KongOperationsState = {
   results: PublicationResult[];
   metricsCheckedAt: string | null;
   events: Array<{ at: string; text: string }>;
+  /** Read-only analytics of KONG's own published posts (shared/kong-video-brief.mjs). Not publications by the office. */
+  observed?: KongObservedAnalytics | null;
 };
 
+export type KongObservedPost = { network: "tiktok"; postId: string; publishedAt: string | null; views: number; likes: number | null; comments: number | null; shares: number | null; hook: string | null; format: string; language: string };
+export type KongObservedAnalytics = {
+  checkedAt: string;
+  source: "analytics";
+  posts: KongObservedPost[];
+  brief: { generatedAt: string; totals: { posts: number; views: number; medianViews: number | null }; recommendations: Record<string, unknown>; ideas: string[]; heldReasons: string[] } | null;
+};
+export const OBSERVED_MAX_AGE_MS = 48 * 60 * 60_000;
+const MAX_OBSERVED = 60;
+
 export function emptyKongOperations(): KongOperationsState {
-  return { version: 1, cards: [], rejected: [], inbox: [], lease: null, publications: [], results: [], metricsCheckedAt: null, events: [] };
+  return { version: 1, cards: [], rejected: [], inbox: [], lease: null, publications: [], results: [], metricsCheckedAt: null, events: [], observed: null };
 }
 
 export function parseKongOperations(value: unknown): KongOperationsState {
@@ -150,7 +162,38 @@ export function parseKongOperations(value: unknown): KongOperationsState {
     results: list(v.results, (item) => typeof item.uuid === "string"),
     metricsCheckedAt: typeof v.metricsCheckedAt === "string" ? v.metricsCheckedAt : null,
     events: list(v.events, (item) => typeof item.text === "string"),
+    observed: parseObserved(v.observed),
   };
+}
+
+const count = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : null);
+const shortOrNull = (t: unknown, max = 120) => (typeof t === "string" && t.length ? t.slice(0, max) : null);
+function parseObserved(value: unknown): KongObservedAnalytics | null {
+  const v = value as Partial<KongObservedAnalytics> | null;
+  if (!v || typeof v !== "object" || v.source !== "analytics" || !iso.safeParse(v.checkedAt).success || !Array.isArray(v.posts)) return null;
+  const posts: KongObservedPost[] = [];
+  for (const p of v.posts.slice(0, MAX_OBSERVED) as Array<Record<string, unknown>>) {
+    const views = count(p?.views);
+    if (!p || p.network !== "tiktok" || typeof p.postId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(p.postId) || views === null) continue;
+    if (personalDataIn(String(p.hook ?? ""))) continue;
+    posts.push({ network: "tiktok", postId: p.postId, publishedAt: iso.safeParse(p.publishedAt).success ? (p.publishedAt as string) : null, views,
+      likes: count(p.likes), comments: count(p.comments), shares: count(p.shares), hook: shortOrNull(p.hook), format: shortOrNull(p.format, 40) ?? "other", language: shortOrNull(p.language, 10) ?? "unknown" });
+  }
+  const b = v.brief as KongObservedAnalytics["brief"];
+  const brief = b && typeof b === "object" && iso.safeParse(b.generatedAt).success && b.totals && Array.isArray(b.ideas) && Array.isArray(b.heldReasons)
+    ? { generatedAt: b.generatedAt, totals: { posts: count(b.totals.posts) ?? 0, views: count(b.totals.views) ?? 0, medianViews: count(b.totals.medianViews) },
+      recommendations: b.recommendations && typeof b.recommendations === "object" ? b.recommendations : {},
+      ideas: b.ideas.filter((i): i is string => typeof i === "string" && !personalDataIn(i)).slice(0, 5).map((i) => i.slice(0, 300)),
+      heldReasons: b.heldReasons.filter((r): r is string => typeof r === "string").slice(0, 10) }
+    : null;
+  return { checkedAt: v.checkedAt as string, source: "analytics", posts, brief };
+}
+
+/** Replace the analytics snapshot (read-only provider numbers). Never touches publications or the lease. */
+export function recordObservedAnalytics(state: KongOperationsState, input: unknown, now: number): KongOperationsState {
+  const parsed = parseObserved({ ...(input as object), source: "analytics", checkedAt: new Date(now).toISOString() });
+  if (!parsed) throw new KongOpsError("invalid", "Analitica de KONG invalida.");
+  return { ...state, observed: parsed };
 }
 
 function event(state: KongOperationsState, at: string, text: string): KongOperationsState["events"] {
@@ -546,9 +589,13 @@ export function kongOperationsStatus(state: KongOperationsState, now: number) {
   // Poll/refresh time is not source freshness. Empty exports and historical rows
   // cannot make the agent look healthy; every confirmed publication needs evidence.
   const metricsFresh = measured > 0 && measured === confirmed.length;
+  const observed = state.observed && now - Date.parse(state.observed.checkedAt) <= OBSERVED_MAX_AGE_MS ? state.observed.posts.length : 0;
   return {
     [KONG_METRICS_AGENT]: !confirmed.length
-      ? { state: "needs-setup" as const, label: "Sin publicaciones confirmadas que medir" }
+      ? observed
+        // Measured KONG posts from provider analytics (published by Codex); reads never earn career points.
+        ? { state: "checking" as const, label: `${observed} publicaciones de KONG medidas (TikTok, analytics) · sin trabajo nuevo acreditado` }
+        : { state: "needs-setup" as const, label: "Sin publicaciones confirmadas que medir" }
       : metricsFresh
         // Available data is not a new completed task. Until a durable one-use
         // receipt drives career scoring, repeated reads must never earn points.

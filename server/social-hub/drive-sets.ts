@@ -35,12 +35,46 @@ async function assertInFolder(d: any, id: string) {
   return m.data;
 }
 
-export async function streamSetVideo(id: string, res: Response): Promise<void> {
+/** Parses a single "bytes=a-b" / "bytes=a-" / "bytes=-n" range. null = serve whole file; "invalid" = 416. */
+export function parseByteRange(header: string | undefined, size: number | null): { start: number; end: number } | null | "invalid" {
+  if (!header || !size) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  let start: number, end: number;
+  if (m[1] === "") { start = Math.max(0, size - Number(m[2])); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (start >= size || start > end) return "invalid";
+  return { start, end };
+}
+
+let accountCache: { email: string; at: number } | null = null;
+/** Google account behind the Drive refresh token (diagnostic: the folder must be visible to it). */
+export async function driveAccountEmail(): Promise<string> {
+  if (accountCache && Date.now() - accountCache.at < 600_000) return accountCache.email;
+  try {
+    const d: any = await drive();
+    const r = await d.about.get({ fields: "user(emailAddress)" });
+    accountCache = { email: String(r.data?.user?.emailAddress || "unknown"), at: Date.now() };
+  } catch { accountCache = { email: "unknown", at: Date.now() }; }
+  return accountCache.email;
+}
+
+/** Streams the set (never buffered). Honors HTTP Range so ffmpeg can seek a 9 GB set without downloading it whole. */
+export async function streamSetVideo(id: string, res: Response, rangeHeader?: string): Promise<void> {
   const d: any = await drive();
   const meta = await assertInFolder(d, id);
-  const r = await d.files.get({ fileId: id, alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+  const size = meta.size ? Number(meta.size) : null;
+  const range = parseByteRange(rangeHeader, size);
+  res.setHeader("Accept-Ranges", "bytes");
+  if (range === "invalid") { res.status(416).setHeader("Content-Range", `bytes */${size}`); res.end(); return; }
+  const r = await d.files.get({ fileId: id, alt: "media", supportsAllDrives: true },
+    { responseType: "stream", ...(range ? { headers: { Range: `bytes=${range.start}-${range.end}` } } : {}) });
   res.setHeader("Content-Type", meta.mimeType || "video/mp4");
-  if (meta.size) res.setHeader("Content-Length", String(meta.size));
+  if (range) {
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+    res.setHeader("Content-Length", String(range.end - range.start + 1));
+  } else if (size) res.setHeader("Content-Length", String(size));
   await new Promise<void>((resolve, reject) => { r.data.on("error", reject); res.on("close", resolve); r.data.pipe(res); });
 }
 
@@ -50,4 +84,32 @@ export async function trashSetVideo(id: string): Promise<{ id: string; trashed: 
   await assertInFolder(d, id);
   await d.files.update({ fileId: id, requestBody: { trashed: true }, supportsAllDrives: true });
   return { id, trashed: true };
+}
+
+export interface DriveSetsError { status: number; code: string; error: string; hint: string; upstream?: string }
+
+/**
+ * Turns Google/auth failures into an actionable error instead of a bare 502 "Bad Request".
+ * A token-endpoint 400 (invalid_grant / invalid_client) surfaces from googleapis as just "Bad Request".
+ */
+export function classifyDriveSetsError(e: any): DriveSetsError {
+  const msg = String(e?.message || "Drive error");
+  const data = e?.response?.data;
+  const upstreamCode = typeof data?.error === "string" ? data.error : data?.error?.status || data?.error?.errors?.[0]?.reason || "";
+  const upstreamDesc = data?.error_description || data?.error?.message || "";
+  const upstream = [upstreamCode, upstreamDesc].filter(Boolean).join(": ") || undefined;
+  const status = Number(e?.status || e?.code || e?.response?.status) || 0;
+  const url = String(e?.config?.url || e?.response?.config?.url || "");
+  const text = `${msg} ${upstream || ""}`;
+  const auth = "Reconecta Google Drive en /api/google-drive/auth, o renueva GOOGLE_DRIVE_REFRESH_TOKEN (Replit Secrets) con el mismo GOOGLE_CLIENT_ID/SECRET; si la app OAuth está en modo Testing el token caduca a los 7 días.";
+  if (/DEFAULT_USER_ID/.test(msg)) return { status: 500, code: "drive_system_user_missing", error: msg, hint: "Define DEFAULT_USER_ID en Replit Secrets.", upstream };
+  if (/not configured|not connected|connector/i.test(msg)) return { status: 503, code: "drive_not_connected", error: msg, hint: auth, upstream };
+  if (/invalid_grant|invalid_client|unauthorized_client|expired or revoked/i.test(text) || /oauth2|token/i.test(url) || status === 401) {
+    return { status: 503, code: "drive_auth_failed", error: "Google rechazó las credenciales de Drive.", hint: auth, upstream: upstream || msg };
+  }
+  if (status === 403) return { status: 503, code: "drive_permission_denied", error: msg, hint: "La cuenta conectada no tiene acceso a la carpeta de sets; compártela con esa cuenta.", upstream };
+  if (status === 404 || /File not found/i.test(text)) return { status: 503, code: "drive_folder_not_found", error: msg, hint: "BLACKROOM_SETS_DRIVE_FOLDER_ID debe ser el ID al final de la URL de la carpeta (drive.google.com/drive/folders/<ID>).", upstream };
+  if (status === 400 || /Bad Request|Invalid Value/i.test(text)) return { status: 502, code: "drive_bad_request", error: msg, hint: `Drive devolvió 400. Si upstream está vacío suele ser el refresh del token (ver drive_auth_failed): ${auth} Revisa también BLACKROOM_SETS_DRIVE_FOLDER_ID.`, upstream };
+  if (/inválido|no está en la carpeta/i.test(msg)) return { status: 400, code: "drive_set_invalid", error: msg, hint: "Usa un ID listado por /social-hub-agent/drive/sets.", upstream };
+  return { status: 502, code: "drive_error", error: msg, hint: "Error de Google Drive.", upstream };
 }
