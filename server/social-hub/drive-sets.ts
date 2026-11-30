@@ -35,12 +35,46 @@ async function assertInFolder(d: any, id: string) {
   return m.data;
 }
 
-export async function streamSetVideo(id: string, res: Response): Promise<void> {
+/** Parses a single "bytes=a-b" / "bytes=a-" / "bytes=-n" range. null = serve whole file; "invalid" = 416. */
+export function parseByteRange(header: string | undefined, size: number | null): { start: number; end: number } | null | "invalid" {
+  if (!header || !size) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  let start: number, end: number;
+  if (m[1] === "") { start = Math.max(0, size - Number(m[2])); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (start >= size || start > end) return "invalid";
+  return { start, end };
+}
+
+let accountCache: { email: string; at: number } | null = null;
+/** Google account behind the Drive refresh token (diagnostic: the folder must be visible to it). */
+export async function driveAccountEmail(): Promise<string> {
+  if (accountCache && Date.now() - accountCache.at < 600_000) return accountCache.email;
+  try {
+    const d: any = await drive();
+    const r = await d.about.get({ fields: "user(emailAddress)" });
+    accountCache = { email: String(r.data?.user?.emailAddress || "unknown"), at: Date.now() };
+  } catch { accountCache = { email: "unknown", at: Date.now() }; }
+  return accountCache.email;
+}
+
+/** Streams the set (never buffered). Honors HTTP Range so ffmpeg can seek a 9 GB set without downloading it whole. */
+export async function streamSetVideo(id: string, res: Response, rangeHeader?: string): Promise<void> {
   const d: any = await drive();
   const meta = await assertInFolder(d, id);
-  const r = await d.files.get({ fileId: id, alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+  const size = meta.size ? Number(meta.size) : null;
+  const range = parseByteRange(rangeHeader, size);
+  res.setHeader("Accept-Ranges", "bytes");
+  if (range === "invalid") { res.status(416).setHeader("Content-Range", `bytes */${size}`); res.end(); return; }
+  const r = await d.files.get({ fileId: id, alt: "media", supportsAllDrives: true },
+    { responseType: "stream", ...(range ? { headers: { Range: `bytes=${range.start}-${range.end}` } } : {}) });
   res.setHeader("Content-Type", meta.mimeType || "video/mp4");
-  if (meta.size) res.setHeader("Content-Length", String(meta.size));
+  if (range) {
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+    res.setHeader("Content-Length", String(range.end - range.start + 1));
+  } else if (size) res.setHeader("Content-Length", String(size));
   await new Promise<void>((resolve, reject) => { r.data.on("error", reject); res.on("close", resolve); r.data.pipe(res); });
 }
 

@@ -4,12 +4,9 @@
 // Rules: 3-5 clips per day, the same DJ never within 15 days, several clips per set on different days
 // (16 days apart). Once every clip of a set is published, the set goes to Drive trash (recoverable 30 days).
 import { execFile } from "node:child_process";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { buildBlackRoomRenderArgs, extractBlackRoomDj, parseBlackRoomEnergySamples, type BlackRoomEnergySample } from "../server/blackroom-deterministic-editor";
 import { zonedToIso } from "../server/social-hub/metricool-calendar";
@@ -95,14 +92,24 @@ const json = async (p: string, init?: RequestInit) => {
 };
 const saveState = (s: CloudState) => DRY ? Promise.resolve() : api(`/social-hub-agent/state/${AGENT}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(s) });
 
+/** ffmpeg input args that read the set straight from the Social Hub over HTTP (Range seeks, no 9 GB download to disk). */
+export function httpInputArgs(url: string, token: string): string[] {
+  return ["-headers", `Authorization: Bearer ${token}\r\n`, "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "10", "-seekable", "1", "-i", url];
+}
+/** Swaps "-i <src>" in prebuilt ffmpeg args for the HTTP input args. */
+export function withHttpInput(args: string[], url: string, token: string): string[] {
+  const i = args.indexOf("-i");
+  return i < 0 ? args : [...args.slice(0, i), ...httpInputArgs(url, token), ...args.slice(i + 2)];
+}
+
 async function energy(file: string): Promise<BlackRoomEnergySample[]> {
-  const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", "-i", file, "-vn", "-af",
+  const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", ...httpInputArgs(file, TOKEN), "-vn", "-af",
     "aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"],
     { maxBuffer: 256_000_000 });
   return parseBlackRoomEnergySamples(`${stdout}\n${stderr}`);
 }
 async function duration(file: string) {
-  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+  const { stdout } = await run("ffprobe", ["-v", "error", "-headers", `Authorization: Bearer ${TOKEN}\r\n`, "-show_entries", "format=duration", "-of", "csv=p=0", file]);
   return Number(stdout.trim());
 }
 
@@ -130,7 +137,9 @@ async function main() {
   const accounts: any[] = await json("/social-hub-agent/accounts");
   const fb = accounts.find((a) => a.network === "facebook" && /black\s*room/i.test(a.label || ""));
   if (!fb) throw new Error("No hay cuenta de Facebook Black Room conectada en el Social Hub.");
-  const sets: Array<{ id: string; name: string; size: number | null }> = await json("/social-hub-agent/drive/sets");
+  const listRes = await api("/social-hub-agent/drive/sets");
+  const sets: Array<{ id: string; name: string; size: number | null }> = JSON.parse(await listRes.text());
+  console.log(`Drive: carpeta=${listRes.headers.get("x-drive-folder") || "(desconocida: el deploy es anterior a este cambio)"} cuenta=${listRes.headers.get("x-drive-account") || "?"}`);
   const fresh = sets.filter((s) => !state.sets[s.id] && (state.failures[s.id] || 0) < 2);
   console.log(`${sets.length} sets en Drive, ${fresh.length} sin procesar. Cuenta FB: ${fb.label}`);
 
@@ -160,10 +169,9 @@ async function main() {
 async function processSet(set: { id: string; name: string }, dj: string, days: string[], fb: any, state: CloudState): Promise<SetRecord> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "brset-"));
   try {
-    const src = path.join(dir, "set.mp4");
-    console.log(`Descargando ${set.name} (${dj})…`);
-    const r = await api(`/social-hub-agent/drive/sets/${set.id}`);
-    await pipeline(Readable.fromWeb(r.body as any), createWriteStream(src));
+    // Read over HTTP: audio pass streams once, each clip seeks with Range. Nothing big touches the runner disk.
+    const src = `${BASE}/social-hub-agent/drive/sets/${set.id}`;
+    console.log(`Analizando por streaming ${set.name} (${dj})…`);
     const total = await duration(src);
     const offsets = pickDrops(await energy(src), total, days.length);
     if (!offsets.length) throw new Error("No encontré drops en el audio.");
@@ -171,7 +179,7 @@ async function processSet(set: { id: string; name: string }, dj: string, days: s
     for (let k = 0; k < offsets.length; k++) {
       const dur = DURATIONS[k % DURATIONS.length];
       const out = path.join(dir, `clip-${k}.mp4`);
-      await run("ffmpeg", buildBlackRoomRenderArgs(src, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), { maxBuffer: 64_000_000 });
+      await run("ffmpeg", withHttpInput(buildBlackRoomRenderArgs(src, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), src, TOKEN), { maxBuffer: 64_000_000 });
       const day = days[k];
       const slot = SLOT_HOURS[clipsOnDay(state, day) % SLOT_HOURS.length];
       const publishAt = zonedToIso(`${day}T${slot}:00`, TZ);

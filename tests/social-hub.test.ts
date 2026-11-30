@@ -1,4 +1,4 @@
-import { classifyDriveSetsError } from "../server/social-hub/drive-sets";
+import { classifyDriveSetsError, parseByteRange, setsFolderId } from "../server/social-hub/drive-sets";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateSocialPost } from "@shared/social-hub";
@@ -202,4 +202,17 @@ test("missing connector and folder errors get specific codes", () => {
   assert.equal(classifyDriveSetsError(Object.assign(new Error("Insufficient"), { code: 403 })).code, "drive_permission_denied");
   assert.equal(classifyDriveSetsError(Object.assign(new Error("Bad Request"), { code: 400 })).code, "drive_bad_request");
   assert.equal(classifyDriveSetsError(new Error("ID de Drive inválido.")).status, 400);
+});
+
+test("drive sets: env folder overrides the default and ranges are parsed for 9 GB files", () => {
+  const prev = process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID;
+  process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID = " 1RyEEx3TguPkatHuf2TZtDEM1TOPqQ6f_ ";
+  assert.equal(setsFolderId(), "1RyEEx3TguPkatHuf2TZtDEM1TOPqQ6f_");
+  if (prev === undefined) delete process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID; else process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID = prev;
+  const size = 9_206_831_749;
+  assert.deepEqual(parseByteRange("bytes=8000000000-", size), { start: 8_000_000_000, end: size - 1 });
+  assert.deepEqual(parseByteRange("bytes=0-99", size), { start: 0, end: 99 });
+  assert.deepEqual(parseByteRange("bytes=-100", size), { start: size - 100, end: size - 1 });
+  assert.equal(parseByteRange(undefined, size), null);
+  assert.equal(parseByteRange("bytes=9999999999-", size), "invalid");
 });
