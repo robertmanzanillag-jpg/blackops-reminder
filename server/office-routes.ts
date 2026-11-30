@@ -83,7 +83,7 @@ export function registerOfficeRoutes(app: Express, dependencies: {
         const { getSystemUserId } = await import("./user-context");
         const { Pool } = await import("pg");
         const { resolveDatabaseConnectionString } = await import("./database-url");
-        const pool = new Pool({ connectionString: resolveDatabaseConnectionString(), max: 1, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
+        const pool = new Pool({ connectionString: resolveDatabaseConnectionString(), max: 1, connectionTimeoutMillis: 5000, statement_timeout: 5000, application_name: "blackops-dropshipping-hot-journal" });
         try { const lines = hotProductsJournalLines(await readHotState(pool, getSystemUserId()), new Date(at).toISOString().slice(0, 10)); if (lines.length) notes = { dropshipping: lines }; }
         finally { await pool.end().catch(() => {}); }
       } catch { notes = {}; }
