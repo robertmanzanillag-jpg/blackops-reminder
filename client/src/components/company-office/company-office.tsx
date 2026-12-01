@@ -6,6 +6,7 @@ import { ArrowUpRight, Building2, ChevronRight, Pause, Play, Plus, Target, Users
 import { departments, newSimulation, parseSimulation, SIMULATION_KEY, dailyCapacity, advanceDay, hireAgent, hireCost, upgradeCost, upgradeDepartment, nextMonth } from './company-simulation';
 import './company-office.css';
 import { ownerOfficeStorageKey } from '@/lib/owner-office-storage';
+import { KongInvitationLinks } from '../kong-invitation-links';
 import { AgentsWorldOffice } from './agents-world-office';
 const news = [
   ['Growth → Dirección', 'Encontramos una oportunidad. Validamos margen antes de avanzar.'],
@@ -16,7 +17,7 @@ const news = [
   ['Dirección → Todos', 'Reunión de equipo: priorizamos el trabajo que acerca la meta.'],
 ];
 const agentLinks: Record<string,string> = { CEO:'/ceo', Asistente:'/assistant', Revenue:'/revenue-engine', Dropshipping:'/dropshipping-ceo', Code:'/code-agent', GitHub:'/github-agent', 'App QA':'/app-qa-agent', 'Claude Reviewer':'/github-agent', 'Marketing CMO':'/marketing-command-center', Radio:'/radio', Clippers:'/clippers', Portfolio:'/portfolio', Autos:'/automations', Cybersecurity:'/cybersecurity-agent', Legal:'/legal-compliance', Control:'/tools' };
-export function CompanyOffice({ ownerId }: { ownerId: string }) {
+export function CompanyOffice({ ownerId, showKongInvitations = false }: { ownerId: string; showKongInvitations?: boolean }) {
   const storageKey = ownerOfficeStorageKey(SIMULATION_KEY, ownerId);
   const [state,setState] = useState(() => { try { return parseSimulation(localStorage.getItem(storageKey)); } catch { return newSimulation(); } });
   const [storageWarning,setStorageWarning] = useState(false);
@@ -64,6 +65,7 @@ export function CompanyOffice({ ownerId }: { ownerId: string }) {
       <Link href="/dashboard" className="company-link">Dashboard <ArrowUpRight size={15}/></Link>
     </header>
     <div className="company-intro"><p>Explora seis departamentos y planifica un mes de 30 días. Actividad y resultados simulados.</p><span className="simulation-badge">SIMULACIÓN · sin gasto real</span></div>
+    {showKongInvitations && <KongInvitationLinks />}
     <AgentsWorldOffice key={ownerId} ownerId={ownerId} suspended={!running} />
     <div className="company-stats">
       <div><span>Equipo simulado</span><strong>{team} <small>agentes</small></strong></div>

@@ -1362,7 +1362,7 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
     <div className="h-screen overflow-hidden bg-[#05060a] text-foreground">
       <section className="relative h-full overflow-hidden bg-black bg-[linear-gradient(90deg,rgba(148,163,184,0.035)_1px,transparent_1px),linear-gradient(rgba(148,163,184,0.035)_1px,transparent_1px)] bg-[size:64px_64px,64px_64px]">
         <OfficeConnectionsPanel />
-        <SoftwareFactoryPanel />
+        <SoftwareFactoryPanel showKongInvitations={workspace.isOwner} />
         {workspace.isOwner && <KongInvitationsPanel />}
         {workspace.isOwner && <OfficeVerificationPanel ownerId={ownerId} />}
         {workspace.isOwner && <OfficeRosterPanel />}
@@ -2289,7 +2289,7 @@ function AgentsOfficeHome() {
       <button type="button" aria-expanded={showWorld} aria-controls="company-world" onClick={() => setShowWorld(value => !value)} className="w-full rounded-lg px-3 py-2 text-left text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-200">
         {showWorld ? "Ocultar" : "Abrir"} Company World · simulación de departamentos (sin gasto real)
       </button>
-      <div id="company-world" hidden={!showWorld} className="mt-4">{showWorld && <CompanyOffice key={ownerId} ownerId={ownerId} />}</div>
+      <div id="company-world" hidden={!showWorld} className="mt-4">{showWorld && <CompanyOffice key={ownerId} ownerId={ownerId} showKongInvitations={workspace.isOwner} />}</div>
     </section>}
   </div>;
 }

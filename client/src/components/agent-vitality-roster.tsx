@@ -1,3 +1,5 @@
+import { useWorkspaceRole } from "@/lib/workspace-role";
+import { KONG_INVITATION_AGENT_ID } from "@shared/kong-invitation-agent";
 import { useMemo, useState } from "react";
 import { useCouncil } from "@/components/agents-building/agents-building";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -26,6 +28,7 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("es", {
 type VitalityCouncilView = { vitality?: VitalityRow[]; clippersAcademy?: { observedAt: string; lessons: ClippersLesson[] } | null; proposals?: CouncilProposal[] };
 
 export function AgentVitalityRoster({ groups, title = "Vida del equipo", testId = "agent-vitality-roster" }: { groups?: string[]; title?: string; testId?: string }) {
+  const workspace = useWorkspaceRole();
   const council = useCouncil();
   const view = (council.view || null) as unknown as VitalityCouncilView | null;
   const [filter, setFilter] = useState<"todos" | "problemas">("todos");
@@ -59,7 +62,7 @@ export function AgentVitalityRoster({ groups, title = "Vida del equipo", testId 
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group}</p>
       <ul className="mt-1 space-y-1.5">{items.map((row) => <li key={row.agentId} data-testid={`vitality-${row.agentId}`} className="rounded border border-white/10 p-2">
         <div className="flex items-center justify-between gap-2">
-          <b className="truncate">{row.name}</b>
+          <b className="truncate">{testId === "factory-vitality-roster" && workspace.isOwner && row.agentId === KONG_INVITATION_AGENT_ID ? <a className="underline" href="/agents-office?panel=kong-invitations">{row.name}</a> : row.name}</b>
           <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${STATE_CLASS[row.state]}`}>{STATE_LABEL[row.state]}</span>
         </div>
         {row.vida !== null ? <div className="mt-1 flex items-center gap-2">

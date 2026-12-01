@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { apiRequest } from "@/lib/queryClient";
 import type { SoftwareFactoryView, FactoryOfficeReviewLink } from "@shared/software-factory-view";
 import { AgentVitalityRoster } from "@/components/agent-vitality-roster";
+import { KongInvitationLinks } from "./kong-invitation-links";
 import { SoftwareFactoryAgentsBoard } from "@/components/software-factory-agents-board";
 
 /** Read-only display of the office reviewer's verdict. Never implies merge or order completion. */
@@ -34,8 +35,8 @@ const money = (cents: number) => new Intl.NumberFormat("es", { style: "currency"
 const stages: Record<string, string> = { discover: "Buscar mejoras", build: "Construir", simulate: "Simular usuarios", review: "Revisión independiente", deploy: "Publicar", verify: "Verificar publicación", rollback: "Recuperar versión", evaluate: "Evaluar aprendizaje" };
 const statuses: Record<string, string> = { pending: "En cola", running: "En ejecución", completed: "Completado", blocked: "Bloqueado", failed: "Falló", unknown: "Resultado sin confirmar" };
 
-export function SoftwareFactoryPanel() {
-  const [open, setOpen] = useState(false);
+export function SoftwareFactoryPanel({ showKongInvitations = false }: { showKongInvitations?: boolean }) {
+  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).get("panel") === "factory");
   const [project, setProject] = useState<Record<string, string>>({});
   const [journeys, setJourneys] = useState("");
   const [fixed, setFixed] = useState("");
@@ -63,6 +64,7 @@ export function SoftwareFactoryPanel() {
       {query.isPending && <p role="status">Comprobando actividad y presupuesto…</p>}
       {query.isError && <div role="alert"><p>No se pudo comprobar la fábrica. La actividad anterior no confirma que siga trabajando.</p><Button variant="outline" onClick={() => void query.refetch()}>Reintentar</Button></div>}
       {mutation.isError && <p role="alert">No se confirmó el cambio. Actualiza el estado antes de reintentarlo.</p>}
+      {showKongInvitations && <KongInvitationLinks />}
       {open && <SoftwareFactoryAgentsBoard />}
       {data && <div className="space-y-5">
         <div className="space-y-2">

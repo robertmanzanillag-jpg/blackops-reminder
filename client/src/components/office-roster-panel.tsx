@@ -1,3 +1,4 @@
+import { KONG_INVITATION_AGENT_ID } from "@shared/kong-invitation-agent";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -73,7 +74,7 @@ export function OfficeRosterPanel() {
             <ul className="space-y-1.5">
               {agents.map(agent => <li key={agent.id} className="rounded-lg border border-slate-800 bg-slate-900/60 p-2" data-testid={`roster-agent-${agent.id}`}>
                 <div className="flex items-start justify-between gap-2">
-                  <span className="min-w-0 truncate text-sm font-medium">{agent.name}</span>
+                  <span className="min-w-0 truncate text-sm font-medium">{agent.id === KONG_INVITATION_AGENT_ID ? <a className="underline" href="/agents-office?panel=kong-invitations">{agent.name}</a> : agent.name}</span>
                   <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${BADGE[agent.state].className}`}>{BADGE[agent.state].text}</span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-400">Última actividad: {ago(agent.lastActivityAt, now)}</p>

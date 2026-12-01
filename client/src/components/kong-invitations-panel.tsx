@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { trackingSheetUrl } from "./kong-invitation-links";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
 import { KONG_INVITATION_TARGET, kongInvitationReceiptSchema, kongInvitationStatus, type KongInvitationLedger } from "@shared/kong-invitation-agent";
 
 const endpoint = "/api/agents-office/kong-invitations";
 export function KongInvitationsPanel() {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).get("panel") === "kong-invitations");
   const [raw, setRaw] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -37,6 +38,7 @@ export function KongInvitationsPanel() {
     <DialogContent className="max-h-[85vh] overflow-y-auto border-lime-200/20 bg-slate-950 text-white">
       <DialogTitle>Invitaciones a DJs · KONG</DialogTitle>
       <DialogDescription>Coordinador local externo, con la misma carrera y vida de la empresa. Apps Script conserva el único envío autorizado. Esta oficina recibe resultados; no ejecuta ni duplica el correo.</DialogDescription>
+      <a className="text-sm underline" href={trackingSheetUrl} target="_blank" rel="noopener noreferrer">Seguimiento de invitaciones</a>
       <p role="status">{query.isError ? "No se pudo leer el registro." : status.label}</p>
       <p className="text-sm">{status.detail}</p>
       <p className="text-sm">Objetivo de campaña: {KONG_INVITATION_TARGET.daily} por 24 horas y {KONG_INVITATION_TARGET.hourly} por hora.</p>
