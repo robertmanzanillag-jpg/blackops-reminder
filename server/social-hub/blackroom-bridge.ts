@@ -60,7 +60,7 @@ export function normalizeBridgeState(raw: any): BridgeState {
 /** Days 0 (Sunday) .. 6, times "HH:MM" (America/New_York), perDay <= number of times. Throws a Spanish message. */
 export function validateSchedule(input: any): ClipSchedule {
   const days = Array.from(new Set((Array.isArray(input?.days) ? input.days : []).map(Number))).filter((d: any) => Number.isInteger(d) && d >= 0 && d <= 6).sort() as number[];
-  const times = Array.from(new Set((Array.isArray(input?.times) ? input.times : []).map((t: any) => String(t).trim()))).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort() as string[];
+  const times = Array.from(new Set((Array.isArray(input?.times) ? input.times : []).map((t: any) => String(t).trim()))).filter((t: any) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort() as string[];
   if (!days.length) throw new Error("Elige al menos un día para publicar.");
   if (!times.length || times.length > 8) throw new Error("Elige entre 1 y 8 horas de publicación (HH:MM).");
   const perDay = Math.floor(Number(input?.perDay ?? times.length));

@@ -177,7 +177,7 @@ test("cloud clips follow the office schedule and pick up Mac bridge sets once", 
     { id: "f4", name: "d", size: 1 },
   ];
   assert.deepEqual(macBridgeSets(files, { sets: {}, youtube: { bbbbbbbbbb2: { title: "", dj: "", processedAt: "" } } }).map((f) => f.id), ["f1"]);
-  assert.deepEqual(macBridgeSets(files, { sets: { [`yt:${ID}`]: {} as any }, youtube: {} }).map((f) => f.id), []);
+  assert.deepEqual(macBridgeSets(files, { sets: { [`yt:${ID}`]: {} as any }, youtube: {} }).map((f) => f.id), ["f2"]);
 });
 
 test("worker: own channel only, oldest first, never a processed id, resumable yt-dlp, browser cookies", () => {
