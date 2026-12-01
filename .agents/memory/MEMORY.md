@@ -8,3 +8,4 @@
 - [Software factory budget](software-factory-budget.md) — límite total de $100/mes, separado de Replit Pro; no comprar créditos ni habilitar recarga automática.
 - [GitHub source snapshots](github-api-snapshot.md) — si el proxy bloquea archivos comprimidos, reconstruir una revisión desde tree/blob y verificar cada SHA; limitar concurrencia por 429.
 - [Pinned Docker image verification](docker-image-verification.md) — verificar origen oficial, digest de plataforma y versión en el config antes de descargar una imagen.
+- [KONG invitation sender ownership](kong-invitation-sender-ownership.md) — Replit Gmail identity is not the Apps Script sender; verify caps and concurrent reservations in the original sender before resuming.
