@@ -70,6 +70,7 @@ export function AgentsOfficeWorld({
   onSelectAgent,
   onSelectKongAgent,
   onOpenKongOffice,
+  onOpenBlackRoomOffice,
   onOpenContact,
   kongWingRequest = 0,
   initialAgentId,
@@ -81,6 +82,7 @@ export function AgentsOfficeWorld({
   onSelectAgent: (agentId: string, status: AgentLiveStatus) => void;
   onSelectKongAgent: (name: string) => void;
   onOpenKongOffice: () => void;
+  onOpenBlackRoomOffice?: () => void;
   kongWingRequest?: number;
   // Deep link from the central panel (/agents-office?agent=<id>): opens that agent's card and chat.
   initialAgentId?: string;
@@ -137,6 +139,8 @@ export function AgentsOfficeWorld({
   };
   useEffect(() => { if (kongWingRequest > 0) changeWing("kong"); }, [kongWingRequest]);
   const wingRef = useRef(officeWing);
+  const onOpenBlackRoomOfficeRef = useRef(onOpenBlackRoomOffice);
+  onOpenBlackRoomOfficeRef.current = onOpenBlackRoomOffice;
   wingRef.current = officeWing;
   // Bumped after every close attempt so a failed pick can be selected again.
   const [evidenceResetKey, setEvidenceResetKey] = useState(0);
@@ -231,6 +235,7 @@ export function AgentsOfficeWorld({
           sceneRef.current = createOfficeScene(THREE, host, labels, {
             onFocusDepartment: (id) => {
               setFocusedDepartment(id);
+              if (id === "blackroom") onOpenBlackRoomOfficeRef.current?.();
               if (id === "kong") { setOfficeWing("kong"); setFocusedDepartment(null); setPanelAgentId(null); return; }
               if (id?.startsWith("kong-city:")) {
                 setOfficeWing("kong");

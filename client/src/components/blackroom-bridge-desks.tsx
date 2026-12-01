@@ -14,7 +14,7 @@ const PHASE: Record<string, string> = {
   paused: "En pausa", blocked: "YouTube pidió verificación", error: "Error (reintenta solo)", offline: "Mac apagado",
 };
 
-interface Status {
+export interface BlackRoomBridgeStatus {
   bridge: { paused: boolean; online: boolean; device: any; devices: any[]; lastSet: any; queue: Array<{ videoId: string; title: string }>; processedCount: number };
   clips: { paused: boolean; schedule: { days: number[]; times: string[]; perDay: number; timezone: string }; lastSet: any; lastYoutube: any; upcoming: any[]; setsCount: number };
 }
@@ -25,12 +25,12 @@ function Dot({ tone }: { tone: "on" | "off" | "warn" }) {
 
 export function BlackRoomBridgeDesks() {
   const qc = useQueryClient();
-  const { data, isError } = useQuery<Status>({
+  const { data, isError } = useQuery<BlackRoomBridgeStatus>({
     queryKey: [BLACKROOM_BRIDGE_STATUS],
     queryFn: async () => (await apiRequest("GET", BLACKROOM_BRIDGE_STATUS)).json(),
     refetchInterval: 20_000,
   });
-  const refresh = (next: Status) => qc.setQueryData([BLACKROOM_BRIDGE_STATUS], next);
+  const refresh = (next: BlackRoomBridgeStatus) => qc.setQueryData([BLACKROOM_BRIDGE_STATUS], next);
   const control = useMutation({
     mutationFn: async (body: { agent: "bridge" | "clips"; action: "start" | "pause" }) => (await apiRequest("POST", "/api/blackroom-bridge/control", body)).json(),
     onSuccess: refresh,
@@ -103,7 +103,7 @@ export function BlackRoomBridgeDesks() {
   );
 }
 
-function ScheduleEditor({ schedule, onSaved }: { schedule: Status["clips"]["schedule"]; onSaved: (s: Status) => void }) {
+export function ScheduleEditor({ schedule, onSaved }: { schedule: BlackRoomBridgeStatus["clips"]["schedule"]; onSaved: (s: BlackRoomBridgeStatus) => void }) {
   const [days, setDays] = useState<number[]>(schedule.days);
   const [times, setTimes] = useState(schedule.times.join(", "));
   const [perDay, setPerDay] = useState(schedule.perDay);
@@ -135,7 +135,7 @@ function ScheduleEditor({ schedule, onSaved }: { schedule: Status["clips"]["sche
   );
 }
 
-function DeviceInstaller({ devices, onChanged }: { devices: any[]; onChanged: (s: Status) => void }) {
+function DeviceInstaller({ devices, onChanged }: { devices: any[]; onChanged: (s: BlackRoomBridgeStatus) => void }) {
   const qc = useQueryClient();
   const [issued, setIssued] = useState<{ token: string; installCommand: string; uninstallCommand: string } | null>(null);
   const create = useMutation({
