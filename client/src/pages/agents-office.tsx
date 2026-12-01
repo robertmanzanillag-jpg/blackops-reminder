@@ -45,6 +45,7 @@ import { KongRepairDialog } from "@/components/kong-repair-dialog";
 import { KongOperationsPanel } from "@/components/kong-operations-panel";
 import { KongMirrorPanel } from "@/components/kong-mirror-panel";
 import { ClippersOfficeArea } from "@/components/clippers-office-area";
+import { BlackRoomBridgeDesks } from "@/components/blackroom-bridge-desks";
 import { AgentVitalityButton } from "@/components/agent-vitality-roster";
 import type { AgentLiveStatus } from "@/lib/agent-live-status";
 
@@ -1432,6 +1433,7 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
                 <KongRepairDialog />
               </div>}
               {workspace.isOwner && <div data-testid="office-clippers-area-slot"><ClippersOfficeArea ownerId={ownerId} /></div>}
+              {workspace.isOwner && <div data-testid="office-blackroom-bridge-slot"><BlackRoomBridgeDesks /></div>}
               <button type="button" data-testid="office-open-kong" onClick={openKongOffice} className="rounded-xl border border-lime-300/35 bg-lime-400/10 px-3 py-2 text-xs font-semibold text-lime-100">
                 Oficina KONG
               </button>
