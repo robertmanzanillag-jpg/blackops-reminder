@@ -5,8 +5,11 @@ import { hasConnectedReplitGoogleConnector, hasReplitGoogleConnectorEnv } from "
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
-const DEFAULT_GOOGLE_DRIVE_SCOPES = [
-  "https://www.googleapis.com/auth/drive.file",
+// Full `drive` scope: the Black Room sets folder holds videos the app did not create (uploaded by
+// Robert / shared with him). `drive.file` only sees app-created files, so the list came back empty,
+// and trashing processed sets needs write access to those files (drive.readonly cannot trash).
+export const DEFAULT_GOOGLE_DRIVE_SCOPES = [
+  "https://www.googleapis.com/auth/drive",
 ].join(" ");
 
 const GOOGLE_DRIVE_CLIENT_ID_ENV_VARS = [
