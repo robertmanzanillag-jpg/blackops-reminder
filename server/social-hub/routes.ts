@@ -8,7 +8,7 @@ import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredenti
 import { publishingCapability } from "../social-publishing/provider";
 import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
-import { classifyDriveSetsError, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
+import { classifyDriveSetsError, directSetAccess, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
 
 let hub: SocialHub | undefined;
@@ -234,6 +234,11 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   app.get("/social-hub-agent/drive/sets/:id", async (req, res) => {
     if (!agentAuth(req, res)) return;
     try { await streamSetVideo(req.params.id, res, req.headers.range); } catch (e) { if (!res.headersSent) driveErr(res, e); else res.destroy(); }
+  });
+  app.get("/social-hub-agent/drive/sets/:id/direct", async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    res.setHeader("Cache-Control", "no-store");
+    try { res.json(await directSetAccess(req.params.id)); } catch (e) { driveErr(res, e); }
   });
   app.post("/social-hub-agent/drive/sets/:id/trash", async (req, res) => {
     if (!agentAuth(req, res)) return;
