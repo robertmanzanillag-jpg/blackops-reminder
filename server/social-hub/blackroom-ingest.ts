@@ -42,7 +42,7 @@ export function isOwnChannelVideo(meta: { channel_id?: unknown } | null | undefi
 }
 
 export type YoutubeReason =
-  | "YOUTUBE_BLOCKED_RUNNER" | "YOUTUBE_VIDEO_UNAVAILABLE" | "YTDLP_MISSING" | "YOUTUBE_DOWNLOAD_FAILED"
+  | "YOUTUBE_BLOCKED_RUNNER" | "YOUTUBE_VIDEO_UNAVAILABLE" | "YOUTUBE_FORMAT_UNAVAILABLE" | "YTDLP_MISSING" | "YOUTUBE_DOWNLOAD_FAILED"
   | "YOUTUBE_FEED_UNAVAILABLE" | "YOUTUBE_NOT_OWN_CHANNEL" | "YOUTUBE_TOO_SHORT" | "YOUTUBE_ALREADY_PROCESSED"
   | "YOUTUBE_DUPLICATE_OF_DRIVE_SET" | "YOUTUBE_DJ_UNKNOWN";
 
@@ -51,22 +51,49 @@ export function classifyYtDlpFailure(text: string): YoutubeReason {
   const t = String(text || "");
   if (/ENOENT|not found: yt-dlp|command not found/i.test(t)) return "YTDLP_MISSING";
   if (/confirm you.?re not a bot|Sign in to confirm|HTTP Error 429|Too Many Requests|HTTP Error 403|po[_ ]?token|cookies.*(required|authentication)|LOGIN_REQUIRED|unusual traffic|blocked it in your country|content isn.?t available, try again later/i.test(t)) return "YOUTUBE_BLOCKED_RUNNER";
+  // The video exists but yt-dlp got no usable stream (old yt-dlp, no JS runtime, or a selector nothing matches): not "unavailable".
+  if (/Requested format is not available|No video formats found|Only images are available/i.test(t)) return "YOUTUBE_FORMAT_UNAVAILABLE";
   if (/Private video|Video unavailable|members-only|has been removed|Premieres in|live event will begin|is not available/i.test(t)) return "YOUTUBE_VIDEO_UNAVAILABLE";
   return "YOUTUBE_DOWNLOAD_FAILED";
 }
 export const isRunnerBlock = (reason: YoutubeReason) => reason === "YOUTUBE_BLOCKED_RUNNER" || reason === "YTDLP_MISSING";
+/** Reasons that are about this run's yt-dlp setup, not one video: stop trying YouTube for the run and do not count it against the video. */
+export const stopsYoutubeForRun = (reason: YoutubeReason) => isRunnerBlock(reason) || reason === "YOUTUBE_FORMAT_UNAVAILABLE";
 
-const YTDLP_COMMON = ["--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "30", "--retries", "3"];
+// Current YouTube extraction needs a JavaScript runtime; both are named so whichever the runner has is used.
+const YTDLP_COMMON = ["--ignore-config", "--no-playlist", "--js-runtimes", "deno", "--js-runtimes", "node", "--socket-timeout", "30", "--retries", "3"];
 export const youtubeWatchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+/** Metadata only: no format selector, and a video with no downloadable formats still returns its JSON (checked by `ytDlpFormatSummary`). */
 export function ytDlpMetaArgs(id: string): string[] {
   if (!YT_VIDEO_ID.test(id)) throw new Error("ID de YouTube inválido.");
-  return [...YTDLP_COMMON, "--skip-download", "--dump-json", youtubeWatchUrl(id)];
+  return [...YTDLP_COMMON, "--skip-download", "--ignore-no-formats-error", "--dump-json", youtubeWatchUrl(id)];
 }
-/** Whole set, capped at 1080p, merged to mp4. */
+export function ytDlpListFormatsArgs(id: string): string[] {
+  if (!YT_VIDEO_ID.test(id)) throw new Error("ID de YouTube inválido.");
+  return [...YTDLP_COMMON, "--skip-download", "--ignore-no-formats-error", "--list-formats", youtubeWatchUrl(id)];
+}
+export const YTDLP_FORMAT_SELECTOR = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b";
+/** Whole set, 1080p or lower when there is one (otherwise the best there is), merged to mp4. */
 export function ytDlpDownloadArgs(id: string, out: string): string[] {
   if (!YT_VIDEO_ID.test(id)) throw new Error("ID de YouTube inválido.");
-  return [...YTDLP_COMMON, "--fragment-retries", "5", "--concurrent-fragments", "4", "-f", "bestvideo*[height<=1080]+bestaudio/best[height<=1080]/best",
+  return [...YTDLP_COMMON, "--fragment-retries", "5", "--concurrent-fragments", "4", "-f", YTDLP_FORMAT_SELECTOR,
     "--merge-output-format", "mp4", "--force-overwrites", "-o", out, youtubeWatchUrl(id)];
+}
+/** Counts of what yt-dlp found, from --dump-json. Only ids, never URLs (format URLs carry signed tokens). */
+export function ytDlpFormatSummary(meta: { formats?: unknown } | null | undefined): { video: number; audio: number; images: number; maxHeight: number; ids: string } {
+  const formats = Array.isArray(meta?.formats) ? (meta!.formats as any[]) : [];
+  const has = (v: unknown) => !!v && v !== "none";
+  const video = formats.filter((f) => has(f?.vcodec));
+  const audio = formats.filter((f) => has(f?.acodec));
+  return {
+    video: video.length, audio: audio.length, images: formats.filter((f) => !has(f?.vcodec) && !has(f?.acodec)).length,
+    maxHeight: Math.max(0, ...video.map((f) => Number(f?.height) || 0)),
+    ids: formats.map((f) => String(f?.format_id ?? "?").replace(/[^\w.-]/g, "")).slice(0, 40).join(","),
+  };
+}
+/** yt-dlp output safe for logs: single line, no URLs (signed stream URLs), no cookie file path contents. */
+export function redactYtDlpOutput(text: string, max = 600): string {
+  return String(text || "").replace(/https?:\/\/\S+/g, (u) => (/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(u) ? u : "[url]")).replace(/\s+/g, " ").trim().slice(-max);
 }
 
 export interface YoutubeLedgerEntry { title: string; dj: string; processedAt: string; driveId?: string; skipped?: YoutubeReason }
