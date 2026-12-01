@@ -16,7 +16,8 @@ import { buildBlackRoomRenderArgs, parseBlackRoomEnergySamples, type BlackRoomEn
 import { zonedToIso } from "../server/social-hub/metricool-calendar";
 import {
   BLACKROOM_YT_CHANNEL_ID, BLACKROOM_YT_HANDLE, CLIP_NETWORKS, MIN_SET_SECONDS, blackRoomAccounts, blackRoomFeedUrls, classifyYtDlpFailure, clipTargets,
-  isOwnChannelVideo, isRunnerBlock, missingNetworks, networkCaps, parseYoutubeFeed, selectYoutubeCandidates, youtubeWatchUrl, ytDlpDownloadArgs, ytDlpMetaArgs,
+  isOwnChannelVideo, isRunnerBlock, missingNetworks, networkCaps, parseYoutubeFeed, redactYtDlpOutput, selectYoutubeCandidates, stopsYoutubeForRun, youtubeWatchUrl, ytDlpDownloadArgs,
+  ytDlpFormatSummary, ytDlpListFormatsArgs, ytDlpMetaArgs,
   type ClipNetwork, type HubAccount, type YoutubeFeedVideo, type YoutubeLedgerEntry, type YoutubeReason,
 } from "../server/social-hub/blackroom-ingest";
 
@@ -307,17 +308,31 @@ async function ytDlpAuthArgs(dir: string): Promise<string[]> {
   return ["--cookies", file];
 }
 class YoutubeIngestError extends Error { constructor(public reason: YoutubeReason, detail: string) { super(`${reason}: ${detail}`); } }
+/** What `yt-dlp --list-formats` says for the video, for the log (ids/resolutions table and warnings; URLs redacted). */
+async function listFormatsSummary(id: string, auth: string[]): Promise<string> {
+  try { const r = await run("yt-dlp", [...auth, ...ytDlpListFormatsArgs(id)], { maxBuffer: 16_000_000, timeout: 3 * 60_000 }); return redactYtDlpOutput(`${r.stderr} ${r.stdout}`, 1500); }
+  catch (e: any) { return redactYtDlpOutput(`${e?.stderr || ""} ${e?.stdout || ""} ${e?.message || e}`, 1500); }
+}
+const ytDlpError = async (e: any, id: string, auth: string[]) => {
+  const text = `${e?.stderr || ""} ${e?.message || e}`;
+  const reason = classifyYtDlpFailure(text);
+  const extra = reason === "YOUTUBE_FORMAT_UNAVAILABLE" ? ` | --list-formats: ${await listFormatsSummary(id, auth)}` : "";
+  return new YoutubeIngestError(reason, `${redactYtDlpOutput(String(e?.stderr || e?.message || e), 400)}${extra}`);
+};
 /** Verifies the video belongs to Black Room's channel and is a long set, then downloads it to `file`. */
 async function downloadYoutubeSet(id: string, file: string, dir: string): Promise<{ title: string; duration: number }> {
   const auth = await ytDlpAuthArgs(dir);
   let meta: any;
   try { meta = JSON.parse((await run("yt-dlp", [...auth, ...ytDlpMetaArgs(id)], { maxBuffer: 64_000_000 })).stdout); }
-  catch (e: any) { const text = `${e?.message || e} ${e?.stderr || ""}`; throw new YoutubeIngestError(classifyYtDlpFailure(text), text.replace(/\s+/g, " ").slice(-300)); }
+  catch (e: any) { throw await ytDlpError(e, id, auth); }
   if (!isOwnChannelVideo(meta)) throw new YoutubeIngestError("YOUTUBE_NOT_OWN_CHANNEL", `canal ${String(meta?.channel_id || "?")}`);
   const seconds = Number(meta?.duration || 0);
   if (!(seconds >= MIN_SET_SECONDS)) throw new YoutubeIngestError("YOUTUBE_TOO_SHORT", `${Math.round(seconds)} s`);
+  const fmt = ytDlpFormatSummary(meta);
+  console.log(`  formatos yt-dlp: ${fmt.video} video (máx ${fmt.maxHeight}p), ${fmt.audio} audio, ${fmt.images} imágenes`);
+  if (!fmt.video || !fmt.audio) throw new YoutubeIngestError("YOUTUBE_FORMAT_UNAVAILABLE", `yt-dlp no encontró video+audio (ids: ${fmt.ids || "ninguno"}) | --list-formats: ${await listFormatsSummary(id, auth)}`);
   try { await run("yt-dlp", [...auth, ...ytDlpDownloadArgs(id, file)], { maxBuffer: 64_000_000, timeout: 50 * 60_000 }); }
-  catch (e: any) { const text = `${e?.message || e} ${e?.stderr || ""}`; throw new YoutubeIngestError(classifyYtDlpFailure(text), text.replace(/\s+/g, " ").slice(-300)); }
+  catch (e: any) { throw await ytDlpError(e, id, auth); }
   return { title: String(meta?.title || ""), duration: seconds };
 }
 
@@ -445,9 +460,10 @@ async function main() {
           processed--; tally.attempted--;
           ytOutcome = { reason: e.reason, detail: msg.slice(0, 300) };
           state.lastYoutube = { at: new Date().toISOString(), ...ytOutcome };
-          if (isRunnerBlock(e.reason)) {
+          if (stopsYoutubeForRun(e.reason)) {
             for (const c of queue.filter((q) => q.youtubeId)) drop(c);
-            console.warn(`::warning::${e.reason}: YouTube no dejó bajar "${pick.name}" desde el runner (${msg.slice(0, 200)}). Sigo con los sets que ya están en Drive.`);
+            console.warn(`::warning::${e.reason}: ${isRunnerBlock(e.reason) ? "YouTube no dejó bajar" : "yt-dlp no encontró formatos descargables de"} "${pick.name}" desde el runner (${msg.slice(0, 200)}). Sigo con los sets que ya están en Drive.`);
+            if (!isRunnerBlock(e.reason)) console.log(`  detalle ${e.reason}: ${msg.slice(0, 2200)}`);
           } else if (e.reason === "YOUTUBE_TOO_SHORT" || e.reason === "YOUTUBE_NOT_OWN_CHANNEL") {
             state.youtube![pick.youtubeId!] = { title: pick.name, dj: pick.dj, processedAt: new Date().toISOString(), skipped: e.reason };
             console.log(`  YouTube ${pick.youtubeId} "${pick.name}": ${msg} (no se vuelve a intentar)`);
