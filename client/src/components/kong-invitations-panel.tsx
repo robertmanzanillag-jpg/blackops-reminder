@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
 import { kongInvitationReceiptSchema, kongInvitationStatus, type KongInvitationLedger } from "@shared/kong-invitation-agent";
+import { useKongDjActivity } from "@/lib/use-kong-dj-activity";
 
 const endpoint = "/api/agents-office/kong-invitations";
 export function KongInvitationsPanel() {
@@ -13,6 +14,7 @@ export function KongInvitationsPanel() {
   const [message, setMessage] = useState("");
   const client = useQueryClient();
   const query = useQuery<{ receipt: KongInvitationLedger | null }>({ queryKey: [endpoint], enabled: open, retry: false });
+  const activity = useKongDjActivity(open);
   const status = kongInvitationStatus(query.data?.receipt, Date.now());
   const receipt = query.data?.receipt?.receipt;
   const save = async () => {
@@ -39,6 +41,11 @@ export function KongInvitationsPanel() {
       <DialogDescription>Coordinador local externo, con la misma carrera y vida de la empresa. Apps Script conserva el único envío autorizado. Esta oficina recibe resultados; no ejecuta ni duplica el correo.</DialogDescription>
       <p role="status">{query.isError ? "No se pudo leer el registro." : status.label}</p>
       <p className="text-sm">{status.detail}</p>
+      <section className="rounded border border-lime-200/20 bg-black/40 p-3" data-testid="kong-dj-live-activity">
+        <p role="status">{activity.label}</p>
+        {activity.detail && <p className="text-sm">{activity.detail}</p>}
+        <p className="text-xs text-slate-300">Próxima ejecución: no disponible en la fuente conectada.</p>
+      </section>
       <p className="text-xs text-slate-300">{receipt ? `Último resultado: ${receipt.completedAt}. Procedencia: ${receipt.provenance}. Próxima secuencia: ${receipt.sequence + 1}.` : "Aún no hay recibos. Primera secuencia: 1."}</p>
       <p className="text-xs text-slate-300">Una revisión o admisión no prueba un envío. Solo se cuentan envíos con recibos Gmail distintos del reloj original. Los chequeos sin trabajo nuevo no dan puntos.</p>
       <label htmlFor="kong-invitation-receipt">Recibo de resultados del coordinador</label>

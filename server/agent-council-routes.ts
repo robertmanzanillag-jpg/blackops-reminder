@@ -1,9 +1,11 @@
 import type { Express } from "express";
 import { officeSameOrigin } from "./office-routes";
 import { kongInvitationReceiptSchema, parseKongInvitationLedger } from "../shared/kong-invitation-agent";
+import { djActivitySchema } from "../shared/kong-dj-activity";
 import { OrderEvidenceError, getAgentCouncil, isAgentCouncilEnabled, setAgentCouncilUser } from "./agent-council";
 import { getCurrentUserId, getSystemUserId } from "./user-context";
 import { registerKongSupervisorRoutes } from "./kong-supervisor-routes";
+import { readDjActivity as readDjActivityReal } from "./kong-dj-activity";
 import {capabilityTrainingSummary,capabilityRunSummary} from "./office-capability-training";
 import { createHash } from "node:crypto";
 import { factoryAgentForStage, type FactoryJobRow } from "@shared/factory-office-agents";
@@ -29,6 +31,8 @@ export function registerAgentCouncilRoutes(app: Express, dependencies: {
   enabled?: typeof isAgentCouncilEnabled;
   /** Read-only factory stage rows for live presence (owner only). Tests inject a fake. */
   readFactoryJobs?: (owner: string) => Promise<readonly FactoryJobRow[]>;
+  /** Read-only aggregate delivery metrics from KONG; tests inject a sanitized fixture. */
+  readDjActivity?: typeof readDjActivityReal;
   now?: () => number;
   /** Active partner ("socio") check; defaults to server/workspace-access.ts. */
   isPartner?: (userId: string) => Promise<boolean>;
@@ -39,6 +43,7 @@ export function registerAgentCouncilRoutes(app: Express, dependencies: {
   const enabled = dependencies.enabled ?? isAgentCouncilEnabled;
   const now = dependencies.now ?? Date.now;
   const readFactoryJobs = dependencies.readFactoryJobs ?? readFactoryJobsReal;
+  const readDjActivity = dependencies.readDjActivity ?? readDjActivityReal;
   let factoryCache: { at: number; jobs: FactoryJobRow[] | "unavailable" } | undefined;
   // Minimal projection: stage, status and lease/completion times only. No payloads, results or provider output.
   const liveFactoryJobs = async (owner: string): Promise<FactoryJobRow[] | "unavailable"> => {
@@ -58,6 +63,18 @@ export function registerAgentCouncilRoutes(app: Express, dependencies: {
     const userId = requestUserId(req);
     return userId !== ownerUserId() && await isPartner(userId);
   };
+  app.get("/api/agents-office/kong-invitations/activity", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (requestUserId(req) !== ownerUserId()) return res.sendStatus(403);
+    try {
+      const parsed = djActivitySchema.safeParse(await readDjActivity(process.env.KONG_OFFICE_READ_TOKEN));
+      return parsed.success
+        ? res.json(parsed.data)
+        : res.status(503).json({ error: "Fuente de KONG sin verificar." });
+    } catch {
+      return res.status(503).json({ error: "Fuente de KONG sin verificar." });
+    }
+  });
   app.get("/api/agents-office/kong-invitations", async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (requestUserId(req) !== ownerUserId()) return res.status(403).json({ error: "Solo el propietario puede leer los recibos." });
