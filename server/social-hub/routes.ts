@@ -8,7 +8,7 @@ import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredenti
 import { publishingCapability } from "../social-publishing/provider";
 import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
-import { classifyDriveSetsError, directSetAccess, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
+import { classifyDriveSetsError, createSetUploadSession, directSetAccess, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
 
 let hub: SocialHub | undefined;
@@ -242,7 +242,14 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   });
   app.post("/social-hub-agent/drive/sets/:id/trash", async (req, res) => {
     if (!agentAuth(req, res)) return;
-    try { res.json(await trashSetVideo(req.params.id)); } catch (e) { driveErr(res, e); }
+    // ?agentOnly=1: only working copies the agent uploaded itself (appProperties mark); manual masters are refused.
+    try { res.json(await trashSetVideo(req.params.id, { agentOnly: req.query.agentOnly === "1" })); } catch (e) { driveErr(res, e); }
+  });
+  // Working copy of a set from Black Room's own YouTube channel: returns a Drive resumable session URL for the runner.
+  app.post("/social-hub-agent/drive/sets/upload-session", express.json({ limit: "20kb" }), async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    res.setHeader("Cache-Control", "no-store");
+    try { res.json(await createSetUploadSession({ name: String(req.body?.name || ""), size: Number(req.body?.size), youtubeVideoId: String(req.body?.youtubeVideoId || "") })); } catch (e) { driveErr(res, e); }
   });
   app.get("/api/social-hub/best-time", h((req) => ({ at: getHub().bestTime(String(req.query.networks ?? "instagram").split(",") as any).toISOString() })));
 }
