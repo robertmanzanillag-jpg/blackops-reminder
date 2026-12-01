@@ -1,4 +1,4 @@
-import { classifyDriveSetsError, DriveScopeInsufficientError, hasDriveReadScope, parseByteRange, setsFolderId, toSetVideo } from "../server/social-hub/drive-sets";
+import { classifyDriveSetsError, driveMediaUrl, withStreamErrorBody, DriveScopeInsufficientError, hasDriveReadScope, parseByteRange, setsFolderId, toSetVideo } from "../server/social-hub/drive-sets";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateSocialPost } from "@shared/social-hub";
@@ -234,4 +234,18 @@ test("drive sets: shortcuts to videos resolve to their target; other files are s
     { id: "t1", name: "SET.mp4", size: null, createdTime: null });
   assert.equal(toSetVideo({ id: "s2", name: "doc", mimeType: "application/vnd.google-apps.shortcut", shortcutDetails: { targetId: "t2", targetMimeType: "application/pdf" } }), null);
   assert.equal(toSetVideo({ id: "x", name: "a.mp4", mimeType: "video/mp4", size: "9600000000" })!.size, 9600000000);
+});
+
+test("driveMediaUrl targets googleapis with acknowledgeAbuse and rejects bad IDs", () => {
+  assert.equal(driveMediaUrl("1mJ6NKJHjYdB5KXDeV2F3nns-sbENK7sO"), "https://www.googleapis.com/drive/v3/files/1mJ6NKJHjYdB5KXDeV2F3nns-sbENK7sO?alt=media&acknowledgeAbuse=true&supportsAllDrives=true");
+  assert.throws(() => driveMediaUrl("../x?y"));
+});
+
+test("withStreamErrorBody reads a streamed Google error so the real reason is classified", async () => {
+  const { Readable } = await import("node:stream");
+  const body = JSON.stringify({ error: { code: 403, message: "This file has been identified as malware or spam", errors: [{ reason: "cannotDownloadAbusiveFile" }] } });
+  const e: any = Object.assign(new Error("Request failed with status code 403"), { status: 403, response: { status: 403, data: Readable.from([Buffer.from(body)]) } });
+  const out = await withStreamErrorBody(e);
+  const c = classifyDriveSetsError(out);
+  assert.match(c.upstream || "", /cannotDownloadAbusiveFile/);
 });

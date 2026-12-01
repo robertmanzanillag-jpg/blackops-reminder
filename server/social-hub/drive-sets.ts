@@ -110,8 +110,12 @@ export async function streamSetVideo(id: string, res: Response, rangeHeader?: st
   const range = parseByteRange(rangeHeader, size);
   res.setHeader("Accept-Ranges", "bytes");
   if (range === "invalid") { res.status(416).setHeader("Content-Range", `bytes */${size}`); res.end(); return; }
-  const r = await d.files.get({ fileId: id, alt: "media", supportsAllDrives: true },
-    { responseType: "stream", ...(range ? { headers: { Range: `bytes=${range.start}-${range.end}` } } : {}) });
+  let r: any;
+  try {
+    // acknowledgeAbuse: Drive refuses alt=media (403 cannotDownloadAbusiveFile) on files too big to virus-scan unless acknowledged.
+    r = await d.files.get({ fileId: id, alt: "media", acknowledgeAbuse: true, supportsAllDrives: true },
+      { responseType: "stream", ...(range ? { headers: { Range: `bytes=${range.start}-${range.end}` } } : {}) });
+  } catch (e) { throw await withStreamErrorBody(e); }
   res.setHeader("Content-Type", meta.mimeType || "video/mp4");
   if (range) {
     res.status(206);
@@ -119,6 +123,42 @@ export async function streamSetVideo(id: string, res: Response, rangeHeader?: st
     res.setHeader("Content-Length", String(range.end - range.start + 1));
   } else if (size) res.setHeader("Content-Length", String(size));
   await new Promise<void>((resolve, reject) => { r.data.on("error", reject); res.on("close", resolve); r.data.pipe(res); });
+}
+
+/** With responseType "stream" the Google error body is an unread stream; read it so classifyDriveSetsError sees the reason. */
+export async function withStreamErrorBody(e: any): Promise<any> {
+  const body = e?.response?.data;
+  if (!body || typeof body.on !== "function") return e;
+  try {
+    const chunks: Buffer[] = [];
+    for await (const c of body) { chunks.push(Buffer.from(c)); if (chunks.length > 64) break; }
+    const text = Buffer.concat(chunks).toString("utf8").slice(0, 4000);
+    try { e.response.data = JSON.parse(text); } catch { e.response.data = { error: { message: text } }; }
+  } catch { e.response.data = undefined; }
+  return e;
+}
+
+/** Direct googleapis.com media URL (Range-capable) for a set; acknowledgeAbuse needed for >100 MB unscanned files. */
+export function driveMediaUrl(id: string): string {
+  if (!ID.test(id)) throw new Error("ID de Drive inválido.");
+  return `https://www.googleapis.com/drive/v3/files/${id}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`;
+}
+
+export interface DirectSetAccess { id: string; url: string; accessToken: string; expiresAt: string | null; size: number | null }
+
+/**
+ * Short-lived (<=1 h) Google access token + media URL so the runner's ffmpeg reads the set straight from Drive
+ * instead of proxying gigabytes through the autoscale web process. Only issued for files in the sets folder; never logged.
+ */
+export async function directSetAccess(id: string): Promise<DirectSetAccess> {
+  const d: any = await drive();
+  const meta = await assertInFolder(d, id);
+  const auth = d?.context?._options?.auth;
+  if (!auth?.getAccessToken) throw new Error("Drive not configured: sin cliente OAuth para token directo.");
+  const { token } = await auth.getAccessToken();
+  if (!token) throw new Error("Drive not connected: no se obtuvo access token.");
+  const exp = Number(auth?.credentials?.expiry_date) || 0;
+  return { id, url: driveMediaUrl(id), accessToken: token, expiresAt: exp ? new Date(exp).toISOString() : null, size: meta.size ? Number(meta.size) : null };
 }
 
 /** Moves the set to Drive trash (recoverable for 30 days). */

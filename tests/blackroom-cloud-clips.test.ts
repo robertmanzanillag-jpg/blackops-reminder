@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, clipsOnDay, describeBadReply, withHttpInput, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -43,4 +43,18 @@ test("cloud clips read huge sets over HTTP with Range seeks instead of a full do
   assert.ok(args.includes("https://hub/x/sets/abc") && !args.includes("set.mp4"));
   assert.ok(args.includes("Authorization: Bearer tok\r\n"));
   assert.deepEqual(args.slice(-3), ["-t", "30", "out.mp4"]);
+});
+
+test("pickSetSource prefers the direct googleapis URL with its short-lived token, else the hub proxy", () => {
+  const d = pickSetSource("https://hub.example", "abcdefghij12", "HUB", { url: "https://www.googleapis.com/drive/v3/files/abcdefghij12?alt=media&acknowledgeAbuse=true", accessToken: "ya29.x" });
+  assert.deepEqual(d, { url: "https://www.googleapis.com/drive/v3/files/abcdefghij12?alt=media&acknowledgeAbuse=true", token: "ya29.x", direct: true });
+  assert.deepEqual(pickSetSource("https://hub.example", "abcdefghij12", "HUB", null), { url: "https://hub.example/social-hub-agent/drive/sets/abcdefghij12", token: "HUB", direct: false });
+  // Never send the Google token to a non-Google host.
+  assert.equal(pickSetSource("https://hub.example", "abcdefghij12", "HUB", { url: "https://evil.example/x", accessToken: "ya29.x" }).direct, false);
+});
+
+test("redactBearer hides tokens echoed by execFile errors", () => {
+  const msg = redactBearer("Command failed: ffprobe -headers Authorization: Bearer ya29.SECRET-tok\r\n -i https://x");
+  assert.ok(!msg.includes("ya29.SECRET"));
+  assert.match(msg, /Bearer \[redacted\]/);
 });

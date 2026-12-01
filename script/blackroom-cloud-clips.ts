@@ -11,7 +11,13 @@ import { promisify } from "node:util";
 import { buildBlackRoomRenderArgs, extractBlackRoomDj, parseBlackRoomEnergySamples, type BlackRoomEnergySample } from "../server/blackroom-deterministic-editor";
 import { zonedToIso } from "../server/social-hub/metricool-calendar";
 
-const run = promisify(execFile);
+const execRun = promisify(execFile);
+/** Strips bearer tokens from text (execFile's "Command failed: …" message echoes every arg, including -headers). */
+export function redactBearer(text: string): string { return text.replace(/Bearer\s+[^\s\\"']+/gi, "Bearer [redacted]"); }
+const run = async (cmd: string, args: string[], opts: any = {}) => {
+  try { return await execRun(cmd, args, opts) as unknown as { stdout: string; stderr: string }; }
+  catch (e: any) { const err = new Error(redactBearer(String(e?.message || e))); (err as any).stderr = redactBearer(String(e?.stderr || "")); throw err; }
+};
 const BASE = (process.env.SOCIAL_HUB_URL || "https://robplanner.replit.app").replace(/\/$/, "");
 const TOKEN = process.env.SOCIAL_HUB_AGENT_TOKEN || "";
 const AGENT = "blackroom-cloud";
@@ -102,14 +108,29 @@ export function withHttpInput(args: string[], url: string, token: string): strin
   return i < 0 ? args : [...args.slice(0, i), ...httpInputArgs(url, token), ...args.slice(i + 2)];
 }
 
-async function energy(file: string): Promise<BlackRoomEnergySample[]> {
-  const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", ...httpInputArgs(file, TOKEN), "-vn", "-af",
+export interface SetSource { url: string; token: string; direct: boolean }
+/**
+ * Prefers a short-lived Google token + googleapis.com media URL (no gigabytes through the Replit proxy).
+ * Falls back to the Social Hub stream for deploys without /direct. Re-fetched per ffmpeg run so the 1 h token never expires mid-set.
+ */
+export function pickSetSource(base: string, id: string, hubToken: string, direct: { url?: string; accessToken?: string } | null): SetSource {
+  if (direct?.url && /^https:\/\/www\.googleapis\.com\/drive\/v3\/files\//.test(direct.url) && direct.accessToken) return { url: direct.url, token: direct.accessToken, direct: true };
+  return { url: `${base}/social-hub-agent/drive/sets/${id}`, token: hubToken, direct: false };
+}
+async function setSource(id: string): Promise<SetSource> {
+  let direct: any = null;
+  try { direct = await json(`/social-hub-agent/drive/sets/${id}/direct`); } catch (e: any) { console.warn(`Sin acceso directo a Drive, uso el proxy: ${String(e?.message || e).slice(0, 200)}`); }
+  return pickSetSource(BASE, id, TOKEN, direct);
+}
+
+async function energy(src: SetSource): Promise<BlackRoomEnergySample[]> {
+  const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", ...httpInputArgs(src.url, src.token), "-vn", "-af",
     "aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"],
     { maxBuffer: 256_000_000 });
   return parseBlackRoomEnergySamples(`${stdout}\n${stderr}`);
 }
-async function duration(file: string) {
-  const { stdout } = await run("ffprobe", ["-v", "error", "-headers", `Authorization: Bearer ${TOKEN}\r\n`, "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+async function duration(src: SetSource) {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-headers", `Authorization: Bearer ${src.token}\r\n`, "-show_entries", "format=duration", "-of", "csv=p=0", src.url]);
   return Number(stdout.trim());
 }
 
@@ -170,16 +191,17 @@ async function processSet(set: { id: string; name: string }, dj: string, days: s
   const dir = await mkdtemp(path.join(os.tmpdir(), "brset-"));
   try {
     // Read over HTTP: audio pass streams once, each clip seeks with Range. Nothing big touches the runner disk.
-    const src = `${BASE}/social-hub-agent/drive/sets/${set.id}`;
-    console.log(`Analizando por streaming ${set.name} (${dj})…`);
-    const total = await duration(src);
-    const offsets = pickDrops(await energy(src), total, days.length);
+    const first = await setSource(set.id);
+    console.log(`Analizando por streaming ${set.name} (${dj}) vía ${first.direct ? "Drive directo" : "proxy Social Hub"}…`);
+    const total = await duration(first);
+    const offsets = pickDrops(await energy(await setSource(set.id)), total, days.length);
     if (!offsets.length) throw new Error("No encontré drops en el audio.");
     const clips: ClipRecord[] = [];
     for (let k = 0; k < offsets.length; k++) {
       const dur = DURATIONS[k % DURATIONS.length];
       const out = path.join(dir, `clip-${k}.mp4`);
-      await run("ffmpeg", withHttpInput(buildBlackRoomRenderArgs(src, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), src, TOKEN), { maxBuffer: 64_000_000 });
+      const src = await setSource(set.id);
+      await run("ffmpeg", withHttpInput(buildBlackRoomRenderArgs(src.url, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), src.url, src.token), { maxBuffer: 64_000_000 });
       const day = days[k];
       const slot = SLOT_HOURS[clipsOnDay(state, day) % SLOT_HOURS.length];
       const publishAt = zonedToIso(`${day}T${slot}:00`, TZ);
