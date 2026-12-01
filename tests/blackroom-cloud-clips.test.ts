@@ -209,6 +209,7 @@ test("'Requested format is not available' is YOUTUBE_FORMAT_UNAVAILABLE, not an 
   assert.equal(classifyYtDlpFailure("ERROR: [youtube] x: No video formats found!"), "YOUTUBE_FORMAT_UNAVAILABLE");
   assert.equal(classifyYtDlpFailure("ERROR: [youtube] x: Video unavailable. This video is not available"), "YOUTUBE_VIDEO_UNAVAILABLE");
   assert.equal(classifyYtDlpFailure(`${err} Sign in to confirm you're not a bot`), "YOUTUBE_BLOCKED_RUNNER");
+  assert.equal(classifyYtDlpFailure("WARNING: [youtube] The provided YouTube account cookies are no longer valid. WARNING: [youtube] Sign in to confirm you’re not a bot. WARNING: No video formats found! WARNING: Requested format is not available"), "YOUTUBE_BLOCKED_RUNNER");
   assert.equal(isRunnerBlock("YOUTUBE_FORMAT_UNAVAILABLE"), false);
   assert.equal(stopsYoutubeForRun("YOUTUBE_FORMAT_UNAVAILABLE"), true);
   assert.equal(stopsYoutubeForRun("YOUTUBE_BLOCKED_RUNNER"), true);
