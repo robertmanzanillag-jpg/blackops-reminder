@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
-import { kongInvitationReceiptSchema, kongInvitationStatus, type KongInvitationLedger } from "@shared/kong-invitation-agent";
+import { KONG_INVITATION_TARGET, kongInvitationReceiptSchema, kongInvitationStatus, type KongInvitationLedger } from "@shared/kong-invitation-agent";
 
 const endpoint = "/api/agents-office/kong-invitations";
 export function KongInvitationsPanel() {
@@ -39,6 +39,10 @@ export function KongInvitationsPanel() {
       <DialogDescription>Coordinador local externo, con la misma carrera y vida de la empresa. Apps Script conserva el único envío autorizado. Esta oficina recibe resultados; no ejecuta ni duplica el correo.</DialogDescription>
       <p role="status">{query.isError ? "No se pudo leer el registro." : status.label}</p>
       <p className="text-sm">{status.detail}</p>
+      <p className="text-sm">Objetivo de campaña: {KONG_INVITATION_TARGET.daily} por 24 horas y {KONG_INVITATION_TARGET.hourly} por hora.</p>
+      <p className="text-sm">{receipt?.senderCaps
+        ? `Topes que reportó el emisor el ${receipt.completedAt}: ${receipt.senderCaps.daily} por 24 horas y ${receipt.senderCaps.hourly} por hora.`
+        : "El último recibo disponible no acredita los topes del emisor."}</p>
       <p className="text-xs text-slate-300">{receipt ? `Último resultado: ${receipt.completedAt}. Procedencia: ${receipt.provenance}. Próxima secuencia: ${receipt.sequence + 1}.` : "Aún no hay recibos. Primera secuencia: 1."}</p>
       <p className="text-xs text-slate-300">Una revisión o admisión no prueba un envío. Solo se cuentan envíos con recibos Gmail distintos del reloj original. Los chequeos sin trabajo nuevo no dan puntos.</p>
       <label htmlFor="kong-invitation-receipt">Recibo de resultados del coordinador</label>
