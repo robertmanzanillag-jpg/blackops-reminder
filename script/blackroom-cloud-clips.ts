@@ -2,13 +2,14 @@
 // Drive "Black Room - Sets para clips" -> find the drops -> render vertical 15/30/60 s clips with ffmpeg ->
 // upload to the Social Hub and schedule them on Facebook (Black Room). TikTok stays on Metricool until the app is approved.
 // Rules: 3-5 clips per day, the same DJ never within 15 days, several clips per set on different days
-// (16 days apart). Once every clip of a set is published, the set goes to Drive trash (recoverable 30 days).
+// (16 days apart). Master sets stay in Drive: a processed set is only marked in the hub state.
+// Drive trash (recoverable 30 days) happens only with BLACKROOM_CLOUD_TRASH_PROCESSED=true.
 import { execFile } from "node:child_process";
-import { open, mkdtemp, readFile, rm, stat, statfs } from "node:fs/promises";
+import { appendFile, open, mkdtemp, readFile, rm, stat, statfs } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { buildBlackRoomRenderArgs, extractBlackRoomDj, parseBlackRoomEnergySamples, type BlackRoomEnergySample } from "../server/blackroom-deterministic-editor";
+import { buildBlackRoomRenderArgs, parseBlackRoomEnergySamples, type BlackRoomEnergySample } from "../server/blackroom-deterministic-editor";
 import { zonedToIso } from "../server/social-hub/metricool-calendar";
 
 const execRun = promisify(execFile);
@@ -27,6 +28,8 @@ const DAYS_AHEAD = Math.min(7, Math.max(1, Number(process.env.BLACKROOM_CLOUD_DA
 const CLIPS_PER_SET = Math.min(4, Math.max(1, Number(process.env.BLACKROOM_CLOUD_CLIPS_PER_SET || 3)));
 const MAX_SETS_PER_RUN = Number(process.env.BLACKROOM_CLOUD_MAX_SETS_PER_RUN || 2);
 const DRY = process.env.BLACKROOM_CLOUD_DRY_RUN === "true";
+/** Robert's 5-9 GB masters are never trashed unless this is explicitly "true". */
+export const trashProcessedEnabled = (env: Record<string, string | undefined> = process.env) => env.BLACKROOM_CLOUD_TRASH_PROCESSED === "true";
 export const COOLDOWN_DAYS = 15;
 export const SET_SPACING_DAYS = 16;
 export const SLOT_HOURS = ["12:00", "15:00", "18:00", "21:00", "10:00"];
@@ -34,8 +37,33 @@ export const SLOT_HOURS = ["12:00", "15:00", "18:00", "21:00", "10:00"];
 export const DURATIONS = [30, 60, 15, 45];
 
 export interface ClipRecord { postId: string; publishAt: string; day: string; duration: number; offset: number }
-export interface SetRecord { name: string; dj: string; processedAt: string; clips: ClipRecord[]; trashedAt?: string }
-export interface CloudState { sets: Record<string, SetRecord>; failures: Record<string, number> }
+export interface SetRecord { name: string; dj: string; processedAt: string; clips: ClipRecord[]; trashedAt?: string; completedAt?: string }
+/** `fails` counts real per-set failures. Legacy `failures` also counted Drive quota errors, so it is no longer read. */
+export interface CloudState { sets: Record<string, SetRecord>; failures: Record<string, number>; fails?: Record<string, number> }
+
+/**
+ * DJ name from a Drive filename: "SET BLACKROOM RADIO RYZIO.mp4" -> "Ryzio", "SET HANNAH BR RADIO X YOUTH.mp4" -> "Hannah",
+ * " 01 LUCÍA REINA - DJ SET at Black Room Radio.mp4" -> "Lucía Reina". Returns "" when nothing but noise words is left.
+ */
+export function parseSetDj(filename: string): string {
+  const words = String(filename || "").normalize("NFC")
+    .replace(/\.[a-z0-9]{2,4}$/i, "")
+    .replace(/[^\p{L}\p{N}'&.]+/gu, " ")
+    .replace(/\bblack\s+room\b/gi, " ").replace(/\bx\s+youth\b/gi, " ").replace(/\bdj\s+sets?\b/gi, " ")
+    .split(" ")
+    .filter((w) => w && !/^(?:sets?|editado|edit|br|blackroom|radio|youth|at|final|v?\d+)$/i.test(w));
+  return words.map((w) => w.charAt(0).toLocaleUpperCase("es") + w.slice(1).toLocaleLowerCase("es")).join(" ").slice(0, 80);
+}
+/** Drive's per-file/per-user daily download quota: nothing to fix, retry tomorrow. */
+export const isDownloadQuotaError = (message: string) => /downloadQuotaExceeded/i.test(String(message || ""));
+export interface RunTally { attempted: number; ok: number; failed: number; quota: boolean }
+/** Exit 1 only when every attempted set failed for a real reason; a Drive download quota is a soft "retry tomorrow". */
+export function runOutcome(t: RunTally): { exitCode: 0 | 1; warning: string | null } {
+  if (t.quota) return { exitCode: 0, warning: `Drive agotó la cuota de descarga (downloadQuotaExceeded); corté la corrida para no gastar más cuota. Reintento mañana. Sets listos hoy: ${t.ok}.` };
+  if (t.attempted > 0 && t.ok === 0) return { exitCode: 1, warning: `Fallaron los ${t.failed} sets intentados; no se programó ningún clip.` };
+  if (t.failed > 0) return { exitCode: 0, warning: `Fallaron ${t.failed} de ${t.attempted} sets.` };
+  return { exitCode: 0, warning: null };
+}
 
 const dayMs = 86_400_000;
 export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * dayMs).toISOString().slice(0, 10);
@@ -198,20 +226,25 @@ async function duration(file: string) {
 async function main() {
   if (TOKEN.length < 32) throw new Error("Falta SOCIAL_HUB_AGENT_TOKEN.");
   const state: CloudState = (await json(`/social-hub-agent/state/${AGENT}`)) || { sets: {}, failures: {} };
-  state.sets ||= {}; state.failures ||= {};
+  state.sets ||= {}; state.failures ||= {}; state.fails ||= {};
+  // Older records stored the whole filename as the DJ; normalise so the 15-day rule compares real names.
+  for (const s of Object.values(state.sets)) s.dj = parseSetDj(s.name) || s.dj;
   const posts: any[] = await json(`/social-hub-agent/posts?agent=${AGENT}`);
   const byId = new Map(posts.map((p) => [p.id, p]));
 
-  // 1) Sets whose clips are all published (or cancelled) -> Drive trash.
+  // 1) Sets whose clips are all published (or cancelled): clean the hub's clip copies. The master stays in Drive
+  //    (marked processed in the hub state) unless BLACKROOM_CLOUD_TRASH_PROCESSED=true.
+  const TRASH = trashProcessedEnabled();
   for (const [id, s] of Object.entries(state.sets)) {
-    if (s.trashedAt || !s.clips.length) continue;
+    if (s.trashedAt || s.completedAt || !s.clips.length) continue;
     const done = s.clips.every((c) => ["published", "cancelled"].includes(byId.get(c.postId)?.status));
     if (!done) continue;
-    console.log(`Set publicado completo, a la papelera de Drive: ${s.name}`);
+    console.log(TRASH ? `Set publicado completo, a la papelera de Drive: ${s.name}` : `Set publicado completo (el original se queda en Drive): ${s.name}`);
     if (!DRY) {
-      await api(`/social-hub-agent/drive/sets/${id}/trash`, { method: "POST" });
+      if (TRASH) await api(`/social-hub-agent/drive/sets/${id}/trash`, { method: "POST" });
       for (const c of s.clips) if (byId.get(c.postId)?.status === "published") await api("/social-hub-agent/media/cleanup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ postId: c.postId }) }).catch(() => undefined);
-      s.trashedAt = new Date().toISOString(); await saveState(state);
+      if (TRASH) s.trashedAt = new Date().toISOString(); else s.completedAt = new Date().toISOString();
+      await saveState(state);
     }
   }
 
@@ -222,30 +255,47 @@ async function main() {
   const listRes = await api("/social-hub-agent/drive/sets");
   const sets: Array<{ id: string; name: string; size: number | null }> = JSON.parse(await listRes.text());
   console.log(`Drive: carpeta=${listRes.headers.get("x-drive-folder") || "(desconocida: el deploy es anterior a este cambio)"} cuenta=${listRes.headers.get("x-drive-account") || "?"}`);
-  const fresh = sets.filter((s) => !state.sets[s.id] && (state.failures[s.id] || 0) < 2);
+  const djOf = new Map(sets.map((s) => [s.id, parseSetDj(s.name)]));
+  for (const s of sets) if (!state.sets[s.id] && !djOf.get(s.id)) console.warn(`::warning::No pude sacar el nombre del DJ de "${s.name}"; no lo publico. Renombra el archivo en Drive.`);
+  const fresh = sets.filter((s) => !state.sets[s.id] && djOf.get(s.id) && (state.fails![s.id] || 0) < 2);
   console.log(`${sets.length} sets en Drive, ${fresh.length} sin procesar. Cuenta FB: ${fb.label}`);
 
   let processed = 0;
-  for (let i = 1; i <= DAYS_AHEAD && processed < MAX_SETS_PER_RUN; i++) {
+  const tally: RunTally = { attempted: 0, ok: 0, failed: 0, quota: false };
+  for (let i = 1; i <= DAYS_AHEAD && processed < MAX_SETS_PER_RUN && !tally.quota; i++) {
     const day = addDays(todayEt(), i);
-    while (clipsOnDay(state, day) < PER_DAY && processed < MAX_SETS_PER_RUN) {
-      const pick = fresh.find((s) => !state.sets[s.id] && planSetDays(state, extractBlackRoomDj(s.name), day));
+    while (clipsOnDay(state, day) < PER_DAY && processed < MAX_SETS_PER_RUN && !tally.quota) {
+      const pick = fresh.find((s) => !state.sets[s.id] && planSetDays(state, djOf.get(s.id)!, day));
       if (!pick) { console.log(`${day}: no queda DJ disponible fuera de los 15 días; sube más sets a Drive.`); break; }
-      const dj = extractBlackRoomDj(pick.name);
+      const dj = djOf.get(pick.id)!;
       const days = planSetDays(state, dj, day)!;
-      processed++;
+      processed++; tally.attempted++;
       try {
         state.sets[pick.id] = await processSet(pick, dj, days, fb, state);
+        tally.ok++;
         await saveState(state);
       } catch (e: any) {
-        state.failures[pick.id] = (state.failures[pick.id] || 0) + 1;
-        console.error(`Falló ${pick.name}: ${e?.message || e}`);
+        const msg = String(e?.message || e);
+        if (isDownloadQuotaError(msg)) {
+          // Not the set's fault: do not count it against the set, and stop so the rest of the quota is not burned.
+          tally.quota = true;
+          console.warn(`Cuota de descarga de Drive agotada en ${pick.name}; paro la corrida.`);
+          break;
+        }
+        tally.failed++;
+        state.fails![pick.id] = (state.fails![pick.id] || 0) + 1;
+        console.error(`Falló ${pick.name}: ${msg}`);
         await saveState(state);
         fresh.splice(fresh.indexOf(pick), 1);
       }
     }
   }
-  console.log("Listo.");
+  const outcome = runOutcome(tally);
+  const line = `Black Room cloud clips: ${tally.ok} sets listos, ${tally.failed} fallidos de ${tally.attempted} intentados${tally.quota ? ", cuota de Drive agotada" : ""}.`;
+  console.log(line);
+  if (outcome.warning) console.log(`::${outcome.exitCode ? "error" : "warning"}::${outcome.warning}`);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${line}\n\n${outcome.warning || "Sin avisos."}\n`).catch(() => undefined);
+  if (outcome.exitCode) process.exitCode = 1;
 }
 
 async function processSet(set: { id: string; name: string; size?: number | null }, dj: string, days: string[], fb: any, state: CloudState): Promise<SetRecord> {

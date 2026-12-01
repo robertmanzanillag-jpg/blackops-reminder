@@ -39,4 +39,5 @@ jobs:
           SOCIAL_HUB_URL: ${{ vars.SOCIAL_HUB_URL || 'https://robplanner.replit.app' }}
           SOCIAL_HUB_AGENT_TOKEN: ${{ secrets.SOCIAL_HUB_AGENT_TOKEN }}
           BLACKROOM_CLOUD_POSTS_PER_DAY: ${{ vars.BLACKROOM_CLOUD_POSTS_PER_DAY || '4' }}
+          BLACKROOM_CLOUD_TRASH_PROCESSED: ${{ vars.BLACKROOM_CLOUD_TRASH_PROCESSED || 'false' }}
           BLACKROOM_CLOUD_DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'true' || 'false' }}
