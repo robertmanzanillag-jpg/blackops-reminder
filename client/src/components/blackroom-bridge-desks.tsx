@@ -4,6 +4,7 @@ import { Clapperboard, Laptop, Pause, Play, CalendarClock, KeyRound } from "luci
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/queryClient";
+import { BLACKROOM_MODAL_CONTENT_CLASS, BLACKROOM_MODAL_OVERLAY_CLASS, blackRoomAgentControl, type BlackRoomAgentControlView } from "@shared/blackroom-office";
 
 export const BLACKROOM_BRIDGE_STATUS = "/api/blackroom-bridge/status";
 const DAY_LABELS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
@@ -37,6 +38,8 @@ export function BlackRoomBridgeDesks() {
   });
   const bridge = data?.bridge;
   const clips = data?.clips;
+  const clipsView = clips ? blackRoomAgentControl({ loaded: true, paused: clips.paused, pending: control.isPending }) : null;
+  const bridgeView = bridge ? blackRoomAgentControl({ loaded: true, paused: bridge.paused, pending: control.isPending, online: bridge.online, phase: bridge.device?.heartbeat?.phase, queueLength: bridge.queue.length, lastError: bridge.device?.heartbeat?.lastError }) : null;
   const macTone = !bridge ? "off" : bridge.paused ? "warn" : bridge.online ? "on" : "off";
   const clipsTone = !clips ? "off" : clips.paused ? "warn" : "on";
   return (
@@ -47,24 +50,21 @@ export function BlackRoomBridgeDesks() {
             <Clapperboard className="h-4 w-4" /> Clips Black Room <Dot tone={clipsTone} />
           </button>
         </DialogTrigger>
-        <DialogContent className="max-w-lg">
+        <DialogContent className={BLACKROOM_MODAL_CONTENT_CLASS} overlayClassName={BLACKROOM_MODAL_OVERLAY_CLASS}>
           <DialogHeader>
             <DialogTitle>Clips Black Room</DialogTitle>
-            <DialogDescription>Corta los sets en la nube y los programa en Facebook, TikTok y las demás redes conectadas.</DialogDescription>
+            <DialogDescription className="text-slate-300">Corta los sets en la nube y los programa en Facebook, TikTok y las demás redes conectadas.</DialogDescription>
           </DialogHeader>
           {isError && <p className="text-sm text-red-400">No pude leer el estado.</p>}
           {clips && <div className="space-y-3 text-sm">
-            <p>Estado: <b>{clips.paused ? "En pausa" : "Activo"}</b> · Sets procesados: {clips.setsCount}</p>
+            <p>Sets procesados: {clips.setsCount}</p>
             <p>Último set: {clips.lastSet ? `${clips.lastSet.dj} (${when(clips.lastSet.processedAt)})` : "Ninguno"}</p>
             {clips.lastYoutube && <p className="text-xs text-muted-foreground">YouTube: {clips.lastYoutube.reason} ({when(clips.lastYoutube.at)})</p>}
             <div>
               <p className="font-semibold">Próximas publicaciones</p>
               {clips.upcoming.length ? <ul className="text-xs">{clips.upcoming.map((u, i) => <li key={i}>{when(u.publishAt)} · {u.dj} · {u.networks.join(", ")}</li>)}</ul> : <p className="text-xs text-muted-foreground">Nada programado.</p>}
             </div>
-            <div className="flex gap-2">
-              <Button size="sm" disabled={control.isPending || !clips.paused} onClick={() => control.mutate({ agent: "clips", action: "start" })} data-testid="clips-start"><Play className="mr-1 h-4 w-4" />Iniciar / Reanudar</Button>
-              <Button size="sm" variant="outline" disabled={control.isPending || clips.paused} onClick={() => control.mutate({ agent: "clips", action: "pause" })} data-testid="clips-pause"><Pause className="mr-1 h-4 w-4" />Pausar</Button>
-            </div>
+            <ControlRow view={clipsView!} testId="clips" onAct={(action) => control.mutate({ agent: "clips", action })} />
             <ScheduleEditor schedule={clips.schedule} onSaved={refresh} />
           </div>}
         </DialogContent>
@@ -76,10 +76,10 @@ export function BlackRoomBridgeDesks() {
             <Laptop className="h-4 w-4" /> Puente Mac <Dot tone={macTone} /> {bridge ? (bridge.online ? "online" : "offline") : ""}
           </button>
         </DialogTrigger>
-        <DialogContent className="max-w-lg">
+        <DialogContent className={BLACKROOM_MODAL_CONTENT_CLASS} overlayClassName={BLACKROOM_MODAL_OVERLAY_CLASS}>
           <DialogHeader>
             <DialogTitle>Puente Mac (YouTube → Drive)</DialogTitle>
-            <DialogDescription>Tu Mac baja los sets nuevos de @blackroom_us con tu sesión del navegador y los sube a la carpeta de sets en Drive.</DialogDescription>
+            <DialogDescription className="text-slate-300">Tu Mac baja los sets nuevos de @blackroom_us con tu sesión del navegador y los sube a la carpeta de sets en Drive.</DialogDescription>
           </DialogHeader>
           {bridge && <div className="space-y-3 text-sm">
             <p>Mac: <b>{bridge.online ? "online" : "offline"}</b>{bridge.device ? ` · ${bridge.device.name} · último latido ${when(bridge.device.lastSeenAt)}` : " · ningún Mac instalado"}</p>
@@ -91,14 +91,27 @@ export function BlackRoomBridgeDesks() {
               <p className="font-semibold">Cola ({bridge.queue.length})</p>
               {bridge.queue.length ? <ul className="text-xs">{bridge.queue.slice(0, 8).map((q) => <li key={q.videoId}>{q.title}</li>)}</ul> : <p className="text-xs text-muted-foreground">Sin videos pendientes.</p>}
             </div>
-            <div className="flex gap-2">
-              <Button size="sm" disabled={control.isPending || !bridge.paused} onClick={() => control.mutate({ agent: "bridge", action: "start" })} data-testid="bridge-start"><Play className="mr-1 h-4 w-4" />Iniciar / Reanudar</Button>
-              <Button size="sm" variant="outline" disabled={control.isPending || bridge.paused} onClick={() => control.mutate({ agent: "bridge", action: "pause" })} data-testid="bridge-pause"><Pause className="mr-1 h-4 w-4" />Pausar</Button>
-            </div>
+            <ControlRow view={bridgeView!} testId="bridge" onAct={(action) => control.mutate({ agent: "bridge", action })} />
             <DeviceInstaller devices={bridge.devices} onChanged={refresh} />
           </div>}
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+export function ControlRow({ view, testId, onAct }: { view: BlackRoomAgentControlView; testId: string; onAct: (action: "start" | "pause") => void }) {
+  const tone = view.chip === "En pausa" ? "bg-amber-400/20 text-amber-100" : view.chip === "Trabajando" ? "bg-emerald-400/20 text-emerald-100" : "bg-sky-400/20 text-sky-100";
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${tone}`} data-testid={`${testId}-status-chip`}>{view.chip}</span>
+        <Button size="sm" variant={view.action === "pause" ? "outline" : "default"} disabled={view.disabled} onClick={() => onAct(view.action)} data-testid={`${testId}-${view.action}`}>
+          {view.action === "pause" ? <Pause className="mr-1 h-4 w-4" /> : <Play className="mr-1 h-4 w-4" />}{view.label}
+        </Button>
+        {view.disabledReason && <span className="text-xs text-slate-400" data-testid={`${testId}-disabled-reason`}>{view.disabledReason}</span>}
+      </div>
+      {view.privateHint && <p className="text-xs text-amber-200" data-testid={`${testId}-private-hint`}>{view.privateHint}</p>}
     </div>
   );
 }

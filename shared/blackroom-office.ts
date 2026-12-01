@@ -40,3 +40,43 @@ export function nextBlackRoomCloudClipsRun(now: number): Date {
   const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), BLACKROOM_CLOUD_CLIPS_CRON_UTC.hour, BLACKROOM_CLOUD_CLIPS_CRON_UTC.minute);
   return new Date(next > now ? next : next + 86_400_000);
 }
+
+/** z-index for Black Room modals: above every office overlay (highest is z-[9999]). */
+export const BLACKROOM_MODAL_OVERLAY_CLASS = "z-[10000] bg-black/80 backdrop-blur-sm";
+export const BLACKROOM_MODAL_CONTENT_CLASS = "z-[10001] max-h-[90dvh] w-[min(96vw,32rem)] overflow-y-auto overscroll-contain border-white/15 bg-slate-950 text-slate-100 shadow-2xl";
+export const BLACKROOM_PRIVATE_VIDEOS_HINT = "Los videos privados no se procesan: ponlos en Público o No listado";
+
+export type BlackRoomAgentControlInput = {
+  loaded: boolean;
+  paused: boolean;
+  pending: boolean;
+  /** Mac bridge only. */
+  online?: boolean;
+  phase?: string | null;
+  queueLength?: number;
+  lastError?: string | null;
+};
+
+export type BlackRoomAgentControlView = {
+  chip: "Trabajando" | "En pausa" | "Esperando sets nuevos" | "Sin datos";
+  action: "start" | "pause";
+  label: "Iniciar" | "Pausar";
+  disabled: boolean;
+  disabledReason: string | null;
+  privateHint: string | null;
+};
+
+/** One status chip and one relevant action, with the reason whenever the action is disabled. */
+export function blackRoomAgentControl(i: BlackRoomAgentControlInput): BlackRoomAgentControlView {
+  const action = i.loaded && !i.paused ? "pause" : "start";
+  const label = action === "pause" ? "Pausar" : "Iniciar";
+  const isBridge = i.queueLength !== undefined;
+  const waiting = isBridge && (i.queueLength === 0) && (!i.phase || i.phase === "idle" || i.phase === "checking");
+  const chip = !i.loaded ? "Sin datos" : i.paused ? "En pausa" : waiting ? "Esperando sets nuevos" : "Trabajando";
+  let disabledReason: string | null = null;
+  if (!i.loaded) disabledReason = "Cargando el estado…";
+  else if (i.pending) disabledReason = "Enviando la orden…";
+  const privateError = /private video|privad|YOUTUBE_VIDEO_UNAVAILABLE/i.test(i.lastError ?? "");
+  const privateHint = isBridge && i.loaded && i.queueLength === 0 && (privateError || waiting) ? BLACKROOM_PRIVATE_VIDEOS_HINT : null;
+  return { chip, action, label, disabled: disabledReason !== null, disabledReason, privateHint };
+}

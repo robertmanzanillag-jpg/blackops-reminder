@@ -3,11 +3,10 @@ import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAgentLiveStatuses } from "@/components/agents-building/agents-building";
-import { BLACKROOM_BRIDGE_STATUS, ScheduleEditor, type BlackRoomBridgeStatus } from "@/components/blackroom-bridge-desks";
-import { BLACKROOM_OFFICE_DESKS, blackRoomNetworkCoverage, nextBlackRoomCloudClipsRun } from "@shared/blackroom-office";
+import { BLACKROOM_BRIDGE_STATUS, ControlRow, ScheduleEditor, type BlackRoomBridgeStatus } from "@/components/blackroom-bridge-desks";
+import { BLACKROOM_OFFICE_DESKS, blackRoomAgentControl, blackRoomNetworkCoverage, nextBlackRoomCloudClipsRun } from "@shared/blackroom-office";
 
 const station = "rounded-lg border border-white/20 px-3 py-2 text-sm text-slate-100 hover:bg-white/10 focus-visible:outline focus-visible:outline-fuchsia-200";
-const btn = "rounded-lg border border-white/25 px-3 py-1.5 text-xs font-semibold disabled:opacity-40";
 const when = (v?: string | number | Date | null) => {
   const t = v instanceof Date ? v.getTime() : typeof v === "number" ? v : v ? Date.parse(v) : NaN;
   return Number.isFinite(t) ? new Date(t).toLocaleString("es", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short" }) : "Sin registro";
@@ -48,7 +47,7 @@ export function BlackRoomOffice({ onClose }: { onClose: () => void }) {
   const lastClip = clips?.lastSet ? `${clips.lastSet.dj} (${when(clips.lastSet.processedAt)})` : "Ninguno";
   return (
     <dialog ref={dialog} aria-labelledby="blackroom-office-title" data-testid="blackroom-office" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}
-      className="m-auto max-h-[90dvh] w-[min(96vw,75rem)] overflow-auto rounded-2xl border border-fuchsia-300/30 bg-slate-950 p-4 text-slate-100 backdrop:bg-black/75 sm:p-6">
+      className="fixed inset-0 z-[10000] m-auto max-h-[90dvh] w-[min(96vw,75rem)] overflow-y-auto overscroll-contain rounded-2xl border border-fuchsia-300/30 bg-slate-950 p-4 text-slate-100 opacity-100 shadow-2xl backdrop:bg-black/85 backdrop:backdrop-blur-sm sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="blackroom-office-title" className="text-xl font-bold text-fuchsia-200">Oficina Black Room</h2>
         <button type="button" className={station} onClick={onClose}>Volver a la oficina principal</button>
@@ -79,10 +78,7 @@ export function BlackRoomOffice({ onClose }: { onClose: () => void }) {
           <div className="space-y-2 rounded-xl bg-slate-900 p-3 text-sm">
             <p className="font-semibold">Clips Black Room · {statusOf("blackroom-clips")}</p>
             <p>Sets procesados: {clips?.setsCount ?? "—"} · Último: {lastClip}</p>
-            <div className="flex gap-2">
-              <button type="button" className={btn} data-testid="clips-start" disabled={!clips || control.isPending || !clips.paused} onClick={() => control.mutate({ agent: "clips", action: "start" })}>Iniciar / Reanudar</button>
-              <button type="button" className={btn} data-testid="clips-pause" disabled={!clips || control.isPending || clips.paused} onClick={() => control.mutate({ agent: "clips", action: "pause" })}>Pausar</button>
-            </div>
+            <ControlRow view={blackRoomAgentControl({ loaded: !!clips, paused: !!clips?.paused, pending: control.isPending })} testId="clips" onAct={(action) => control.mutate({ agent: "clips", action })} />
             {/* No safe server path dispatches the cloud workflow, so show the next scheduled run instead of a "Run now" button. */}
             <p data-testid="clips-next-run">Próxima corrida en la nube: {when(nextBlackRoomCloudClipsRun(Date.now()))} (diaria, si está habilitada{clips?.paused ? "; en pausa" : ""})</p>
           </div>
@@ -90,10 +86,7 @@ export function BlackRoomOffice({ onClose }: { onClose: () => void }) {
             <p className="font-semibold">Puente Mac · {statusOf("blackroom-mac-bridge")}</p>
             <p>Último set: {bridge?.lastSet ? `${bridge.lastSet.title} (${when(bridge.lastSet.at)})` : "Ninguno"}</p>
             <p>Cola: {bridge ? bridge.queue.length : "—"}{bridge?.queue.length ? ` · ${bridge.queue.slice(0, 3).map(q => q.title).join(" · ")}` : ""}</p>
-            <div className="flex gap-2">
-              <button type="button" className={btn} data-testid="bridge-start" disabled={!bridge || control.isPending || !bridge.paused} onClick={() => control.mutate({ agent: "bridge", action: "start" })}>Iniciar / Reanudar</button>
-              <button type="button" className={btn} data-testid="bridge-pause" disabled={!bridge || control.isPending || bridge.paused} onClick={() => control.mutate({ agent: "bridge", action: "pause" })}>Pausar</button>
-            </div>
+            <ControlRow view={blackRoomAgentControl({ loaded: !!bridge, paused: !!bridge?.paused, pending: control.isPending, online: bridge?.online, phase: bridge?.device?.heartbeat?.phase, queueLength: bridge ? bridge.queue.length : 0, lastError: bridge?.device?.heartbeat?.lastError })} testId="bridge" onAct={(action) => control.mutate({ agent: "bridge", action })} />
           </div>
         </div>
         <div className="rounded-xl bg-slate-900 p-3 text-sm" data-testid="clips-networks">
