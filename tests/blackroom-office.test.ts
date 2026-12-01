@@ -43,3 +43,29 @@ test("office entry points: top-bar button and department click", () => {
   const office = readFileSync("client/src/components/blackroom-office.tsx", "utf8");
   for (const id of ["clips-start", "clips-pause", "bridge-start", "bridge-pause", "ScheduleEditor", "/social-hub", "clips-next-run"]) assert.ok(office.includes(id), id);
 });
+
+test("Black Room controls show one action, a status chip and the disabled reason", async () => {
+  const { blackRoomAgentControl, BLACKROOM_PRIVATE_VIDEOS_HINT } = await import("../shared/blackroom-office");
+  const running = blackRoomAgentControl({ loaded: true, paused: false, pending: false });
+  assert.deepEqual([running.chip, running.label, running.disabled], ["Trabajando", "Pausar", false]);
+  const paused = blackRoomAgentControl({ loaded: true, paused: true, pending: false, queueLength: 2, phase: "idle" });
+  assert.deepEqual([paused.chip, paused.label, paused.action, paused.disabled, paused.privateHint], ["En pausa", "Iniciar", "start", false, null]);
+  const idle = blackRoomAgentControl({ loaded: true, paused: false, pending: false, queueLength: 0, phase: "idle" });
+  assert.equal(idle.chip, "Esperando sets nuevos");
+  assert.equal(idle.privateHint, BLACKROOM_PRIVATE_VIDEOS_HINT);
+  const priv = blackRoomAgentControl({ loaded: true, paused: false, pending: false, queueLength: 0, phase: "error", lastError: "YOUTUBE_VIDEO_UNAVAILABLE: Private video" });
+  assert.equal(priv.privateHint, BLACKROOM_PRIVATE_VIDEOS_HINT);
+  const busy = blackRoomAgentControl({ loaded: true, paused: false, pending: true });
+  assert.equal(busy.disabled, true);
+  assert.ok(busy.disabledReason);
+  assert.equal(blackRoomAgentControl({ loaded: false, paused: false, pending: false }).disabledReason, "Cargando el estado…");
+});
+
+test("Black Room panels are opaque modals above office overlays with a single control button", () => {
+  const desks = readFileSync("client/src/components/blackroom-bridge-desks.tsx", "utf8");
+  const office = readFileSync("client/src/components/blackroom-office.tsx", "utf8");
+  assert.equal((desks.match(/overlayClassName=\{BLACKROOM_MODAL_OVERLAY_CLASS\}/g) || []).length, 2);
+  assert.ok(!/Iniciar \/ Reanudar/.test(desks + office));
+  assert.match(office, /z-\[10000\]/);
+  assert.match(office, /bg-slate-950/);
+});
