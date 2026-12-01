@@ -271,3 +271,87 @@ test("agent working copies are marked in Drive and manual sets are not", () => {
   assert.equal(c.status, 409);
   assert.equal(c.code, "drive_not_agent_upload");
 });
+
+test("youtube: reuses the Drive Google client, own callback + scopes, per-channel token", async () => {
+  const { hydrateSocialHub, memoryBackend } = await import("../server/social-hub/persist");
+  await hydrateSocialHub(["state", "tokens"], memoryBackend());
+  const saved = { ...process.env };
+  delete process.env.SH_GOOGLE_CLIENT_ID; delete process.env.SH_GOOGLE_CLIENT_SECRET; delete process.env.SOCIAL_HUB_PUBLIC_URL; delete process.env.PUBLIC_APP_URL;
+  Object.assign(process.env, { GOOGLE_CLIENT_ID: "gid", GOOGLE_CLIENT_SECRET: "gsec", SOCIAL_HUB_TOKEN_KEY: "k".repeat(32) });
+  try {
+    const { oauthConfigured, oauthMissing, buildAuthUrl, completeOAuth, loadTokens, oauthRedirectUri } = await import("../server/social-hub/oauth");
+    assert.equal(oauthConfigured("youtube"), true);
+    assert.deepEqual(oauthMissing("youtube"), []);
+    assert.equal(oauthRedirectUri("youtube", "https://robplanner.replit.app"), "https://robplanner.replit.app/api/social-hub/youtube/oauth/callback");
+    process.env.SOCIAL_HUB_PUBLIC_URL = "https://robertwebsites.com/";
+    const url = new URL(buildAuthUrl("youtube", "https://ignored.example"));
+    assert.equal(url.searchParams.get("client_id"), "gid");
+    assert.equal(url.searchParams.get("redirect_uri"), "https://robertwebsites.com/api/social-hub/youtube/oauth/callback");
+    assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly");
+    assert.equal(url.searchParams.get("access_type"), "offline");
+    const state = url.searchParams.get("state")!;
+    const calls: string[] = [];
+    const f = (async (u: string, init?: any) => {
+      calls.push(String(u));
+      if (String(u).includes("oauth2.googleapis.com/token")) {
+        assert.equal(new URLSearchParams(init.body).get("redirect_uri"), "https://robertwebsites.com/api/social-hub/youtube/oauth/callback");
+        return new Response(JSON.stringify({ access_token: "YT_AT", refresh_token: "YT_RT", expires_in: 3600 }));
+      }
+      return new Response(JSON.stringify({ items: [{ id: "UCbr", snippet: { title: "Black Room Radio", customUrl: "@blackroomradio" } }] }));
+    }) as any;
+    // A YouTube state cannot be redeemed through the wrong callback.
+    await assert.rejects(completeOAuth(state, "c", f, "tiktok" as any));
+    const st2 = new URL(buildAuthUrl("youtube")).searchParams.get("state")!;
+    const rows = await completeOAuth(st2, "c", f, "youtube");
+    assert.equal(rows[0].label, "Black Room Radio (@blackroomradio)");
+    const yt = loadTokens().find((t) => t.network === "youtube")!;
+    assert.equal(yt.refreshToken, "YT_RT");
+    assert.ok(calls.some((c) => c.includes("youtube/v3/channels?part=snippet&mine=true")));
+  } finally { process.env = saved; }
+});
+
+test("youtube callback is public (state-protected)", async () => {
+  const { isPublicApiPath } = await import("../server/user-context");
+  assert.equal(isPublicApiPath("/api/social-hub/youtube/oauth/callback"), true);
+});
+
+test("youtube publisher: resumable Shorts upload with #Shorts and clear quota error codes", async () => {
+  const { youtubeProvider, youtubeShortsMeta, YoutubePublishError } = await import("../server/social-hub/providers");
+  const post: any = { id: "p", caption: "Ryzio en Black Room", mediaKind: "video", mediaUrls: ["https://x/clip.mp4"], targets: [], results: [] };
+  const target: any = { network: "youtube", accountId: "UCbr", options: { title: "Ryzio en Black Room" } };
+  const meta = youtubeShortsMeta(post, target);
+  assert.match(meta.snippet.title, /#Shorts$/); assert.match(meta.snippet.description, /#Shorts/);
+  assert.ok(meta.snippet.title.length <= 100);
+  const seen: any[] = [];
+  const ok = (async (u: string, init?: any) => {
+    seen.push({ u: String(u), init });
+    if (u === "https://x/clip.mp4") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "video/mp4" } });
+    if (String(u).includes("uploadType=resumable")) return new Response("", { status: 200, headers: { location: "https://upload.session/1" } });
+    return new Response(JSON.stringify({ id: "vid123" }));
+  }) as any;
+  const out = await youtubeProvider.publish(post, target, { network: "youtube", accountId: "UCbr", accessToken: "AT" }, ok);
+  assert.equal(out.externalId, "vid123"); assert.equal(out.url, "https://youtube.com/shorts/vid123");
+  assert.equal(seen[2].u, "https://upload.session/1"); assert.equal(seen[2].init.method, "PUT");
+  for (const reason of ["quotaExceeded", "uploadLimitExceeded"]) {
+    const bad = (async (u: string) => u === "https://x/clip.mp4" ? new Response(new Uint8Array([1])) : new Response(JSON.stringify({ error: { code: 403, message: "x", errors: [{ reason }] } }), { status: 403 })) as any;
+    await assert.rejects(youtubeProvider.publish(post, target, { network: "youtube", accountId: "UCbr", accessToken: "AT" }, bad), (e: any) => e instanceof YoutubePublishError && e.code === reason && e.retryable === false && e.message.includes(reason));
+  }
+});
+
+test("youtube scheduler: max 3 Shorts per channel per day (dailyCapReached)", async () => {
+  const day = "2026-12-02T18:00:00.000Z";
+  const store = memorySocialHubStore();
+  let uploads = 0;
+  const hub = new SocialHub({ store, publishingEnabled: true, credentials: { get: async (n, a) => ({ network: n, accountId: a, accessToken: "t" }) },
+    providers: { youtube: { network: "youtube", publish: async () => ({ externalId: `v${++uploads}` }) } } } as any);
+  const ids: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const p = hub.create({ brand: "blackroom", caption: "c #Shorts", mediaKind: "video", mediaUrls: ["https://x/v.mp4"], targets: [{ network: "youtube", accountId: "UCbr", options: { title: "t" } }], publishAt: day, createdBy: "robert" } as any);
+    ids.push(p.id);
+  }
+  for (const id of ids) await hub.publishNow(id).catch(() => undefined);
+  assert.equal(uploads, 3);
+  const last = hub.list().find((p) => p.id === ids[3])!;
+  assert.equal(last.status, "failed");
+  assert.match(last.results[0].error!, /dailyCapReached/);
+});

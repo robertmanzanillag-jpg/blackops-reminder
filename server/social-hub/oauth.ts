@@ -2,7 +2,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { kvGet, kvSet } from "./persist";
 import type { SocialNetwork } from "@shared/social-hub";
-import type { FetchLike, SocialAccountCredential, SocialCredentialStore } from "./providers";
+import { youtubeErrorCode, type FetchLike, type SocialAccountCredential, type SocialCredentialStore } from "./providers";
 
 interface OAuthApp {
   authUrl: string;
@@ -16,12 +16,19 @@ interface OAuthApp {
   clientKeyName?: string; // TikTok uses client_key
   basicAuth?: boolean; // Reddit, X
   /** Reuse an existing app's credentials when the SH_* pair is not set. */
-  fallbackIdEnv?: string;
-  fallbackSecretEnv?: string;
+  fallbackIdEnv?: string | string[];
+  fallbackSecretEnv?: string | string[];
+  /** Own callback path (YouTube): its tokens never share the generic/Drive flow. */
+  callbackPath?: string;
 }
 
-const appId = (a: OAuthApp) => process.env[a.clientIdEnv] || (a.fallbackIdEnv ? process.env[a.fallbackIdEnv] : undefined);
-const appSecret = (a: OAuthApp) => process.env[a.clientSecretEnv] || (a.fallbackSecretEnv ? process.env[a.fallbackSecretEnv] : undefined);
+const firstEnv = (names: Array<string | undefined>) => {
+  for (const n of names) { const v = n ? process.env[n]?.trim() : undefined; if (v) return v; }
+  return undefined;
+};
+const appId = (a: OAuthApp) => firstEnv([a.clientIdEnv, ...([] as string[]).concat(a.fallbackIdEnv ?? [])]);
+const appSecret = (a: OAuthApp) => firstEnv([a.clientSecretEnv, ...([] as string[]).concat(a.fallbackSecretEnv ?? [])]);
+export const YOUTUBE_CALLBACK_PATH = "/api/social-hub/youtube/oauth/callback";
 
 /** App credentials come from env: SH_<APP>_CLIENT_ID / SH_<APP>_CLIENT_SECRET. */
 export const OAUTH_APPS: Record<SocialNetwork, OAuthApp> = {
@@ -29,7 +36,7 @@ export const OAUTH_APPS: Record<SocialNetwork, OAuthApp> = {
   instagram: { authUrl: "https://www.facebook.com/v21.0/dialog/oauth", tokenUrl: "https://graph.facebook.com/v21.0/oauth/access_token", scopes: ["pages_show_list", "instagram_basic", "instagram_content_publish", "instagram_manage_insights", "business_management"], clientIdEnv: "SH_META_CLIENT_ID", clientSecretEnv: "SH_META_CLIENT_SECRET", scopeSep: "," },
   threads: { authUrl: "https://threads.net/oauth/authorize", tokenUrl: "https://graph.threads.net/oauth/access_token", scopes: ["threads_basic", "threads_content_publish", "threads_manage_insights"], clientIdEnv: "SH_THREADS_CLIENT_ID", clientSecretEnv: "SH_THREADS_CLIENT_SECRET", scopeSep: "," },
   tiktok: { authUrl: "https://www.tiktok.com/v2/auth/authorize/", tokenUrl: "https://open.tiktokapis.com/v2/oauth/token/", scopes: ["user.info.basic", "user.info.profile", "video.publish", "video.upload", "video.list"], clientIdEnv: "SH_TIKTOK_CLIENT_KEY", clientSecretEnv: "SH_TIKTOK_CLIENT_SECRET", scopeSep: ",", clientKeyName: "client_key", pkce: true, fallbackIdEnv: "TIKTOK_CLIENT_KEY", fallbackSecretEnv: "TIKTOK_CLIENT_SECRET" },
-  youtube: { authUrl: "https://accounts.google.com/o/oauth2/v2/auth", tokenUrl: "https://oauth2.googleapis.com/token", scopes: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"], clientIdEnv: "SH_GOOGLE_CLIENT_ID", clientSecretEnv: "SH_GOOGLE_CLIENT_SECRET", extraAuth: { access_type: "offline", prompt: "consent" } },
+  youtube: { authUrl: "https://accounts.google.com/o/oauth2/v2/auth", tokenUrl: "https://oauth2.googleapis.com/token", scopes: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"], clientIdEnv: "SH_GOOGLE_CLIENT_ID", clientSecretEnv: "SH_GOOGLE_CLIENT_SECRET", extraAuth: { access_type: "offline", prompt: "consent", include_granted_scopes: "false" }, fallbackIdEnv: ["GOOGLE_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_ID"], fallbackSecretEnv: ["GOOGLE_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET"], callbackPath: YOUTUBE_CALLBACK_PATH },
   x: { authUrl: "https://x.com/i/oauth2/authorize", tokenUrl: "https://api.x.com/2/oauth2/token", scopes: ["tweet.read", "tweet.write", "users.read", "media.write", "offline.access"], clientIdEnv: "SH_X_CLIENT_ID", clientSecretEnv: "SH_X_CLIENT_SECRET", pkce: true, basicAuth: true },
   linkedin: { authUrl: "https://www.linkedin.com/oauth/v2/authorization", tokenUrl: "https://www.linkedin.com/oauth/v2/accessToken", scopes: ["w_organization_social", "r_organization_social", "rw_organization_admin", "w_member_social"], clientIdEnv: "SH_LINKEDIN_CLIENT_ID", clientSecretEnv: "SH_LINKEDIN_CLIENT_SECRET" },
   reddit: { authUrl: "https://www.reddit.com/api/v1/authorize", tokenUrl: "https://www.reddit.com/api/v1/access_token", scopes: ["identity", "submit", "read"], clientIdEnv: "SH_REDDIT_CLIENT_ID", clientSecretEnv: "SH_REDDIT_CLIENT_SECRET", basicAuth: true, extraAuth: { duration: "permanent" } },
@@ -86,22 +93,41 @@ export function removeToken(network: SocialNetwork, accountId: string) {
 }
 
 // ---- auth flow ----
-const pending = new Map<string, { network: SocialNetwork; verifier?: string; createdAt: number }>();
+const pending = new Map<string, { network: SocialNetwork; verifier?: string; createdAt: number; redirectUri: string }>();
 
-export function oauthConfigured(network: SocialNetwork): boolean {
-  const app = OAUTH_APPS[network];
-  return Boolean(appId(app) && appSecret(app) && process.env.SOCIAL_HUB_PUBLIC_URL);
+/** Public origin for OAuth redirects: SOCIAL_HUB_PUBLIC_URL, else PUBLIC_APP_URL (YouTube also accepts the request origin). */
+function publicOrigin(network: SocialNetwork, requestOrigin?: string): string | undefined {
+  const raw = firstEnv(["SOCIAL_HUB_PUBLIC_URL", ...(network === "youtube" ? ["PUBLIC_APP_URL"] : [])]) ?? (network === "youtube" ? requestOrigin : undefined);
+  if (!raw) return undefined;
+  return (raw.startsWith("http") ? raw : `https://${raw}`).replace(/\/$/, "");
 }
-const redirectUri = () => `${process.env.SOCIAL_HUB_PUBLIC_URL!.replace(/\/$/, "")}/api/social-hub/oauth/callback`;
+export function oauthRedirectUri(network: SocialNetwork, requestOrigin?: string): string | undefined {
+  const origin = publicOrigin(network, requestOrigin);
+  return origin ? `${origin}${OAUTH_APPS[network].callbackPath ?? "/api/social-hub/oauth/callback"}` : undefined;
+}
 
-export function buildAuthUrl(network: SocialNetwork): string {
+/** Env names still missing for the "Conectar" button (empty = ready). */
+export function oauthMissing(network: SocialNetwork): string[] {
   const app = OAUTH_APPS[network];
-  if (!oauthConfigured(network)) throw new Error(`Falta configurar ${app.clientIdEnv}, ${app.clientSecretEnv} o SOCIAL_HUB_PUBLIC_URL.`);
+  const out: string[] = [];
+  if (!appId(app)) out.push(network === "youtube" ? "GOOGLE_CLIENT_ID" : app.clientIdEnv);
+  if (!appSecret(app)) out.push(network === "youtube" ? "GOOGLE_CLIENT_SECRET" : app.clientSecretEnv);
+  if (network !== "youtube" && !process.env.SOCIAL_HUB_PUBLIC_URL) out.push("SOCIAL_HUB_PUBLIC_URL");
+  return out;
+}
+export function oauthConfigured(network: SocialNetwork): boolean {
+  return oauthMissing(network).length === 0;
+}
+
+export function buildAuthUrl(network: SocialNetwork, requestOrigin?: string): string {
+  const app = OAUTH_APPS[network];
+  const redirect = oauthRedirectUri(network, requestOrigin);
+  if (!oauthConfigured(network) || !redirect) throw new Error(`Falta configurar: ${[...oauthMissing(network), ...(redirect ? [] : ["SOCIAL_HUB_PUBLIC_URL"])].join(", ")}.`);
   for (const [k, v] of Array.from(pending)) if (Date.now() - v.createdAt > 15 * 60_000) pending.delete(k);
   const state = randomBytes(16).toString("hex");
   const params = new URLSearchParams({
     [app.clientKeyName ?? "client_id"]: appId(app)!,
-    redirect_uri: redirectUri(),
+    redirect_uri: redirect,
     response_type: "code",
     scope: app.scopes.join(app.scopeSep ?? " "),
     state,
@@ -113,7 +139,7 @@ export function buildAuthUrl(network: SocialNetwork): string {
     params.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
     params.set("code_challenge_method", "S256");
   }
-  pending.set(state, { network, verifier, createdAt: Date.now() });
+  pending.set(state, { network, verifier, createdAt: Date.now(), redirectUri: redirect });
   return `${app.authUrl}?${params}`;
 }
 
@@ -135,11 +161,11 @@ async function exchange(network: SocialNetwork, body: Record<string, string>, f:
 const expiry = (seconds?: number) => (seconds ? new Date(Date.now() + seconds * 1000).toISOString() : undefined);
 
 /** Finishes the login and returns every account it unlocked (a Meta login can unlock several pages + IG). */
-export async function completeOAuth(state: string, code: string, f: FetchLike = fetch): Promise<StoredToken[]> {
+export async function completeOAuth(state: string, code: string, f: FetchLike = fetch, expectNetwork?: SocialNetwork): Promise<StoredToken[]> {
   const p = pending.get(state);
-  if (!p) throw new Error("La sesión de conexión expiró. Vuelve a darle a Conectar.");
+  if (!p || (expectNetwork && p.network !== expectNetwork)) throw new Error("La sesión de conexión expiró. Vuelve a darle a Conectar.");
   pending.delete(state);
-  const tok = await exchange(p.network, { grant_type: "authorization_code", code, redirect_uri: redirectUri(), ...(p.verifier ? { code_verifier: p.verifier } : {}) }, f);
+  const tok = await exchange(p.network, { grant_type: "authorization_code", code, redirect_uri: p.redirectUri, ...(p.verifier ? { code_verifier: p.verifier } : {}) }, f);
   const now = new Date().toISOString();
   const base = { connectedAt: now, refreshToken: tok.refresh_token, expiresAt: expiry(tok.expires_in) };
   const auth = { Authorization: `Bearer ${tok.access_token}` };
@@ -171,8 +197,12 @@ export async function completeOAuth(state: string, code: string, f: FetchLike = 
     const label = u.username ? `@${u.username}` : u.display_name || `TikTok ${String(openId).slice(0, 8)}`;
     rows.push({ network: "tiktok", accountId: openId, label, accessToken: tok.access_token, ...base });
   } else if (p.network === "youtube") {
-    const me: any = await (await f("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: auth })).json();
-    for (const ch of me.items ?? []) rows.push({ network: "youtube", accountId: ch.id, label: ch.snippet?.customUrl ?? ch.snippet?.title, accessToken: tok.access_token, ...base });
+    // One stored row (own refresh token) per channel, never shared with the Drive token.
+    if (!tok.refresh_token) throw new Error("youtube: Google no devolvió refresh token. Quita el acceso de la app en myaccount.google.com/permissions y vuelve a conectar.");
+    const res = await f("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: auth });
+    const me: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`youtube: no pude leer el canal (${youtubeErrorCode(me) ?? res.status}: ${me?.error?.message ?? ""})`.trim());
+    for (const ch of me.items ?? []) rows.push({ network: "youtube", accountId: ch.id, label: youtubeChannelLabel(ch.snippet), accessToken: tok.access_token, ...base });
   } else if (p.network === "x") {
     const me: any = await (await f("https://api.x.com/2/users/me", { headers: auth })).json();
     rows.push({ network: "x", accountId: me.data?.id, label: `@${me.data?.username}`, accessToken: tok.access_token, ...base });
@@ -210,4 +240,12 @@ export function oauthCredentialStore(fallback: SocialCredentialStore, f: FetchLi
       return fallback.get(network, accountId);
     },
   };
+}
+
+/** "Black Room Radio (@blackroomradio)" — title plus handle when YouTube has one. */
+export function youtubeChannelLabel(snippet: any): string {
+  const title = String(snippet?.title ?? "").trim();
+  const raw = String(snippet?.customUrl ?? "").trim();
+  const handle = raw ? (raw.startsWith("@") ? raw : `@${raw}`) : "";
+  return title && handle ? `${title} (${handle})` : title || handle || "YouTube";
 }
