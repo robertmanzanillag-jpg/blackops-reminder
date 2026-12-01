@@ -20,6 +20,9 @@ export function djActivityStatus(activity: DjActivity | null | undefined, now: n
       activity.sentLastHour > activity.sentLast24Hours || (activity.sentLast24Hours > 0 && latest === null))
     return { ...idle, state: "offline", label: "Lectura de KONG sin vigencia" };
   const detail = `Recibos Gmail en KONG: ${activity.sentLastHour} en 1 h · ${activity.sentLast24Hours} en 24 h. Último envío: ${activity.lastSentAt ?? "sin registro"}. Última conciliación: ${activity.lastReconciledAt ?? "sin registro"}. Consulta: ${activity.checkedAt}.`;
+  if (activity.sentLastHour > 0 && latest !== null && now - latest <= 10 * 60_000) {
+    return { ...idle, state: "working", label: "Envíos recientes confirmados", detail, activity: [detail], onDuty: { lastWorkAt: new Date(latest).toISOString() } };
+  }
   const latestWork = Math.max(latest ?? 0, reconciled ?? 0);
   if (!latestWork || now - latestWork > 2 * 60 * 60_000)
     return { ...idle, state: "offline", label: "Sin actividad reciente acreditada", detail, activity: [detail] };
