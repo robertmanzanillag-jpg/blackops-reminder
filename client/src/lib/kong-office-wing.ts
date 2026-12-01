@@ -72,7 +72,7 @@ export function kongDeskStatus(source: KongCentralAgent | undefined, snapshotExp
 }
 
 /** Shared visual vocabulary with BlackOps; activity comes only from a current KONG snapshot. */
-export function buildKongOfficeWing(evidence: OfficeKongAuditResult["evidence"] | undefined, cities: OfficeCityRoom[], media: Record<string, AgentLiveStatus>, now: number, assignment?: KongRingAssignment, transportCurrent = true, invitationReceipt?: unknown, invitationActivity?: AgentLiveStatus) {
+export function buildKongOfficeWing(evidence: OfficeKongAuditResult["evidence"] | undefined, cities: OfficeCityRoom[], media: Record<string, AgentLiveStatus>, now: number, assignment?: KongRingAssignment, transportCurrent = true, invitationReceipt?: unknown) {
   const age = evidence ? now - Date.parse(evidence.generatedAt) : Infinity;
   const fresh = transportCurrent && age >= -30_000 && age <= 300_000;
   const nativeSignals = buildOfficeKongCentralSignals(transportCurrent ? evidence?.agents : undefined, transportCurrent ? evidence?.generatedAt : undefined, now);
@@ -94,7 +94,7 @@ export function buildKongOfficeWing(evidence: OfficeKongAuditResult["evidence"] 
     return { id: `kong:${id}`, name: source?.name || names[id] || id, role: source?.owner || "KONG", description: source?.responsibility || "Puesto KONG; esperando evidencia del backend.", color: "#a3e635", status };
   });
   agents.push(
-    { id: KONG_INVITATION_AGENT_ID, name: KONG_INVITATION_NAME, role: "Coordinador externo autorizado", description: "Valida contactos individuales y prepara cohortes. El único envío permanece en Apps Script; registra revisiones, admisiones y recibos separados.", color: "#a3e635", status: invitationActivity ?? kongInvitationStatus(invitationReceipt, now) },
+    { id: KONG_INVITATION_AGENT_ID, name: KONG_INVITATION_NAME, role: "Coordinador externo autorizado", description: "Valida contactos individuales y prepara cohortes. El único envío permanece en Apps Script; registra revisiones, admisiones y recibos separados.", color: "#a3e635", status: kongInvitationStatus(invitationReceipt, now) },
     { id: "kong-videos", name: "Videos KONG", role: "Contenido", description: "Recibe fichas verificadas. La publicación corresponde al publicador autorizado.", color: "#a3e635", status: media["kong-videos"] || { state: "offline", label: "Sin evidencia" } },
     { id: "kong-metrics", name: "Métricas KONG", role: "Medición", description: "Mide resultados de publicaciones confirmadas.", color: "#38bdf8", status: media["kong-metrics"] || { state: "offline", label: "Sin evidencia" } },
   );

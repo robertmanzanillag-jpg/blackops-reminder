@@ -130,7 +130,7 @@ test("run outcome: all sets failing exits 1, download quota is a soft retry-tomo
 import { youtubeDj, trashDecision, networkUseOnDay, clipNetworks, ytKey, CLIP_DONE_STATUSES, UPLOAD_CHUNK_BYTES } from "../script/blackroom-cloud-clips";
 import {
   BLACKROOM_YT_CHANNEL_ID, blackRoomAccounts, blackRoomFeedUrls, classifyYtDlpFailure, clipCaption, clipTargets, isOwnChannelVideo, isRunnerBlock,
-  missingNetworks, networkCaps, parseYoutubeFeed, selectYoutubeCandidates, shortsTitle, ytDlpDownloadArgs, ytDlpMetaArgs,
+  missingNetworks, networkCaps, parseYoutubeFeed, selectYoutubeCandidates, shortsTitle, redactYtDlpOutput, stopsYoutubeForRun, ytDlpDownloadArgs, ytDlpFormatSummary, ytDlpListFormatsArgs, ytDlpMetaArgs,
 } from "../server/social-hub/blackroom-ingest";
 import { NETWORK_CAPABILITIES, validateSocialPost } from "../shared/social-hub";
 
@@ -189,6 +189,47 @@ test("yt-dlp only ever gets a watch URL built from a valid video id, capped at 1
   assert.ok(ytDlpMetaArgs("aaaaaaaaaa1").includes("--skip-download"));
   assert.throws(() => ytDlpDownloadArgs("https://evil.example/x", "/tmp/o.mp4"));
   assert.throws(() => ytDlpMetaArgs("--exec=rm"));
+  assert.throws(() => ytDlpListFormatsArgs("--exec=rm"));
+});
+
+test("yt-dlp metadata step has no format selector and tolerates no-formats; download selector has fallbacks", () => {
+  const meta = ytDlpMetaArgs("dLYskXfA59o");
+  assert.ok(!meta.includes("-f") && !meta.includes("--format"));
+  assert.ok(meta.includes("--ignore-no-formats-error") && meta.includes("--dump-json"));
+  assert.ok(meta.includes("--js-runtimes") && meta.includes("deno") && meta.includes("node"));
+  const dl = ytDlpDownloadArgs("dLYskXfA59o", "/tmp/set.mp4");
+  assert.equal(dl[dl.indexOf("-f") + 1], "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
+  assert.equal(dl[dl.indexOf("--merge-output-format") + 1], "mp4");
+  assert.ok(ytDlpListFormatsArgs("dLYskXfA59o").includes("--list-formats"));
+});
+
+test("'Requested format is not available' is YOUTUBE_FORMAT_UNAVAILABLE, not an unavailable video, and stops YouTube for the run", () => {
+  const err = "ERROR: [youtube] dLYskXfA59o: Requested format is not available. Use --list-formats for a list of available formats";
+  assert.equal(classifyYtDlpFailure(err), "YOUTUBE_FORMAT_UNAVAILABLE");
+  assert.equal(classifyYtDlpFailure("ERROR: [youtube] x: No video formats found!"), "YOUTUBE_FORMAT_UNAVAILABLE");
+  assert.equal(classifyYtDlpFailure("ERROR: [youtube] x: Video unavailable. This video is not available"), "YOUTUBE_VIDEO_UNAVAILABLE");
+  assert.equal(classifyYtDlpFailure(`${err} Sign in to confirm you're not a bot`), "YOUTUBE_BLOCKED_RUNNER");
+  assert.equal(classifyYtDlpFailure("WARNING: [youtube] The provided YouTube account cookies are no longer valid. WARNING: [youtube] Sign in to confirm you’re not a bot. WARNING: No video formats found! WARNING: Requested format is not available"), "YOUTUBE_BLOCKED_RUNNER");
+  assert.equal(isRunnerBlock("YOUTUBE_FORMAT_UNAVAILABLE"), false);
+  assert.equal(stopsYoutubeForRun("YOUTUBE_FORMAT_UNAVAILABLE"), true);
+  assert.equal(stopsYoutubeForRun("YOUTUBE_BLOCKED_RUNNER"), true);
+  assert.equal(stopsYoutubeForRun("YOUTUBE_VIDEO_UNAVAILABLE"), false);
+});
+
+test("format summary counts streams without URLs; yt-dlp output is redacted for logs", () => {
+  const meta = { formats: [
+    { format_id: "sb0", vcodec: "none", acodec: "none", url: "https://i.ytimg.com/sb/secret" },
+    { format_id: "140", vcodec: "none", acodec: "mp4a.40.2", url: "https://rr1.googlevideo.com/videoplayback?sig=SECRET" },
+    { format_id: "137", vcodec: "avc1", acodec: "none", height: 1080, url: "https://rr1.googlevideo.com/videoplayback?sig=SECRET" },
+    { format_id: "313", vcodec: "vp9", acodec: "none", height: 2160 },
+  ] };
+  const s = ytDlpFormatSummary(meta);
+  assert.deepEqual({ video: s.video, audio: s.audio, images: s.images, maxHeight: s.maxHeight }, { video: 2, audio: 1, images: 1, maxHeight: 2160 });
+  assert.equal(s.ids, "sb0,140,137,313");
+  assert.ok(!JSON.stringify(s).includes("SECRET"));
+  assert.deepEqual(ytDlpFormatSummary({}), { video: 0, audio: 0, images: 0, maxHeight: 0, ids: "" });
+  const red = redactYtDlpOutput("WARNING: x https://rr1.googlevideo.com/videoplayback?sig=SECRET&pot=TOKEN\n ERROR: [youtube] https://www.youtube.com/watch?v=dLYskXfA59o bad");
+  assert.ok(!red.includes("SECRET") && !red.includes("TOKEN") && red.includes("[url]") && red.includes("watch?v=dLYskXfA59o"));
 });
 
 const ACCOUNTS = [

@@ -36,8 +36,15 @@ test("protected, traversal and oversized source cannot reach the model", async (
   try {
     await writeFile(path.join(workspace, "app.ts"), "x".repeat(192001));
     const generate = createOpenAiFactoryPatchGenerator({ sourcePaths: { "owner/app": ["app.ts"] }, maxOutputTokens: 100, generateText });
-    await assert.rejects(generate(input, { workspace, maxCostCents: 10 }), /CONTEXT_TOO_LARGE/);
+    // Oversized source is a $0 pre-dispatch stop, never an unconfirmed (quarantining) throw.
+    assert.deepEqual(await generate(input, { workspace, maxCostCents: 10 }), { patch: "", costCents: 0, diagnostic: "PROVIDER_INPUT_TOO_LARGE" });
     await assert.rejects(generate({ ...input, repository: "other/app" }, { workspace, maxCostCents: 10 }), /NOT_ALLOWED/);
+    assert.equal(calls, 0);
+    // exactSourceEdits with an input cap reads up to the exporter bound (8 x 200 kB)
+    // and shrinks to windows; beyond it, still $0 and no call.
+    await writeFile(path.join(workspace, "big.ts"), "y".repeat(1600001));
+    const capped = createOpenAiFactoryPatchGenerator({ patchMode: "exactSourceEdits", maxInputTokens: 1000, sourcePaths: { "owner/app": ["big.ts"] }, maxOutputTokens: 100, generateText });
+    assert.deepEqual(await capped(input, { workspace, maxCostCents: 10 }), { patch: "", costCents: 0, diagnostic: "PROVIDER_INPUT_TOO_LARGE" });
     assert.equal(calls, 0);
   } finally { await rm(workspace, { recursive: true, force: true }); }
 });
@@ -137,7 +144,7 @@ test("exact source edits use original offsets across files and generate strict d
  try{
   await writeFile(path.join(workspace,"app.ts"),"const first = 1;\nconst second = 2;\n");await writeFile(path.join(workspace,"test.ts"),"assert.equal(first, 1);\n");
   const edits=[{path:"test.ts",before:"first, 1",after:"second, 1"},{path:"app.ts",before:"second",after:"third"},{path:"app.ts",before:"first",after:"second"}];
-  const make=(value:unknown)=>createOpenAiFactoryPatchGenerator({sourcePaths:{"owner/app":["app.ts","test.ts"]},maxOutputTokens:1000,patchMode:"exactSourceEdits",generateText:async request=>{assert.match(request.instructions,/ORIGINAL/);return {status:"completed",text:JSON.stringify(value),costCents:7,inputTokens:20,outputTokens:30};}});
+  const make=(value:unknown)=>createOpenAiFactoryPatchGenerator({sourcePaths:{"owner/app":["app.ts","test.ts"]},maxOutputTokens:1000,patchMode:"exactSourceEdits",generateText:async request=>{assert.match(request.instructions,/ORIGINAL/);assert.equal(request.responseSchema?.name,"factory_exact_edits");assert.deepEqual(request.responseSchema?.schema.required,["edits"]);return {status:"completed",text:JSON.stringify(value),costCents:7,inputTokens:20,outputTokens:30};}});
   const result=await make({edits})(input,{workspace,maxCostCents:10});
   assert.equal(result.costCents,7);assert.equal(result.diagnostic,undefined);validateFactoryPublicationPatch(result.patch);
   assert.equal(result.patch,"diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1,2 +1,2 @@\n-const first = 1;\n-const second = 2;\n+const second = 1;\n+const third = 2;\ndiff --git a/test.ts b/test.ts\n--- a/test.ts\n+++ b/test.ts\n@@ -1,1 +1,1 @@\n-assert.equal(first, 1);\n+assert.equal(second, 1);\n");
@@ -148,7 +155,7 @@ test("exact source edits use original offsets across files and generate strict d
 test("invalid exact edits retain known usage and expose only static conversion diagnostics",async()=>{
  const workspace=await mkdtemp(path.join(os.tmpdir(),"factory-exact-reject-"));
  try{await writeFile(path.join(workspace,"app.ts"),"const first = 1;\nconst second = 2;\n");const edit={path:"app.ts",before:"first",after:"third"};
-  const cases:Array<[string,string]>=[['{',"MALFORMED_JSON"],[JSON.stringify({edits:[{...edit,extra:true}]}),"INVALID_EDIT_SHAPE"],[JSON.stringify({edits:[{...edit,path:"secrets/value"}]}),"EDIT_PATH_NOT_ALLOWED"],[JSON.stringify({edits:[{...edit,before:"const"}]}),"NONUNIQUE_EDIT"],[JSON.stringify({edits:[{...edit,before:"absent"}]}),"NONUNIQUE_EDIT"],[JSON.stringify({edits:[{...edit,before:"first = 1"},{...edit,before:"= 1"}]}),"OVERLAPPING_EDITS"],[JSON.stringify({edits:[{...edit,after:"x\r\ny"}]}),"INVALID_EDIT_TEXT"],[JSON.stringify({edits:[{...edit,after:"x\u0000y"}]}),"INVALID_EDIT_TEXT"],[JSON.stringify({edits:[{...edit,after:"\ud800"}]}),"INVALID_EDIT_TEXT"],[JSON.stringify({edits:Array(17).fill(edit)}),"EDIT_LIMIT_EXCEEDED"]];
+  const cases:Array<[string,string]>=[['{',"MALFORMED_JSON"],[JSON.stringify({edits:[{...edit,extra:true}]}),"INVALID_EDIT_SHAPE"],[JSON.stringify({edits:[{...edit,path:"secrets/value"}]}),"EDIT_PATH_NOT_ALLOWED"],[JSON.stringify({edits:[{...edit,before:"const"}]}),"NONUNIQUE_EDIT"],[JSON.stringify({edits:[{...edit,before:"absent"}]}),"NONUNIQUE_EDIT"],[JSON.stringify({edits:[{...edit,before:"first = 1"},{...edit,before:"= 1"}]}),"OVERLAPPING_EDITS"],[JSON.stringify({edits:[{...edit,after:"x\r\ny"}]}),"INVALID_EDIT_TEXT"],[JSON.stringify({edits:[{...edit,after:"x\u0000y"}]}),"INVALID_EDIT_TEXT"],[JSON.stringify({edits:[{...edit,after:"\ud800"}]}),"INVALID_EDIT_TEXT"],[JSON.stringify({edits:Array(17).fill(edit)}),"EDIT_LIMIT_EXCEEDED"],[JSON.stringify({edits:[]}),"EMPTY_PATCH"],[JSON.stringify({edits:[{...edit,path:"../app.ts"}]}),"EDIT_PATH_NOT_ALLOWED"],[JSON.stringify({edits:[{...edit,path:"/etc/app.ts"}]}),"EDIT_PATH_NOT_ALLOWED"]];
   for(const [text,diagnostic] of cases){const generate=createOpenAiFactoryPatchGenerator({sourcePaths:{"owner/app":["app.ts"]},maxOutputTokens:1000,patchMode:"exactSourceEdits",generateText:async()=>({status:"completed",text,costCents:7,inputTokens:20,outputTokens:30})});assert.deepEqual(await generate(input,{workspace,maxCostCents:10}),{patch:"",costCents:7,diagnostic});}
  }finally{await rm(workspace,{recursive:true,force:true});}
 });
@@ -187,5 +194,14 @@ test("required regression test edit fails fast before publication when no test f
   assert.deepEqual(await make([{path:"app.ts",before:"first",after:"second"}])(input,{workspace,maxCostCents:10}),{patch:"",costCents:3,diagnostic:"TEST_EDIT_REQUIRED"});
   const ok=await make([{path:"app.ts",before:"first = 1",after:"first = 2"},{path:"tests/app.test.ts",before:"first, 1",after:"first, 2"}])(input,{workspace,maxCostCents:10});
   assert.equal(ok.diagnostic,undefined);assert.deepEqual(validateFactoryPublicationPatch(ok.patch),["app.ts","tests/app.test.ts"]);
+ }finally{await rm(workspace,{recursive:true,force:true});}
+});
+
+test("harmless path spellings map to the provided path; the prompt states the hard limits",async()=>{
+ const workspace=await mkdtemp(path.join(os.tmpdir(),"factory-exact-norm-"));
+ try{await writeFile(path.join(workspace,"app.ts"),"const first = 1;\n");let instructions="";
+  for(const p of ["./app.ts","/app.ts","APP.ts"]){const generate=createOpenAiFactoryPatchGenerator({sourcePaths:{"owner/app":["app.ts"]},maxOutputTokens:1000,patchMode:"exactSourceEdits",generateText:async r=>{instructions=r.instructions;return {status:"completed",text:JSON.stringify({edits:[{path:p,before:"first",after:"third"}]}),costCents:7,inputTokens:20,outputTokens:30};}});
+   const got=await generate(input,{workspace,maxCostCents:10});assert.equal(got.diagnostic,undefined);assert.match(got.patch,/^diff --git a\/app.ts b\/app.ts\n/);}
+  assert.match(instructions,/at most 16 edits/);assert.match(instructions,/65536/);assert.match(instructions,/smallest correct patch/);assert.match(instructions,/no leading \.\/ or \//);
  }finally{await rm(workspace,{recursive:true,force:true});}
 });

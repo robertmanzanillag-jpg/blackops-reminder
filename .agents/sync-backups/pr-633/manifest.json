@@ -1,0 +1,327 @@
+{
+  "sourceCommit": "adacb6eda5e6b9d278379a4616976e10689a5eb5",
+  "backupCount": 64,
+  "files": [
+    {
+      "path": ".agents/memory/MEMORY.md",
+      "bytes": 1931,
+      "sha256": "f7b021474a1b32e352f76b540b7251acf9b5f452c18862cf9496bbb1034487c1"
+    },
+    {
+      "path": ".gitattributes",
+      "bytes": 117,
+      "sha256": "1379a346e5ccddd2313d62f16d00a6389fd5a5af4f4cfe73d3f2ac464a0e4c62"
+    },
+    {
+      "path": ".github/workflows/blackroom-cloud-clips.yml",
+      "bytes": 2875,
+      "sha256": "f033d3eb90db399c8ced889d77fb9f8c81a087ffc5494c3d66122477aefb5fb7"
+    },
+    {
+      "path": ".github/workflows/clippers-streamers-publish.yml",
+      "bytes": 32018,
+      "sha256": "b1689a962fecddf16bdd5a98f26d1d342b3459ecdcf126ac0adb9e1df6b93835"
+    },
+    {
+      "path": ".github/workflows/factory-ops.yml",
+      "bytes": 16077,
+      "sha256": "1f6c15b9a4fdbb8c6e2fd6b15efb9c9ef8ec18ad67f98133b9f14729fa92dce0"
+    },
+    {
+      "path": ".github/workflows/office-worker-cloud.yml",
+      "bytes": 20021,
+      "sha256": "6e430f43f8a4c0796a8ba853cb6ab2408fd79f50adc7a665794660ad611e7cda"
+    },
+    {
+      "path": ".replit",
+      "backupPath": "original/replit-local.toml",
+      "bytes": 1618,
+      "sha256": "951f4712fd885c901de87953921d432246257e52ca4d6607ba02ca8839d06dc5"
+    },
+    {
+      "path": "client/src/components/agent-vitality-roster.tsx",
+      "bytes": 9585,
+      "sha256": "f0d85b75240ab45f4c3e9251497eef1c5f122a2b66e7a31814cec0b3f89c9c2a"
+    },
+    {
+      "path": "client/src/components/agents-world-office/agents-office-world.tsx",
+      "bytes": 76765,
+      "sha256": "50fb9bc7bc21002377e50579cfdd70d36d2707be3b6289e06ca6b78283f70d56"
+    },
+    {
+      "path": "client/src/components/agents-world-office/office-scene.ts",
+      "bytes": 50244,
+      "sha256": "28b96ee6a0b14edd08dd7230bf04d927112fbbacfbbbca4c930c7424b8ad4811"
+    },
+    {
+      "path": "client/src/components/agents-world-office/use-office-roster.ts",
+      "bytes": 23140,
+      "sha256": "78dc10544a271966cdbea6bad6d5323fff85094b5ff2d5ca6ddd198492314cec"
+    },
+    {
+      "path": "client/src/components/company-office/company-office.tsx",
+      "bytes": 15983,
+      "sha256": "5c003b57c7a845efe8811b7d14dc52c8e57f0a56aa952e025c29c2c3c6b68759"
+    },
+    {
+      "path": "client/src/components/kong-invitations-panel.tsx",
+      "bytes": 4799,
+      "sha256": "9c5ef66ca094700578a9b8460909ac1efddecb43dd2894ea08283c9c2e4e5d4b"
+    },
+    {
+      "path": "client/src/components/notification-settings.tsx",
+      "bytes": 12628,
+      "sha256": "e95ffe7fd627ffecbfbda2ded4a1ce9ce57298fef6e2e043a3a826f56a067c7e"
+    },
+    {
+      "path": "client/src/components/office-roster-panel.tsx",
+      "bytes": 7194,
+      "sha256": "6166a70133028d0282d2f0093c87cd2e2a90432bc0ef8838cb1bcce74725953e"
+    },
+    {
+      "path": "client/src/components/software-factory-panel.tsx",
+      "bytes": 15433,
+      "sha256": "d4c223c6fdd57649a7c0b58893010b40003a31b4a276d54927e2d7b7387dc4b2"
+    },
+    {
+      "path": "client/src/lib/kong-office-wing.ts",
+      "bytes": 12378,
+      "sha256": "7dff52478d66b4a3b4352ec31d33e24158b8a1710a8175f13103f7275ca3fa27"
+    },
+    {
+      "path": "client/src/pages/agents-office.tsx",
+      "bytes": 120502,
+      "sha256": "f2e3713978fe304c87bdbdacc4cc23315eb20fcb23a44847eb21114284613f7c"
+    },
+    {
+      "path": "docs/ceo-domain-pause.md",
+      "bytes": 2826,
+      "sha256": "7509d5d08766d33f86b54cd423f944ae712a152b939304e3961fcbb88efdb248"
+    },
+    {
+      "path": "docs/clippers-streamer-pages.md",
+      "bytes": 23490,
+      "sha256": "ce70d51d129ec1f39faf0f853d3df8b46c4008857ebddacd5c1d489e527326cc"
+    },
+    {
+      "path": "docs/codebase-map.json",
+      "bytes": 1257508,
+      "sha256": "e526abb887491e2389e5e67bdeab58c6b2f2d3cb68f9506233d7f4c8aa3f3b3d"
+    },
+    {
+      "path": "docs/codebase-map.md",
+      "bytes": 43764,
+      "sha256": "a825c8368325a12f02d6564b357921a83c3eecd220f9339feb5386c729a8b0bf"
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 376444,
+      "sha256": "8b656df6ec866435ebe92eeff5c80e98b29ac749d6678922ab197ddb1d304a19"
+    },
+    {
+      "path": "package.json",
+      "bytes": 15236,
+      "sha256": "ad955500f2fd5d1083e15ce817e05b2ca0d7f7842661c202e3f34cb9e3f1022e"
+    },
+    {
+      "path": "script/blackroom-cloud-clips.ts",
+      "bytes": 38099,
+      "sha256": "7f6ee2c301366357ab7f9f6eb3093323873cd9a7e44634da27f5568137554944"
+    },
+    {
+      "path": "server/agent-council-routes.ts",
+      "bytes": 16501,
+      "sha256": "bb2bd324bee5a925acdead48b68929c4818131f87044fa747a249f768017d68e"
+    },
+    {
+      "path": "server/push-notifications.ts",
+      "bytes": 3242,
+      "sha256": "e2596aa5812554c0aa6cf93335b7dd2d699582a169cc674b9ec30eed73dd7c07"
+    },
+    {
+      "path": "server/routes.ts",
+      "bytes": 322350,
+      "sha256": "2d165511c5cd64a4255c2033f584170462cd51ba822d6590972e61eaa2f7a1ca"
+    },
+    {
+      "path": "server/social-hub/blackroom-ingest.ts",
+      "bytes": 9969,
+      "sha256": "e4055759d505c99125285c6c5685b2b8669eb4af1a19f730692debc6989fcbf2"
+    },
+    {
+      "path": "server/social-hub/drive-sets.ts",
+      "bytes": 17026,
+      "sha256": "953475e528f2e1874a53af4b6fb8101a069aa214ec5d1a271783bb8ce2e73c2f"
+    },
+    {
+      "path": "server/social-hub/routes.ts",
+      "bytes": 16544,
+      "sha256": "f5e06b8b0bffe5b1b2f636cb7fd46d21ef5f3d176138af2654a98f752f9d03fc"
+    },
+    {
+      "path": "server/storage.ts",
+      "bytes": 76841,
+      "sha256": "00581f2ea3dc51724081a3c9c352c1a27480b7f2787d39257d3bd216357467a5"
+    },
+    {
+      "path": "shared/kong-invitation-agent.ts",
+      "bytes": 4579,
+      "sha256": "51406dde19b98acf77071a8b393c3d30d6de1203906901c819cd25a1c134d031"
+    },
+    {
+      "path": "tests/agent-council.test.ts",
+      "bytes": 35783,
+      "sha256": "27cc129777a9d81d2f9238c7ab426f8759c53c5b44b8a11756722dde470439c7"
+    },
+    {
+      "path": "tests/agent-vitality.test.ts",
+      "bytes": 22657,
+      "sha256": "26fcb8bb3b2fe0c3dabcd44bf36480aef5063554b976a8bb073412a3f060998d"
+    },
+    {
+      "path": "tests/blackroom-ceo-chat.test.ts",
+      "bytes": 27102,
+      "sha256": "733517053de7a0a85ccbc35f6ed4b81b1f3f14bf5079f364cd5ab2df63feb316"
+    },
+    {
+      "path": "tests/blackroom-cloud-clips.test.ts",
+      "bytes": 17347,
+      "sha256": "da8ecb54de01938db1516c8fd6a4c3d684813d53deac8c52b370bdfea1845a7c"
+    },
+    {
+      "path": "tests/clippers-daily-learning.test.mjs",
+      "bytes": 33207,
+      "sha256": "de51c83542f4c7d3091b33bd9ae662d918ae2815cd312196780b550bedcfd41e"
+    },
+    {
+      "path": "tests/clippers-office-sources.test.mjs",
+      "bytes": 3531,
+      "sha256": "5d6027c13e35d96741eb28d4089062c3e8ee5de2ea5c06c92d69ff2da0ef4e75"
+    },
+    {
+      "path": "tests/clippers-orchestra.test.ts",
+      "bytes": 49830,
+      "sha256": "aa14ad4e03fc8407f83230f6facb2e2c15ebbd8b8c074133546d79c54683c776"
+    },
+    {
+      "path": "tests/clippers-source-authorization.test.mjs",
+      "bytes": 2629,
+      "sha256": "965176550280609d0284a6157adcc171a141825d5b84277b1be59b902dbc8c4c"
+    },
+    {
+      "path": "tests/clippers-streamer-cloud-worker.test.mjs",
+      "bytes": 76384,
+      "sha256": "d4bc6c8e053a6ab56984c797d3aec1a7401f6ea81c388d3ddb7441c61e61b2b7"
+    },
+    {
+      "path": "tests/factory-api-unknown-resolve.test.ts",
+      "bytes": 13997,
+      "sha256": "b8f41ba013a8020cd12939bbc855c6e866b115766e6f5132c3b1e136f8460085"
+    },
+    {
+      "path": "tests/google-drive-oauth.test.ts",
+      "bytes": 5630,
+      "sha256": "9a419ff0ba9ab783d607a3f22fad43bf1ee5d89bc1c8ea218a1325f38c3ed73b"
+    },
+    {
+      "path": "tests/kong-company-routes.test.ts",
+      "bytes": 3932,
+      "sha256": "d7d8c834e709e678b6fa35c99f33dd4882ddf445f478ecb53f9d337e3e5ae8d5"
+    },
+    {
+      "path": "tests/kong-operations.test.ts",
+      "bytes": 24978,
+      "sha256": "2912a358e8006cbf304841f86d0ba96a2f7848a30353aad2e3658bf368c4753d"
+    },
+    {
+      "path": "tests/office-academy-promotion.test.ts",
+      "bytes": 7439,
+      "sha256": "5e8a149d4bd0c43db51f8802a22346733d20bf1dbd7b406c347575a10b9d7ce5"
+    },
+    {
+      "path": "tests/office-api-budget-v6-package.test.mjs",
+      "bytes": 5696,
+      "sha256": "6eaa87990f29339a4a8057443028386d2e2d5c52fae2e8bbfcbdb624e6dee9c4"
+    },
+    {
+      "path": "tests/office-central-panel.test.ts",
+      "bytes": 15569,
+      "sha256": "9fc892ad07a7bc6d8b13fb8dd88e440719774575dcfc84ed8de6550633c83b1e"
+    },
+    {
+      "path": "tests/office-desk-work.test.ts",
+      "bytes": 8225,
+      "sha256": "3832a1eb0af6aa847d161b815bdbee17591a9aa6d89ae85fcf8efc814e82b892"
+    },
+    {
+      "path": "tests/office-execution.test.ts",
+      "bytes": 11371,
+      "sha256": "06e714a11ea847b4a62713b393250299921242c9c6e2b9b537915afc75e92dac"
+    },
+    {
+      "path": "tests/office-shared-credits.test.ts",
+      "bytes": 14684,
+      "sha256": "c092e6454dbe88e2fa0ecb6fe2fd258e500b252b20f741faa707c61485937148"
+    },
+    {
+      "path": "tests/office-source-documents.test.ts",
+      "bytes": 22770,
+      "sha256": "0c22f2ba661d6a1d515a3bcabdf22ca92412a2e0c19da0d6f5935a694c18a1b6"
+    },
+    {
+      "path": "tests/office-token-budget.test.ts",
+      "bytes": 3403,
+      "sha256": "60b83fa827a1ff711085463873f789863d0235657ac054691018f551cef73429"
+    },
+    {
+      "path": "tests/office-worker-watchdog.test.ts",
+      "bytes": 5196,
+      "sha256": "aec19e0f06c481feff344e71d4de6641124db42f41b9b0e9a1e02cd01899ff31"
+    },
+    {
+      "path": "tests/social-analytics-provider.test.mjs",
+      "bytes": 1858,
+      "sha256": "20db229aa96c5a3cc8ec0bd470fbee65be4a0c8881e7f9a4709d46f53e880ab4"
+    },
+    {
+      "path": "tests/software-factory-anthropic-fallback.test.ts",
+      "bytes": 34430,
+      "sha256": "849001b290b30f9bfd78e5d6345036c74ac5ef70cd896f9a950a7151caaacbf3"
+    },
+    {
+      "path": "tests/software-factory-asistente-operator.test.ts",
+      "bytes": 55792,
+      "sha256": "5db488333505332b66128f6cd25f89a74c018bc5cfb0a770cbb59be491a52801"
+    },
+    {
+      "path": "tests/software-factory-company.test.ts",
+      "bytes": 7269,
+      "sha256": "83e7e5bb3e1dff38d0381c855a725bef47bb9b7ce701dfc3de8d70d92f71582f"
+    },
+    {
+      "path": "tests/software-factory-db-cli.test.ts",
+      "bytes": 6415,
+      "sha256": "3167a3e134291046ff3f1ac7f0f8cf6fbafaedd7d19381d61488e48811e83b6c"
+    },
+    {
+      "path": "tests/software-factory-github-client.test.ts",
+      "bytes": 17475,
+      "sha256": "1c2222663fb89bb4c30f27375183444fc49c762d39fef26a54edbc2e196200b2"
+    },
+    {
+      "path": "tests/software-factory-office-review.test.ts",
+      "bytes": 20776,
+      "sha256": "1db052fd224a73d61e1c7215eba2b8b5a5a5d2b5f038605ea215bd854cd51d5e"
+    },
+    {
+      "path": "tests/software-factory-openai-builder.test.ts",
+      "bytes": 18218,
+      "sha256": "b489fef12fa91ff6567dbc7b648035d5336ab8251b494ae3383e5e25cf632049"
+    },
+    {
+      "path": "tests/software-factory-order-retry.test.ts",
+      "bytes": 7900,
+      "sha256": "001f610b2a8ca3573624d78f3c0d422b7c755586ee6de7be21fc20b94411a4c5"
+    }
+  ]
+}

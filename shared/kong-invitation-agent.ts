@@ -4,7 +4,6 @@ import type { AgentLiveStatus } from "./agent-live-status";
 export const KONG_INVITATION_AGENT_ID = "kong:dj_invitations";
 export const KONG_INVITATION_NAME = "Invitaciones a DJs";
 export const KONG_INVITATION_OWNER = "01a122a5-871c-7a23-b2ef-b47f34f29663";
-export const KONG_INVITATION_TARGET = { hourly: 50, daily: 400 } as const;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const count = z.number().int().min(0).max(10000);
 const timestamp = z.string().datetime({ offset: true });
@@ -33,11 +32,6 @@ export const kongInvitationReceiptSchema = z.object({
   gmailReceiptSha256s: z.array(hash).max(100),
   senderExecution: z.enum(["none", "original-time-driven"]),
   senderPaused: z.boolean(),
-  // Optional for receipts recorded before the sender reported its rolling caps.
-  senderCaps: z.object({
-    hourly: z.number().int().min(0).max(10000),
-    daily: z.number().int().min(0).max(10000),
-  }).strict().optional(),
   cursor: count,
   fence: count,
   revision: count,

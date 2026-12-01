@@ -8,7 +8,7 @@ import path from 'node:path';
 import { buildCreditCaption, captionHasCredit, parseTakedown } from '../shared/clippers-streamer-policy.mjs';
 import { STREAMER_STATE_NAMESPACE } from '../script/clippers-streamer-discovery.mjs';
 import { DESTINATIONS, destinationKey, findDestination, exactPost, canonicalDestinationKey, canonicalAccount, valueForDestination, createPortfolioMetricool } from '../script/clippers-portfolio-metricool.mjs';
-import { stagedAssetRemovable, parseSlots, cloudPublishConfig, wallClockToIso, nextSlot, publishGate, runCloudPublisher as runCloudPublisherImpl, clipCaption, postItem, createGithubReleaseStager, liveDescriptionCheck } from '../script/clippers-streamer-cloud-worker.mjs';
+import { stagedAssetRemovable, parseSlots, cloudPublishConfig, wallClockToIso, nextSlot, publishGate, runCloudPublisher as runCloudPublisherImpl, clipCaption, postItem, createGithubReleaseStager, liveDescriptionCheck, funnelSummary, heldByLane } from '../script/clippers-streamer-cloud-worker.mjs';
 import { selectCutWindow, wrapLines, ffmpegRenderArgs, ytDlpDownloadArgs, ytDlpInfoArgs, validateRenderProbe, childEnv, renderVerticalClip, makeWorkDir, hookText, creditText, BUNDLED_FONT } from '../script/clippers-streamer-cloud-render.mjs';
 import { computeLearning, chooseHookVariant, creatorBoostFor } from '../script/clippers-streamer-cloud-learning.mjs';
 
@@ -350,6 +350,20 @@ test('learning loop: reads Metricool analytics 24-48 h after the slot and stores
   assert.equal(store.state.cloudPublish.learning.samples, 1);
 });
 
+test('learning loop: a post missed in 24-48 h is still observed late for office metrics (not ranked); misses report a reason', async () => {
+  const mk = (id, h) => ({ ...postItem({ candidate: candidate(id, 'twitch:100', 'thegrefg'), destination: DESTINATIONS[0], scheduledAt: new Date(NOW - h * 3600_000).toISOString(), caption: 'c', mediaUrl: 'u', mediaSha256: 'a'.repeat(64), hookVariant: 'title' }), status: 'scheduled', metricoolId: `mc-${id}` });
+  const store = memoryStore(baseState([], { cloudPublish: { version: 1, clips: {}, posts: [mk('late', 80), mk('gone', 200)], learning: null, lastRun: null } }));
+  const m = fakeMetricool();
+  const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: approvals({}), metricool: m, stager: fakeStager(), fetch: okFetch, ...fakeMedia() });
+  assert.equal(report.counts.observed, 1);
+  assert.equal(store.state.cloudPublish.posts[0].observation.views, 1234);
+  assert.ok(!store.state.cloudPublish.posts[1].observation, 'older than 7 days is not read');
+  const m2 = fakeMetricool(); m2.publication = async function () { this.lastObservationMiss = 'public_url_missing'; return null; };
+  const store2 = memoryStore(baseState([], { cloudPublish: { version: 1, clips: {}, posts: [mk('x', 30)], learning: null, lastRun: null } }));
+  const r2 = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store: store2, approvals: approvals({}), metricool: m2, stager: fakeStager(), fetch: okFetch, ...fakeMedia() });
+  assert.equal(r2.report.counts.observationMiss_public_url_missing, 1);
+});
+
 test('GitHub release stager: creates the staging release once, uploads, deletes', async () => {
   const calls = [];
   const fetch = async (url, init = {}) => {
@@ -642,7 +656,8 @@ test('rights: destination or public staging denial never uploads a public asset'
     const stager = fakeStager(), m = fakeMetricool();
     const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store: memoryStore(state), approvals: approvals({ [`pa-deny-${denial}`]: 'approved' }), metricool: m, stager, fetch: okFetch, ...fakeMedia() });
     assert.equal(stager.uploaded.length, 0); assert.equal(m.calls.schedule.length, 0);
-    assert.ok(report.heldReasons.includes(denial === 'destination' ? 'rights_destination_mismatch' : 'rights_scope_incomplete'));
+    if (denial === 'destination') assert.ok(report.heldReasons.some(r => /^rights_destination_mismatch:basis=permission;expected=6431687:tiktok:streamersclipusa;routed=\d+:tiktok:/.test(r)), report.heldReasons.join());
+    else assert.ok(report.heldReasons.includes('rights_scope_incomplete'));
   }
 });
 
@@ -826,4 +841,39 @@ test('raw housekeeping preserves derivative/unknown reservations and never recon
  const store=memoryStore(baseState([],{cloudPublish:{version:1,clips:{},posts:[derivative,unknown,...ordinary],holds:{},heldQueue:[],reviewedDerivativeClaims:[{claimId:'reviewed-unknown',candidateId:derivative.candidateId,destinationKey:derivative.destinationKey,segment:{key:'twitch-vod:999',start:null}}]}}));const metricool=fakeMetricool();
  await runCloudPublisher({env:ON,now:NOW,owner:'o',store,approvals:approvals({}),metricool,stager:fakeStager(),fetch:okFetch});
  assert.ok(store.state.cloudPublish.posts.some(p=>p.id==='reviewed-unknown'));assert.equal(metricool.calls.confirm.some(p=>p.id==='reviewed-unknown'),false);assert.equal(store.state.cloudPublish.reviewedDerivativeClaims.length,1);
+});
+
+test('auto-approve on: a candidate with no approval request is judged by the same policy, gets one audited approved row; off: unchanged', async () => {
+  const mk = () => baseState([candidate('n', 'twitch:100', 'thegrefg', { approval: { status: 'not_requested', pendingActionId: null } }),
+    candidate('x', 'twitch:200', 'rubius', { score: 9, approval: { status: 'not_requested', pendingActionId: null } })]);
+  const withInsert = () => { const a = approvals({}); a.inserted = []; a.insertAutoApproved = async (o, c, rule) => { a.inserted.push({ id: c.id, rule }); return `pa-auto-${a.inserted.length}`; }; a.autoApprove = async () => true; return a; };
+  // Disabled: dropped as approval_not_requested, nothing inserted or downloaded.
+  { const store = memoryStore(mk()), m = fakeMetricool(), media = fakeMedia(), appr = withInsert();
+    const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: appr, metricool: m, stager: fakeStager(), fetch: okFetch, ...media });
+    assert.equal(report.funnel.dropped.approval_not_requested, 2); assert.equal(appr.inserted.length, 0); assert.equal(media.calls.download.length, 0); }
+  // Enabled: allowed creator approved by policy (row created, audit + grant), prohibited creator never.
+  const store = memoryStore(mk()), m = fakeMetricool(), media = fakeMedia(), appr = withInsert();
+  const { report } = await runCloudPublisher({ env: { ...ON, CLIPPERS_AUTO_APPROVE_ENABLED: 'true' }, now: NOW, owner: 'o', store, approvals: appr, metricool: m, stager: fakeStager(), fetch: okFetch, ...media });
+  assert.equal(report.funnel.dropped.approval_not_requested ?? 0, 0, JSON.stringify(report.funnel));
+  assert.deepEqual(appr.inserted.map(i => i.id), ['twitch-clip:n'], JSON.stringify(report.autoApproval));
+  assert.equal(report.autoApproval.approved, 1);
+  assert.deepEqual(media.calls.download, ['twitch-clip:n']);
+  const s = store.state;
+  assert.equal(s.candidates.find(c => c.id === 'twitch-clip:n').approval.pendingActionId, 'pa-auto-1');
+  assert.equal(s.candidates.find(c => c.id === 'twitch-clip:x').approval.status, 'not_requested');
+  assert.ok(s.cloudPublish.autoApprovals?.some?.(e => e.candidateId === 'twitch-clip:n') ?? JSON.stringify(s.cloudPublish).includes('pa-auto-1'));
+  assert.deepEqual(appr.executed.map(e => e.id), ['pa-auto-1']);
+});
+
+test('legacy account aliases in CLIPPERS_STREAMER_CLOUD_DESTINATIONS connect memes and miami lanes', () => {
+  const c = cloudPublishConfig({ CLIPPERS_STREAMER_CLOUD_DESTINATIONS: '6431685:tiktok:streamersclips,6431687:tiktok:streamersclipusa,6591612:tiktok:ynb4b6r6' });
+  assert.deepEqual(c.destinations.map(d => `${d.brandId}:${d.network}:${d.account}`), ['6431685:tiktok:streamersus', '6431687:tiktok:streamersclipusa', '6591612:tiktok:news305miami']);
+  assert.deepEqual(c.unknownDestinations, []);
+});
+
+test('funnel counts held clips per lane', () => {
+  const reasons = ['lane_destination_not_connected:miami', 'lane_destination_not_connected:miami', 'lane_destination_not_connected:memes', 'lane_unrouted:language_not_served:de', 'run_deadline_reached'];
+  assert.deepEqual(heldByLane(reasons), { miami: 2, memes: 1, 'unrouted:de': 1 });
+  const line = funnelSummary({ status: 'held', funnel: { candidates: 3, eligible: 3, dropped: {} }, counts: { rendered: 0, scheduled: 0 }, heldReasons: reasons, autoApproval: {} });
+  assert.match(line, /held_by_lane\[miami=2 memes=1 unrouted:de=1\]/);
 });

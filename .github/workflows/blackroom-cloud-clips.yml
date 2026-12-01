@@ -37,8 +37,16 @@ jobs:
           node-version: 20
           cache: npm
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-      # Own-channel downloads only. A failed install is not fatal: the script records YTDLP_MISSING and uses Drive.
-      - run: pipx install "yt-dlp[default]" || python3 -m pip install --user --break-system-packages -U "yt-dlp[default]" || true
+      # Own-channel downloads only. Latest yt-dlp release (with its default extras) plus a JavaScript runtime, which
+      # current YouTube extraction needs (Deno; the Node from setup-node is the second choice).
+      # A failed install is not fatal: the script records YTDLP_MISSING and uses Drive.
+      - uses: denoland/setup-deno@v2
+        continue-on-error: true
+        with:
+          deno-version: v2.x
+      - run: |
+          pipx install --force "yt-dlp[default]" || python3 -m pip install --user --break-system-packages -U "yt-dlp[default]" || true
+          echo "yt-dlp $(yt-dlp --version 2>&1 || echo missing) | deno $(deno --version 2>/dev/null | head -1 || echo missing) | node $(node --version)"
       - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - run: npx tsx script/blackroom-cloud-clips.ts
         env:

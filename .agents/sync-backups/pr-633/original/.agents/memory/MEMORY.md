@@ -1,0 +1,11 @@
+- [Build command migration](build-cmd-migration.md) — deployment build is ["npm","run","build"] (script/build.ts), not script/build-server.js (deleted)
+- [git-fetch-blocked](git-fetch-blocked.md) — git fetch/destructive ops blocked in main agent; use project_tasks for fetching new remote commits
+- [Nix pip install fix](nix-pip-fix.md) — remove --isolated + add PIP_CONFIG_FILE=/dev/null; else "Can not combine --user and --target" on Replit Nix
+- [ONNX Runtime install on Replit](onnxruntime-cuda-install.md) — if onnxruntime-node wrongly attempts a missing CUDA archive, use its one-run CUDA skip setting for CPU installation
+- [YouTube bot-block fix](yt-dlp-impersonate.md) — --impersonate chrome via curl-cffi bypasses TLS bot detection on datacenter IPs; bin/yt-dlp v2026.06.09 in workspace
+- [Telegram webhook auto-setup](telegram-webhook-autosetup.md) — servidor auto-genera TELEGRAM_WEBHOOK_SECRET en process.env si falta; webhook siempre se registra al startup sin flag adicional.
+- [Dropshipping CEO start flow](dropshipping-ceo-start.md) — POST /api/dropshipping-ceo/start corre ciclo + envía Telegram con blocker de Shopify; guardrails de aprobación intactos.
+- [Software factory budget](software-factory-budget.md) — límite total de $100/mes, separado de Replit Pro; no comprar créditos ni habilitar recarga automática.
+- [GitHub source snapshots](github-api-snapshot.md) — si el proxy bloquea archivos comprimidos, reconstruir una revisión desde tree/blob y verificar cada SHA; limitar concurrencia por 429.
+- [Pinned Docker image verification](docker-image-verification.md) — verificar origen oficial, digest de plataforma y versión en el config antes de descargar una imagen.
+- [KONG invitation sender ownership](kong-invitation-sender-ownership.md) — Replit Gmail identity is not the Apps Script sender; verify caps and concurrent reservations in the original sender before resuming.

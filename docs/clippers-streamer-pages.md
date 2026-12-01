@@ -44,6 +44,8 @@ Dispatches on `main`, and all scheduled runs, use the reviewed `OFFICE_SOURCE_RE
 The adapter allowlist (`script/clippers-portfolio-metricool.mjs`) matches the live Metricool identities (getBrandSettings, 2026-11-19): `6431685/tiktok/streamersus` (memes), `6431687/tiktok/streamersclipusa` (SPORT), `6591612/tiktok/news305miami` and `6591612/facebook/1193011863901514`.
 Ledger rows written under the old account names `streamersclips` and `ynb4b6r6` still resolve to the same destination through `LEGACY_ACCOUNT_ALIASES`, so they keep counting toward the caps and duplicate checks.
 By default this lane posts only to the **three TikTok accounts**. Add Facebook by listing it in `CLIPPERS_STREAMER_CLOUD_DESTINATIONS`, for example `6431685:tiktok:streamersus,6431687:tiktok:streamersclipusa,6591612:tiktok:news305miami,6591612:facebook:1193011863901514`.
+
+Legacy account names in this variable (`6431685:tiktok:streamersclips`, `6591612:tiktok:ynb4b6r6`) are accepted and mapped to the current account; any other unlisted key is held as `destination_not_allowlisted:<key>`. The funnel line now ends with `held_by_lane[...]` counts.
 `6595747` (NY, Facebook only) stays held until it is added to that allowlist.
 The default slots are 11:00, 13:30, 16:00, 18:30 and 21:00 America/New_York (`CLIPPERS_STREAMER_CLOUD_SLOTS`). Destinations are staggered by 7 minutes. There are at most 5 posts per destination per day (all lanes, enforced by Metricool preflight) and 2 clips per run (`CLIPPERS_STREAMER_CLOUD_CLIPS_PER_RUN`, max 5). The job runs after the office worker, between 09:00 and 19:59 New York time, at most once every 3 h (`CLIPPERS_STREAMER_CLOUD_MIN_INTERVAL_MINUTES`). The repository is public, so standard runners cost $0. A run takes a few minutes and has a 30-minute timeout.
 
@@ -233,3 +235,11 @@ Facebook Reels has a 30-per-rolling-24-hour limit; TikTok does not disclose a nu
 and Metricool recommends at least five minutes between TikTok posts. Failed attempts may also affect
 provider quotas. The local five-post policy does not override provider errors, account restrictions,
 rights gates or unknown-send holds, and does not attest the account's current subscription quota.
+
+## Auto-aprobación por política (`CLIPPERS_AUTO_APPROVE_ENABLED`, apagada por defecto)
+
+Con `CLIPPERS_AUTO_APPROVE_ENABLED=true` el publicador cloud aprueba sin revisión manual toda fila `pending` que pase todas las puertas automáticas, salvo que el streamer prohíba clips/resubidas. Señales revisadas (en descubrimiento y otra vez en publicación, con lectura fresca de la descripción): descripción/About con el detector de prohibición, `clipsDisabled`, política del creador `prohibited`, lista conocida, takedowns/quejas y la lista negra. Cualquier takedown agrega al creador a `cloudPublish.autoApproveBlocklist` de forma permanente. Requisitos que el streamer pida (crédito, enlace, `#ad`) se añaden al caption; el carril nunca añade música. Un rechazo del dueño nunca se anula. Regla del dueño (“si el streamer no tiene nada en contra, hay permiso”): al pasar la política se registra en `sourceAuthorizations` una concesión permanente del dueño con `basis: owner_default_policy`, `policy.version: 1`, sha de la evidencia y validez de 48 h; nunca reemplaza una concesión real y cualquier takedown, lista negra o prohibición posterior la revoca (no se vuelve a emitir). Con el interruptor apagado no se crea ninguna concesión.
+
+- `CLIPPERS_AUTO_APPROVE_DAILY_CAP_PER_ACCOUNT` (defecto 3) — tope de posts auto-aprobados por cuenta y día.
+- `CLIPPERS_AUTO_APPROVE_BLOCKLIST` — lista negra manual: `creatorKey` (`twitch:<id>`, `youtube:<channelId>`) o `creatorGroupId`, separados por comas.
+- Auditoría: `cloudPublish.autoApprovals` (regla, evidencia revisada, fila `pending_actions` marcada `approved_by=clippers-auto-approve-policy`).

@@ -44,23 +44,9 @@ export function NotificationSettings({ variant = "icon" }: NotificationSettingsP
     try {
       const registration = await ensureServiceWorker();
       const subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
-        setStatus("unsubscribed");
-        return;
-      }
-
-      const publicKey = await readVapidPublicKey();
-      if (!publicKey) {
-        setStatus("misconfigured");
-        setMessage("Faltan las llaves VAPID en el servidor. Configuralas para activar notificaciones reales.");
-        return;
-      }
-
-      await syncSubscriptionWithPublicKey(registration, publicKey);
-      setStatus("subscribed");
+      setStatus(subscription ? "subscribed" : "unsubscribed");
     } catch {
       setStatus("unsubscribed");
-      setMessage("No se pudieron actualizar las notificaciones. Activalas otra vez para reintentar.");
     }
   }
 
@@ -76,20 +62,39 @@ export function NotificationSettings({ variant = "icon" }: NotificationSettingsP
       }
 
       const registration = await ensureServiceWorker();
-      const publicKey = await readVapidPublicKey();
+
+      const res = await fetch("/api/push/vapid-key");
+      if (!res.ok) throw new Error("No se pudo leer la llave publica de notificaciones.");
+      const { publicKey } = await res.json();
       if (!publicKey) {
         setStatus("misconfigured");
         setMessage("Faltan las llaves VAPID en el servidor. Configuralas para activar notificaciones reales.");
         return;
       }
 
-      await syncSubscriptionWithPublicKey(registration, publicKey);
+      const currentSubscription = await registration.pushManager.getSubscription();
+      if (currentSubscription) {
+        await currentSubscription.unsubscribe();
+      }
+
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+
+      const saveRes = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subscription.toJSON()),
+      });
+      if (!saveRes.ok) throw new Error("No se pudo guardar este dispositivo.");
 
       setStatus("subscribed");
       setMessage("Este dispositivo ya esta conectado para recibir alertas.");
 
       await fetch("/api/push/test", { method: "POST" });
     } catch (err) {
+      console.error("Failed to subscribe:", err);
       setMessage(err instanceof Error ? err.message : "No se pudo activar la notificacion.");
     } finally {
       setIsProcessing(false);
@@ -115,6 +120,7 @@ export function NotificationSettings({ variant = "icon" }: NotificationSettingsP
       setStatus("unsubscribed");
       setMessage("Este dispositivo quedo desconectado.");
     } catch (err) {
+      console.error("Failed to unsubscribe:", err);
       setMessage("No se pudo desactivar aqui. Intentalo otra vez.");
     } finally {
       setIsProcessing(false);
@@ -273,74 +279,6 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
-}
-
-async function readVapidPublicKey(): Promise<string> {
-  const res = await fetch("/api/push/vapid-key");
-  if (!res.ok) throw new Error("No se pudo leer la llave publica de notificaciones.");
-  const { publicKey } = await res.json();
-  return typeof publicKey === "string" ? publicKey : "";
-}
-
-function subscriptionUsesPublicKey(subscription: PushSubscription, publicKey: string): boolean {
-  const applicationServerKey = subscription.options.applicationServerKey;
-  if (!applicationServerKey) return false;
-
-  const expected = urlBase64ToUint8Array(publicKey);
-  const current = new Uint8Array(applicationServerKey);
-  if (expected.length !== current.length) return false;
-  return expected.every((byte, index) => byte === current[index]);
-}
-
-async function saveSubscription(subscription: PushSubscription): Promise<void> {
-  const response = await fetch("/api/push/subscribe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(subscription.toJSON()),
-  });
-  if (!response.ok) throw new Error("No se pudo guardar este dispositivo.");
-}
-
-async function removeServerSubscription(endpoint: string): Promise<void> {
-  try {
-    await fetch("/api/push/unsubscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint }),
-    });
-  } catch {
-    // A stale server-side row will be removed when the push service rejects it.
-  }
-}
-
-async function syncSubscriptionWithPublicKey(
-  registration: ServiceWorkerRegistration,
-  publicKey: string
-): Promise<void> {
-  let subscription = await registration.pushManager.getSubscription();
-  let previousEndpoint: string | null = null;
-
-  if (!subscription || !subscriptionUsesPublicKey(subscription, publicKey)) {
-    if (subscription) {
-      previousEndpoint = subscription.endpoint;
-      await subscription.unsubscribe();
-    }
-
-    try {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
-      });
-    } catch (error) {
-      if (previousEndpoint) await removeServerSubscription(previousEndpoint);
-      throw error;
-    }
-  }
-
-  await saveSubscription(subscription);
-  if (previousEndpoint && previousEndpoint !== subscription.endpoint) {
-    await removeServerSubscription(previousEndpoint);
-  }
 }
 
 async function ensureServiceWorker(): Promise<ServiceWorkerRegistration> {

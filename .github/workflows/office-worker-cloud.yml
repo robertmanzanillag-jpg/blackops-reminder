@@ -129,12 +129,20 @@ jobs:
           DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
           OPENAI_API_KEY: ${{ secrets.OFFICE_OPENAI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.OFFICE_GITHUB_TOKEN }}
+          # Restricted read-only Stripe key (rk_) for control/revenue roles; never the live sk_ key.
+          STRIPE_READONLY_KEY: ${{ secrets.STRIPE_READONLY_KEY }}
           # Read-only KONG operations/city evidence for the council's KONG rounds (same token as the web app).
           KONG_OFFICE_READ_TOKEN: ${{ secrets.KONG_OFFICE_READ_TOKEN }}
           OFFICE_EXPECTED_WEB_REVISION: ${{ vars.OFFICE_EXPECTED_WEB_REVISION }}
           OFFICE_OPENAI_MODEL: ${{ vars.OFFICE_OPENAI_MODEL }}
           OFFICE_OPENAI_MONTHLY_TOKEN_LIMIT: ${{ vars.OFFICE_OPENAI_MONTHLY_TOKEN_LIMIT }}
           OFFICE_OPENAI_MAX_OUTPUT_TOKENS: ${{ vars.OFFICE_OPENAI_MAX_OUTPUT_TOKENS }}
+          # OpenAI out of credit -> office role jobs use the Claude API under their own ledger.
+          # Off unless OFFICE_ANTHROPIC_FALLBACK_ENABLED is 'true'; empty budget = $0 (fail closed).
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OFFICE_ANTHROPIC_FALLBACK_ENABLED: ${{ vars.OFFICE_ANTHROPIC_FALLBACK_ENABLED || 'false' }}
+          OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD: ${{ vars.OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD }}
+          AI_PROVIDER_COOLDOWN_HOURS: ${{ vars.AI_PROVIDER_COOLDOWN_HOURS }}
           OFFICE_ACADEMY_PREPARATION_ENABLED: ${{ vars.OFFICE_ACADEMY_PREPARATION_ENABLED || 'false' }}
           OFFICE_ACADEMY_EXECUTION_ENABLED: ${{ vars.OFFICE_ACADEMY_EXECUTION_ENABLED || 'false' }}
           OFFICE_REVIEW_BENCHMARK_PROMOTION_ENABLED: ${{ vars.OFFICE_REVIEW_BENCHMARK_PROMOTION_ENABLED || 'false' }}
@@ -164,6 +172,24 @@ jobs:
           if [ -n "${OFFICE_SHARED_CREDIT_FILE:-}" ]; then export OPENAI_SHARED_CREDIT_CONFIG="$OFFICE_SHARED_CREDIT_FILE"; fi
           # 15 minutes: the worker's own 13-minute budget, then SIGTERM for bounded settlement.
           timeout --signal=TERM --kill-after=3m 15m node --import tsx script/office-worker-once.ts
+
+      - name: Dropshipping hot products (daily, research only)
+        # TikTok Shop hot-products loop for the Dropshipping role: once per UTC day, deterministic ranking of
+        # public trend signals + reviewed seed (estimates), written to office_source_documents through the
+        # engine's server-side logic. Never buys, lists, publishes or spends; failures never fail the office.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+          OPENAI_API_KEY: ${{ secrets.OFFICE_OPENAI_API_KEY }}
+          DROPSHIPPING_HOT_SUMMARY_ENABLED: ${{ vars.DROPSHIPPING_HOT_SUMMARY_ENABLED || 'true' }}
+          DROPSHIPPING_HOT_PRODUCTS_ENABLED: ${{ vars.DROPSHIPPING_HOT_PRODUCTS_ENABLED || 'true' }}
+        run: |
+          if [ "$DROPSHIPPING_HOT_PRODUCTS_ENABLED" != "true" ] || [ ! -f script/dropshipping-hot-products.ts ]; then echo "hot products: disabled or absent"; exit 0; fi
+          node --import tsx script/dropshipping-hot-products.ts
 
       - name: Remove private configuration
         if: always()
@@ -323,6 +349,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FACTORY_ANTHROPIC_FALLBACK_ENABLED: ${{ vars.FACTORY_ANTHROPIC_FALLBACK_ENABLED }}
           FACTORY_ANTHROPIC_MONTHLY_BUDGET_USD: ${{ vars.FACTORY_ANTHROPIC_MONTHLY_BUDGET_USD }}
+          AI_PROVIDER_COOLDOWN_HOURS: ${{ vars.AI_PROVIDER_COOLDOWN_HOURS }}
           SOFTWARE_FACTORY_GITHUB_TOKEN: ${{ secrets.SOFTWARE_FACTORY_GITHUB_TOKEN }}
           # Optional office handoff: only the exact string 'true' enqueues one read-only office review per verified draft PR head.
           SOFTWARE_FACTORY_OFFICE_REVIEW_ENABLED: ${{ vars.SOFTWARE_FACTORY_OFFICE_REVIEW_ENABLED || 'false' }}

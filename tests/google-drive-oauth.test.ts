@@ -60,7 +60,7 @@ test("Google Drive OAuth accepts extended client aliases", async () => {
     const url = new URL(createGoogleDriveAuthorizationUrl("test-user", mockRequest()));
     assert.equal(url.searchParams.get("client_id"), "google-oauth-client-id");
     assert.equal(url.searchParams.get("access_type"), "offline");
-    assert.ok(url.searchParams.get("scope")?.includes("https://www.googleapis.com/auth/drive.file"));
+    assert.ok(url.searchParams.get("scope")?.split(" ").includes("https://www.googleapis.com/auth/drive"));
 
     const status = await getGoogleDriveOAuthStatus("test-user");
     assert.equal(status.configured, true);
@@ -143,10 +143,10 @@ test("Google Drive OAuth ignores placeholder scope env values", async () => {
 
   try {
     const url = new URL(createGoogleDriveAuthorizationUrl("test-user", mockRequest()));
-    assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/drive.file");
+    assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/drive");
 
     const status = await getGoogleDriveOAuthStatus("test-user");
-    assert.equal(status.scope, "https://www.googleapis.com/auth/drive.file");
+    assert.equal(status.scope, "https://www.googleapis.com/auth/drive");
   } finally {
     restoreEnv(snapshot);
   }

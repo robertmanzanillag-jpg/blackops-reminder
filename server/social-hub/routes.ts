@@ -10,6 +10,7 @@ import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMe
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
 import { classifyDriveSetsError, createSetUploadSession, directSetAccess, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
+import { BRIDGE_STATE_KEY, registerBlackRoomBridgeRoutes } from "./blackroom-bridge";
 
 let hub: SocialHub | undefined;
 
@@ -216,9 +217,18 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   });
   app.post("/social-hub-agent/state/:key", express.json({ limit: "2mb" }), async (req, res) => {
     if (!agentAuth(req, res)) return;
+    // The Mac bridge control state (devices, pause, schedule) is changed only through /api/blackroom-bridge (owner).
+    if (stateKey(req.params.key) === BRIDGE_STATE_KEY) return res.status(403).json({ error: "Estado del puente: solo lectura para agentes." });
     await loadState(stateKey(req.params.key));
     kvSet(stateKey(req.params.key), JSON.stringify(req.body ?? null));
     try { await kvFlushOrThrow(); res.json({ ok: true }); } catch (e) { res.status(500).json({ error: e instanceof Error ? e.message : "No se pudo guardar" }); }
+  });
+  // Black Room Mac bridge + clips controls (office panel). Same kv, same lazy per-key load as the agent state above.
+  registerBlackRoomBridgeRoutes(app, {
+    isOwner,
+    ready: socialHubReady,
+    load: async (k) => { await loadState(k); return kvGet(k); },
+    save: async (k, v) => { await loadState(k); kvSet(k, v); await kvFlushOrThrow(); },
   });
   // Drive "sets para clips" folder: credentials stay on the server; only files inside that folder are reachable.
   const driveErr = (res: Response, e: unknown) => { const c = classifyDriveSetsError(e); console.warn(`[social-hub] drive/sets ${c.code}: ${c.error}${c.upstream ? ` (${c.upstream})` : ""}`); res.status(c.status).json({ ...c, folderId: setsFolderId() }); };

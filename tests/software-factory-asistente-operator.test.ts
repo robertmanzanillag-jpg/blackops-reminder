@@ -364,6 +364,18 @@ test("auto discovery selects bounded existing files at the current head and pers
     for (let i = 0; i < 5; i++) f.jobs.push(prJob(i));
     const discover = { ...f.discoverJob(f.orders[0]), status: "completed", result: { status: "completed", costCents: 1, evidence: (found.evidence as any) } };
     f.store.getCompletedJob = async () => discover;
+    // A bounded retry of the same revision reuses the persisted selection at $0 (no model call).
+    f.jobs.push(discover as any);
+    const reused = await worker.adapters!.discover!.execute(f.discoverJob(f.orders[0]), { signal: signal(), maxCostCents: 1 });
+    assert.equal(reused.status, "completed", JSON.stringify(reused)); assert.equal(reused.costCents, 0);
+    assert.deepEqual((reused.evidence as any).pipelineState.finding.sourcePaths, ["server/office-search.ts", "tests/office-search.test.ts"]);
+    assert.equal(f.counts().generations, 1);
+    f.jobs.pop();
+    // A bounded retry with nothing persisted to reuse gets its own selection key
+    // (the earlier key may be settled by a $0 block) instead of ALREADY_EXECUTED.
+    const retryInput = companyOrderJob(f.orders[0], project, 1, 1);
+    const retried = await worker.adapters!.discover!.execute({ ...f.discoverJob(f.orders[0]), key: retryInput.key, payload: retryInput.payload }, { signal: signal(), maxCostCents: 1 });
+    assert.equal(retried.status, "completed", JSON.stringify(retried)); assert.equal(f.counts().generations, 2);
     const before = f.counts();
     const built = await worker.adapters!.build!.execute({ id: "55555555-5555-4555-8555-555555555555", ownerKey, projectId: "asistente", kind: "build", key: `${discover.id}.next`, payload: { previousJobId: discover.id, repairAttempts: 0 }, reservedCents: 2, recoveryCents: 0, month: "2026-11", status: "running", createdAt: at.toISOString() } as any, { signal: signal(), maxCostCents: 2 });
     assert.equal(built.reason, "FACTORY_DAILY_DRAFT_PR_LIMIT"); assert.equal(built.costCents, 0);
@@ -378,8 +390,8 @@ test("auto selection fails closed on invalid, denied, nonexistent, too many or t
         [JSON.stringify({ kind: "bug", paths: ["server/kong.ts", "tests/office-search.test.ts"] }), "FACTORY_AUTO_SELECTION_PATH_DENIED"],
         [JSON.stringify({ kind: "bug", paths: [".github/workflows/x.yml", "tests/office-search.test.ts"] }), "FACTORY_AUTO_SELECTION_PATH_DENIED"],
         [JSON.stringify({ kind: "bug", paths: ["server/missing.ts", "tests/office-search.test.ts"] }), "FACTORY_AUTO_SELECTION_PATH_NOT_FOUND"],
-        [JSON.stringify({ kind: "bug", paths: [...listing, "server/a.ts", "server/b.ts"] }), "FACTORY_AUTO_SELECTION_PATHS_INVALID"],
-        [JSON.stringify({ kind: "bug", paths: [] }), "FACTORY_AUTO_SELECTION_PATHS_INVALID"],
+        [JSON.stringify({ kind: "bug", paths: [...listing, "server/a.ts", "server/b.ts"] }), "FACTORY_AUTO_SELECTION_TOO_MANY_PATHS"],
+        [JSON.stringify({ kind: "bug", paths: [] }), "FACTORY_AUTO_SELECTION_NO_SAFE_SCOPE"],
         [JSON.stringify({ kind: "bug", paths: ["server/office-search.ts"] }), "FACTORY_AUTO_SELECTION_TEST_PATH_REQUIRED"],
     ];
     for (const [text, reason] of cases) {
@@ -544,4 +556,13 @@ test("daily credit pacer: new admissions wait (scheduler reads nothing, route re
     const broken = await autoFixture(), closed = createAsistenteOperatorComposition(broken.config, { ...broken.deps, pacer: { allow: async () => { throw Error("down"); }, estimate: async () => { throw Error("down"); } } as any });
     await (await closed.createFactoryWorkerOptions()).scheduleCompanyOrders!(owner);
     assert.equal(broken.counts().enqueued, 0);
+});
+test("settled admission whose job is queued is returned even after reservation config changed (no CREDIT_IDEMPOTENCY_CONFLICT)", async () => {
+    const f = await fixture();
+    const first = await createAsistenteOperatorComposition(f.config, f.deps).admitWithinCredits(owner, f.input);
+    const changed = { ...f.config, reservations: { ...f.config.reservations, build: f.config.reservations.build + 1 } };
+    assert.deepEqual(await createAsistenteOperatorComposition(changed, f.deps).admitWithinCredits(owner, f.input), first);
+    assert.equal(f.calls(), 1);
+    f.jobs.length = 0;
+    await assert.rejects(createAsistenteOperatorComposition(changed, f.deps).admitWithinCredits(owner, f.input), /RECEIPT_UNAVAILABLE/);
 });

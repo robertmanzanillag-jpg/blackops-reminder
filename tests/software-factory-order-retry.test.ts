@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { companyOrderRetryAttempt, isInfrastructureStop, FACTORY_ORDER_MAX_RETRIES } from "../server/software-factory-order-retry";
+import { companyOrderRetryAttempt, isInfrastructureStop, isProviderCreditStop, FACTORY_ORDER_MAX_RETRIES } from "../server/software-factory-order-retry";
+import { countAutoAdmissionsToday } from "../server/software-factory-asistente-operator";
 import { companyOrderJob, companyOrderRootKey } from "../server/software-factory-company";
 import { observeFactoryForSelfHeal } from "../server/office-self-heal-factory";
 import { recordSelfHealFactory, selfHealTestRecordId, parseSelfHealState } from "../server/office-self-heal";
@@ -22,6 +23,15 @@ test("zero-cost provider block becomes eligible for a bounded retry", () => {
   assert.equal(companyOrderRetryAttempt([r0, r1, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_BLOCKED"), build(r1, "failed", "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_ADMISSION_UNAVAILABLE:FACTORY_API_RECONCILIATION_REQUIRED")], ownerKey, orderId, rev), 2);
   const r2 = root(2);
   assert.equal(companyOrderRetryAttempt([r0, r1, r2, build(r2, "failed", "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_BLOCKED")], ownerKey, orderId, rev), FACTORY_ORDER_MAX_RETRIES);
+});
+
+test("$0 source-export failure is retryable within the bound; a paid one is not", () => {
+  const r0 = root();
+  assert.equal(companyOrderRetryAttempt([r0, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:SOURCE")], ownerKey, orderId, rev), 1);
+  assert.equal(companyOrderRetryAttempt([r0, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:SOURCE", 4)], ownerKey, orderId, rev), 0);
+  assert.equal(companyOrderRetryAttempt([r0, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:SOURCE_X")], ownerKey, orderId, rev), 0);
+  const r1 = root(1), r2 = root(2);
+  assert.equal(companyOrderRetryAttempt([r0, r1, r2, build(r2, "failed", "FACTORY_REMOTE_BUILD_FAILED:SOURCE")], ownerKey, orderId, rev), FACTORY_ORDER_MAX_RETRIES);
 });
 
 test("spend, code failures, running chains and unknown history are never retried", () => {
@@ -84,4 +94,79 @@ test("zero-cost infrastructure stops do not consume autoAdmit.maxPerDay", async 
   const running = root(0, "running");
   assert.equal(countAutoAdmissionsToday([infra, infraBuild], at, ownerKey, notMapped), 0);
   assert.equal(countAutoAdmissionsToday([infra, infraBuild, spent, spentBuild, code, codeBuild, running], at, ownerKey, notMapped), 3);
+});
+
+test("$0 provider credit/quota rejections retry only while a provider with credit is available", () => {
+  const quota = "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_REQUEST_REJECTED:FACTORY_OPENAI_REQUEST_REJECTED:429:credit_balance_exhausted";
+  const reasons = [quota, "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_REQUEST_REJECTED:FACTORY_OPENAI_REQUEST_REJECTED:429:insufficient_quota",
+    "FACTORY_ANTHROPIC_REQUEST_REJECTED:402:billing_error", "FACTORY_ANTHROPIC_REQUEST_REJECTED:429:enforced_spend_limit_reached",
+    "FACTORY_ANTHROPIC_CREDIT_EXHAUSTED", "FACTORY_REMOTE_BUILD_FAILED:FACTORY_ALL_PROVIDERS_CREDIT_EXHAUSTED"];
+  for (const reason of reasons) {
+    const r0 = root(), chain = [r0, build(r0, "failed", reason)];
+    assert.equal(companyOrderRetryAttempt(chain, ownerKey, orderId, rev), 0, reason);
+    assert.equal(companyOrderRetryAttempt(chain, ownerKey, orderId, rev, { creditAvailable: false }), 0, reason);
+    assert.equal(companyOrderRetryAttempt(chain, ownerKey, orderId, rev, { creditAvailable: true }), 1, reason);
+  }
+  // A plain rate limit, a non-zero cost or another code is never a credit stop.
+  for (const [reason, cost] of [["FACTORY_REMOTE_BUILD_FAILED:PROVIDER_REQUEST_REJECTED:FACTORY_OPENAI_REQUEST_REJECTED:429:rate_limit_exceeded", 0], [quota, 2], ["FACTORY_OPENAI_REQUEST_REJECTED:400:insufficient_quota", 0]] as const) {
+    const r0 = root();
+    assert.equal(companyOrderRetryAttempt([r0, build(r0, "failed", reason, cost)], ownerKey, orderId, rev, { creditAvailable: true }), 0, reason);
+  }
+  // Still bounded at FACTORY_ORDER_MAX_RETRIES.
+  const r0 = root(), r1 = root(1), r2 = root(2);
+  assert.equal(companyOrderRetryAttempt([r0, r1, r2, build(r0, "failed", quota), build(r1, "failed", quota), build(r2, "failed", quota)], ownerKey, orderId, rev, { creditAvailable: true }), FACTORY_ORDER_MAX_RETRIES);
+  assert.equal(isProviderCreditStop(build(r0, "failed", quota)), true);
+});
+
+test("$0 credit rejections do not consume the autoAdmit daily count", () => {
+  const now = new Date("2026-11-25T12:20:00Z"), r0 = { ...root(), createdAt: "2026-11-25T12:00:00Z" };
+  const jobs = [r0, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_REQUEST_REJECTED:FACTORY_OPENAI_REQUEST_REJECTED:429:credit_balance_exhausted")];
+  assert.equal(countAutoAdmissionsToday(jobs, now, ownerKey, () => false), 0);
+  const paid = [r0, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:PATCH")];
+  assert.equal(countAutoAdmissionsToday(paid, now, ownerKey, () => false), 1);
+});
+
+test("$0 reservation-too-small stops stay retryable after #542 (owner raises the reservation)", () => {
+  const sel = root(0, "blocked", { status: "blocked", reason: "FACTORY_AUTO_SELECTION_NOT_COMPLETED_ANTHROPIC_BUDGET_UNAVAILABLE", costCents: 0 });
+  const late = { ...sel, completedAt: "2026-11-26T00:15:00Z" };
+  assert.equal(isInfrastructureStop(late), true);
+  assert.equal(companyOrderRetryAttempt([late], ownerKey, orderId, rev), 1);
+  assert.equal(isInfrastructureStop({ ...late, result: { ...late.result, costCents: 4 } }), false);
+  assert.equal(isInfrastructureStop({ ...late, result: { ...late.result, reason: "FACTORY_AUTO_SELECTION_NOT_COMPLETED_ANTHROPIC_REFUSAL" } }), false);
+  const r0 = root();
+  assert.equal(companyOrderRetryAttempt([r0, build(r0, "failed", "FACTORY_REMOTE_BUILD_FAILED:PROVIDER_BUDGET_UNAVAILABLE")], ownerKey, orderId, rev), 1);
+  const r2 = root(2, "blocked", late.result);
+  assert.equal(companyOrderRetryAttempt([r2], ownerKey, orderId, rev), FACTORY_ORDER_MAX_RETRIES);
+});
+
+test("owner-settled zero-cost orphan (api-unknown-resolve orphan policy) is a bounded infrastructure stop", () => {
+  const ok = root(0, "failed", { status: "failed", reason: `api-unknown-resolve: owner-evidence-orphan-job-zero-cost; evidence sha256 ${"a".repeat(64)}`, costCents: 0 });
+  assert.equal(isInfrastructureStop(ok), true);
+  assert.equal(isInfrastructureStop(root(0, "failed", { status: "failed", reason: `api-unknown-resolve: conservative-full-reserved-amount; evidence sha256 ${"a".repeat(64)}`, costCents: 0 })), false);
+  assert.equal(isInfrastructureStop(root(0, "failed", { status: "failed", reason: `api-unknown-resolve: owner-evidence-orphan-job-zero-cost; evidence sha256 ${"a".repeat(64)}`, costCents: 3 })), false);
+});
+
+test("NO_SAFE_SCOPE from the pre-fix Kong-label refusal gets one bounded, cheap re-selection", () => {
+  const pre = { ...root(0, "blocked", { status: "blocked", reason: "FACTORY_AUTO_SELECTION_NO_SAFE_SCOPE", costCents: 3 }), completedAt: "2026-11-26T21:39:14Z" };
+  assert.equal(isInfrastructureStop(pre), true);
+  assert.equal(isInfrastructureStop({ ...pre, completedAt: "2026-11-27T00:00:00Z" }), false);
+  assert.equal(isInfrastructureStop({ ...pre, result: { ...pre.result, costCents: 26 } }), false);
+  assert.equal(isInfrastructureStop({ ...pre, kind: "build" }), false);
+});
+
+test("pre-fix NO_SAFE_SCOPE root chain advances to the next bounded retry despite its small selection cost", () => {
+  const pre = { ...root(0, "blocked", { status: "blocked", reason: "FACTORY_AUTO_SELECTION_NO_SAFE_SCOPE", costCents: 3 }), completedAt: "2026-11-26T21:39:14Z" };
+  assert.equal(companyOrderRetryAttempt([pre], ownerKey, orderId, rev), 1);
+  const late = { ...pre, completedAt: "2026-11-27T00:00:00Z" };
+  assert.equal(companyOrderRetryAttempt([late], ownerKey, orderId, rev), 0);
+  assert.equal(companyOrderRetryAttempt([{ ...pre, result: { ...pre.result, costCents: 40 } }], ownerKey, orderId, rev), 0);
+});
+
+test("a paid build that failed only the pre-fix office-lib UI scope (window-bound, <=100c) gets one bounded retry", () => {
+  const r0 = { ...root(0, "completed", { status: "completed", costCents: 2, evidence: { pipelineState: { finding: { sourcePaths: ["tests/x.test.ts"] } } } }), completedAt: "2026-11-26T22:07:00Z" };
+  const b = { ...build(r0, "failed", "FACTORY_ACTIONS_CHECK_FAILED", 30), completedAt: "2026-11-26T22:12:10Z" };
+  assert.equal(companyOrderRetryAttempt([r0, b], ownerKey, orderId, rev), 1);
+  assert.equal(companyOrderRetryAttempt([r0, { ...b, completedAt: "2026-11-26T20:26:34Z" }], ownerKey, orderId, rev), 0);
+  assert.equal(companyOrderRetryAttempt([r0, { ...b, result: { ...b.result, costCents: 101 } }], ownerKey, orderId, rev), 0);
+  assert.equal(companyOrderRetryAttempt([r0, { ...b, result: { ...b.result, reason: "FACTORY_REVIEW_REJECTED" } }], ownerKey, orderId, rev), 0);
 });
