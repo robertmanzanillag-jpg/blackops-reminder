@@ -4,7 +4,7 @@
 // Rules: 3-5 clips per day, the same DJ never within 15 days, several clips per set on different days
 // (16 days apart). Once every clip of a set is published, the set goes to Drive trash (recoverable 30 days).
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { open, mkdtemp, readFile, rm, stat, statfs } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -25,7 +25,7 @@ const TZ = "America/New_York";
 const PER_DAY = Math.min(5, Math.max(3, Number(process.env.BLACKROOM_CLOUD_POSTS_PER_DAY || 4)));
 const DAYS_AHEAD = Math.min(7, Math.max(1, Number(process.env.BLACKROOM_CLOUD_DAYS_AHEAD || 2)));
 const CLIPS_PER_SET = Math.min(4, Math.max(1, Number(process.env.BLACKROOM_CLOUD_CLIPS_PER_SET || 3)));
-const MAX_SETS_PER_RUN = Number(process.env.BLACKROOM_CLOUD_MAX_SETS_PER_RUN || 6);
+const MAX_SETS_PER_RUN = Number(process.env.BLACKROOM_CLOUD_MAX_SETS_PER_RUN || 2);
 const DRY = process.env.BLACKROOM_CLOUD_DRY_RUN === "true";
 export const COOLDOWN_DAYS = 15;
 export const SET_SPACING_DAYS = 16;
@@ -123,14 +123,75 @@ async function setSource(id: string): Promise<SetSource> {
   return pickSetSource(BASE, id, TOKEN, direct);
 }
 
-async function energy(src: SetSource): Promise<BlackRoomEnergySample[]> {
-  const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", ...httpInputArgs(src.url, src.token), "-vn", "-af",
+/** Drive error reason from a JSON error body ({error:{errors:[{reason}],message}}); never includes the token. */
+export function driveErrorReason(status: number, body: string): string {
+  try {
+    const e = JSON.parse(body)?.error;
+    const reason = e?.errors?.[0]?.reason || e?.status || "";
+    return `HTTP ${status}${reason ? ` reason=${reason}` : ""}${e?.message ? ` message=${String(e.message).slice(0, 200)}` : ""}`;
+  } catch { return `HTTP ${status} ${redactBearer(body.replace(/\s+/g, " ").slice(0, 200))}`; }
+}
+/** Retry transient Drive failures: 429, 5xx, and 403 rate/quota reasons. Not 403 forbidden/notFound/abusive. */
+export function isRetryableDrive(status: number, reason: string): boolean {
+  if (status === 429 || status >= 500) return true;
+  return status === 403 && /rateLimitExceeded|userRateLimitExceeded|backendError|sharingRateLimitExceeded/i.test(reason);
+}
+export const backoffMs = (attempt: number) => Math.min(120_000, 2_000 * 2 ** attempt) + Math.floor(Math.random() * 1000);
+export const CHUNK_BYTES = 256 * 1024 * 1024;
+/** Byte ranges for a resumable chunked download, starting at `from`. */
+export function chunkRanges(size: number, from = 0, chunk = CHUNK_BYTES): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let a = from; a < size; a += chunk) out.push([a, Math.min(size, a + chunk) - 1]);
+  return out;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Downloads a set once to the runner disk with chunked Range requests (fresh token per chunk, backoff on
+ * rate limits, resume from the bytes already written). Every clip is then cut locally: no repeated
+ * ffmpeg/ffprobe HTTP seeks against Drive, which tripped per-file 403s after the first clips.
+ */
+async function downloadSet(id: string, dest: string, sizeHint: number | null): Promise<number> {
+  let size = sizeHint || 0;
+  if (!size) { const d: any = await json(`/social-hub-agent/drive/sets/${id}/direct`).catch(() => null); size = Number(d?.size || 0); }
+  if (!size) throw new Error("Tamaño del set desconocido; no puedo descargarlo por partes.");
+  const free = await statfs(path.dirname(dest)).then((f) => f.bavail * f.bsize).catch(() => Infinity);
+  if (size + 1.5 * 2 ** 30 > free) throw new Error(`Sin disco: set ${(size / 2 ** 30).toFixed(1)} GB, libre ${(free / 2 ** 30).toFixed(1)} GB.`);
+  const fh = await open(dest, "w");
+  let written = 0;
+  try {
+    for (const [, b] of chunkRanges(size)) {
+      for (let attempt = 0; ; attempt++) {
+        const src = await setSource(id);
+        const r = await fetch(src.url, { headers: { authorization: `Bearer ${src.token}`, range: `bytes=${written}-${b}` }, signal: AbortSignal.timeout(15 * 60_000) });
+        if (r.status === 206 || (r.status === 200 && written === 0 && b === size - 1)) {
+          try {
+            for await (const part of r.body as any) { await fh.write(part, 0, part.length, written); written += part.length; }
+          } catch (e: any) { console.warn(`  corte de red a ${written >> 20} MB: ${redactBearer(String(e?.message || e)).slice(0, 120)}`); }
+          if (written >= b + 1) break;
+          if (attempt >= 6) throw new Error(`Descarga incompleta en ${written} de ${size} bytes.`);
+          await sleep(backoffMs(attempt)); continue;
+        }
+        const why = driveErrorReason(r.status, await r.text().catch(() => ""));
+        if (!isRetryableDrive(r.status, why) || attempt >= 6) throw new Error(`Drive rechazó la descarga (bytes ${written}-${b}): ${why}`);
+        const wait = backoffMs(attempt);
+        console.warn(`  Drive ${why}; reintento en ${Math.round(wait / 1000)} s`);
+        await sleep(wait);
+      }
+      console.log(`  descargado ${(written / 2 ** 30).toFixed(2)} / ${(size / 2 ** 30).toFixed(2)} GB`);
+    }
+  } finally { await fh.close(); }
+  return written;
+}
+
+async function energy(file: string): Promise<BlackRoomEnergySample[]> {
+  const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", "-i", file, "-vn", "-af",
     "aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"],
     { maxBuffer: 256_000_000 });
   return parseBlackRoomEnergySamples(`${stdout}\n${stderr}`);
 }
-async function duration(src: SetSource) {
-  const { stdout } = await run("ffprobe", ["-v", "error", "-headers", `Authorization: Bearer ${src.token}\r\n`, "-show_entries", "format=duration", "-of", "csv=p=0", src.url]);
+async function duration(file: string) {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
   return Number(stdout.trim());
 }
 
@@ -187,25 +248,27 @@ async function main() {
   console.log("Listo.");
 }
 
-async function processSet(set: { id: string; name: string }, dj: string, days: string[], fb: any, state: CloudState): Promise<SetRecord> {
+async function processSet(set: { id: string; name: string; size?: number | null }, dj: string, days: string[], fb: any, state: CloudState): Promise<SetRecord> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "brset-"));
   try {
-    // Read over HTTP: audio pass streams once, each clip seeks with Range. Nothing big touches the runner disk.
-    const first = await setSource(set.id);
-    console.log(`Analizando por streaming ${set.name} (${dj}) vía ${first.direct ? "Drive directo" : "proxy Social Hub"}…`);
-    const total = await duration(first);
-    const offsets = pickDrops(await energy(await setSource(set.id)), total, days.length);
+    const file = path.join(dir, "set.mp4");
+    console.log(`Descargando ${set.name} (${dj}) al disco del runner…`);
+    await downloadSet(set.id, file, set.size ?? null);
+    const total = await duration(file);
+    if (!(total > 0)) throw new Error("ffprobe no pudo leer la duración del set descargado.");
+    const offsets = pickDrops(await energy(file), total, days.length);
     if (!offsets.length) throw new Error("No encontré drops en el audio.");
     const clips: ClipRecord[] = [];
     for (let k = 0; k < offsets.length; k++) {
       const dur = DURATIONS[k % DURATIONS.length];
       const out = path.join(dir, `clip-${k}.mp4`);
-      const src = await setSource(set.id);
-      await run("ffmpeg", withHttpInput(buildBlackRoomRenderArgs(src.url, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), src.url, src.token), { maxBuffer: 64_000_000 });
+      await run("ffmpeg", buildBlackRoomRenderArgs(file, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), { maxBuffer: 64_000_000 });
+      const bytes = (await stat(out)).size;
+      if (bytes < 50_000) throw new Error(`Clip ${k + 1} vacío o roto (${bytes} bytes).`);
       const day = days[k];
       const slot = SLOT_HOURS[clipsOnDay(state, day) % SLOT_HOURS.length];
       const publishAt = zonedToIso(`${day}T${slot}:00`, TZ);
-      console.log(`  clip ${k + 1}: ${dur}s desde ${offsets[k]}s -> ${publishAt} (${(await stat(out)).size >> 20} MB)`);
+      console.log(`  clip ${k + 1}: ${dur}s desde ${offsets[k]}s -> ${publishAt} (${(bytes / 2 ** 20).toFixed(1)} MB)`);
       if (DRY) { clips.push({ postId: `dry-${k}`, publishAt, day, duration: dur, offset: offsets[k] }); continue; }
       const up = await json("/social-hub-agent/media", { method: "POST", headers: { "content-type": "video/mp4", "x-filename": encodeURIComponent(`${dj}-${k}.mp4`) }, body: await readFile(out) });
       const post = await json("/social-hub-agent/posts", {

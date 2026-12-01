@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -57,4 +57,26 @@ test("redactBearer hides tokens echoed by execFile errors", () => {
   const msg = redactBearer("Command failed: ffprobe -headers Authorization: Bearer ya29.SECRET-tok\r\n -i https://x");
   assert.ok(!msg.includes("ya29.SECRET"));
   assert.match(msg, /Bearer \[redacted\]/);
+});
+
+test("driveErrorReason surfaces Drive's reason without leaking tokens", () => {
+  const body = JSON.stringify({ error: { code: 403, message: "The download quota for this file has been exceeded.", errors: [{ reason: "downloadQuotaExceeded" }] } });
+  assert.match(driveErrorReason(403, body), /HTTP 403 reason=downloadQuotaExceeded message=The download quota/);
+  assert.doesNotMatch(driveErrorReason(403, "nope Bearer ya29.SECRET"), /SECRET/);
+});
+
+test("isRetryableDrive retries rate limits and 5xx, not hard 403s", () => {
+  assert.equal(isRetryableDrive(403, "HTTP 403 reason=userRateLimitExceeded"), true);
+  assert.equal(isRetryableDrive(429, ""), true);
+  assert.equal(isRetryableDrive(503, ""), true);
+  assert.equal(isRetryableDrive(403, "HTTP 403 reason=downloadQuotaExceeded"), false);
+  assert.equal(isRetryableDrive(403, "HTTP 403 reason=cannotDownloadAbusiveFile"), false);
+  assert.ok(backoffMs(0) >= 2000 && backoffMs(10) <= 121_000);
+});
+
+test("chunkRanges covers the file exactly and resumes mid-file", () => {
+  assert.deepEqual(chunkRanges(10, 0, 4), [[0, 3], [4, 7], [8, 9]]);
+  assert.deepEqual(chunkRanges(10, 5, 4), [[5, 8], [9, 9]]);
+  const r = chunkRanges(6_000_000_000);
+  assert.equal(r[0][0], 0); assert.equal(r.at(-1)![1], 5_999_999_999);
 });
