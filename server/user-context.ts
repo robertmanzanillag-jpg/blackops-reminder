@@ -34,6 +34,7 @@ const PUBLIC_API_PATHS = [
   "/api/clippers/office-ingest",
   // Social Hub OAuth return: protected by the one-time state minted in the owner-only /oauth/start (server/social-hub/oauth.ts).
   "/api/social-hub/oauth/callback",
+  "/api/social-hub/youtube/oauth/callback",
 ];
 
 // These device endpoints remain protected by the BlackRoom bearer token in

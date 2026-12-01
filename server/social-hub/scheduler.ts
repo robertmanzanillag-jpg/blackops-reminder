@@ -13,7 +13,7 @@ import {
 } from "@shared/social-hub";
 import { collectPostMetrics, summarizeMetrics } from "./analytics";
 import { kvGet, kvSet } from "./persist";
-import { SOCIAL_PROVIDERS, SocialPublishError, type FetchLike, type SocialCredentialStore, type SocialProvider } from "./providers";
+import { SOCIAL_PROVIDERS, SocialPublishError, YOUTUBE_DAILY_UPLOAD_CAP, type FetchLike, type SocialCredentialStore, type SocialProvider } from "./providers";
 
 export interface SocialHubStore {
   load(): SocialHubState;
@@ -240,6 +240,11 @@ export class SocialHub {
       if (result.status === "published") continue;
       const cred = await this.opts.credentials.get(target.network, target.accountId);
       if (!cred) { result.status = "failed"; result.error = "cuenta no conectada"; continue; }
+      if (target.network === "youtube" && this.youtubeUploadsOnDay(target.accountId, post) >= YOUTUBE_DAILY_UPLOAD_CAP) {
+        result.status = "failed";
+        result.error = `youtube: dailyCapReached: ya hay ${YOUTUBE_DAILY_UPLOAD_CAP} Shorts hoy en este canal (límite para no agotar la cuota de la API)`;
+        continue;
+      }
       while (result.attempts < maxAttempts) {
         result.attempts++;
         try {
@@ -256,6 +261,14 @@ export class SocialHub {
     const ok = post.results.filter((r) => r.status === "published").length;
     post.status = ok === post.results.length ? "published" : ok > 0 ? "partially_published" : "failed";
     return this.mutate(id, (p) => { p.status = post.status; p.results = post.results; });
+  }
+
+  /** YouTube uploads already published on the post's Pacific-time day (the API quota resets at midnight PT). */
+  youtubeUploadsOnDay(accountId: string, post: Pick<SocialPost, "id" | "publishAt">): number {
+    const day = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+    const d = day(post.publishAt);
+    return this.opts.store.load().posts.filter((p) => p.id !== post.id && day(p.publishAt) === d
+      && p.results.some((r) => r.network === "youtube" && r.accountId === accountId && r.status === "published")).length;
   }
 
   private mutate(id: string, fn: (p: SocialPost) => void): SocialPost {
