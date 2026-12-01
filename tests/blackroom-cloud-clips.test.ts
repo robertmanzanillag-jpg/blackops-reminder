@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, parseSetDj, isDownloadQuotaError, runOutcome, trashProcessedEnabled, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -79,4 +79,49 @@ test("chunkRanges covers the file exactly and resumes mid-file", () => {
   assert.deepEqual(chunkRanges(10, 5, 4), [[5, 8], [9, 9]]);
   const r = chunkRanges(6_000_000_000);
   assert.equal(r[0][0], 0); assert.equal(r.at(-1)![1], 5_999_999_999);
+});
+
+test("parseSetDj extracts the DJ from Drive filenames", () => {
+  const cases: Array<[string, string]> = [
+    ["SET BLACKROOM RADIO RYZIO.mp4", "Ryzio"],
+    ["SET ANGEL MORA BR RADIO.mp4", "Angel Mora"],
+    ["HERESICKA EDITADO BR.mp4", "Heresicka"],
+    ["SET HANNAH BR RADIO X YOUTH.mp4", "Hannah"],
+    ["MADTRIM EDITADO BR.mp4", "Madtrim"],
+    ["GERARD SET EDITADO BR RADIO.mp4", "Gerard"],
+    ["FEDERICO BLANK SET BR RADIO EDITADO.mp4", "Federico Blank"],
+    ["WIZZARD SET EDITADO BR RADIO.mp4", "Wizzard"],
+    ["SET MORET BR RADIO X YOUTH.mp4", "Moret"],
+    [" 01 LUCÍA REINA - DJ SET at Black Room Radio.mp4", "Lucía Reina"],
+    ["01 LUCI\u0301A REINA - DJ SET at Black Room Radio.mov", "Lucía Reina"],
+  ];
+  for (const [file, dj] of cases) assert.equal(parseSetDj(file), dj, file);
+});
+
+test("parseSetDj returns empty for noise-only names so the set is skipped", () => {
+  for (const f of ["SET BR RADIO.mp4", "SET EDITADO BLACK ROOM RADIO 02.mp4", "", "001.mp4"]) assert.equal(parseSetDj(f), "", f);
+});
+
+test("parsed DJ names keep the 15-day rule working across differently named files", () => {
+  const s = st(parseSetDj("SET BLACKROOM RADIO RYZIO.mp4"), ["2026-12-01"]);
+  assert.equal(planSetDays(s, parseSetDj("RYZIO SET EDITADO BR RADIO.mp4"), "2026-12-05"), null);
+});
+
+test("master sets are trashed only with BLACKROOM_CLOUD_TRASH_PROCESSED=true", () => {
+  assert.equal(trashProcessedEnabled({}), false);
+  assert.equal(trashProcessedEnabled({ BLACKROOM_CLOUD_TRASH_PROCESSED: "1" }), false);
+  assert.equal(trashProcessedEnabled({ BLACKROOM_CLOUD_TRASH_PROCESSED: "false" }), false);
+  assert.equal(trashProcessedEnabled({ BLACKROOM_CLOUD_TRASH_PROCESSED: "true" }), true);
+});
+
+test("run outcome: all sets failing exits 1, download quota is a soft retry-tomorrow", () => {
+  assert.equal(isDownloadQuotaError("Drive rechazó la descarga (bytes 0-9): HTTP 403 reason=downloadQuotaExceeded message=x"), true);
+  assert.equal(isDownloadQuotaError("HTTP 403 reason=forbidden"), false);
+  assert.deepEqual(runOutcome({ attempted: 0, ok: 0, failed: 0, quota: false }), { exitCode: 0, warning: null });
+  assert.deepEqual(runOutcome({ attempted: 2, ok: 2, failed: 0, quota: false }), { exitCode: 0, warning: null });
+  assert.equal(runOutcome({ attempted: 2, ok: 0, failed: 2, quota: false }).exitCode, 1);
+  const partial = runOutcome({ attempted: 2, ok: 1, failed: 1, quota: false });
+  assert.equal(partial.exitCode, 0); assert.match(partial.warning!, /1 de 2/);
+  const quota = runOutcome({ attempted: 1, ok: 0, failed: 0, quota: true });
+  assert.equal(quota.exitCode, 0); assert.match(quota.warning!, /downloadQuotaExceeded/);
 });
