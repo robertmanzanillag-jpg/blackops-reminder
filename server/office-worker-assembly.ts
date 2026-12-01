@@ -147,7 +147,7 @@ const academyCycle = council ? async () => {
   if(internal && !shouldStop()) await internal.tick();
   if(businessWork && !shouldStop()) await businessWork.tick();
   if(revenueWork && !shouldStop()) await revenueWork.tick();
-  if(webSourcesEnabled && !shouldStop()){try{await (await import("./office-web-source-scheduler")).warmOfficeWebSources(process.env.OFFICE_WEB_SOURCE_ORIGIN!);}catch{console.error("Office source host wake unconfirmed; audits will validate stored source freshness independently.");}}
+  if(webSourcesEnabled && !shouldStop()){try{await (await import("./office-web-source-scheduler")).warmOfficeWebSources(process.env.OFFICE_WEB_SOURCE_ORIGIN!);}catch(error){const code=error instanceof Error && /^OFFICE_SOURCE_[A-Z_]+$/.test(error.message)?error.message:"OFFICE_SOURCE_HOST_UNREACHABLE";let host="invalid";try{host=new URL(process.env.OFFICE_WEB_SOURCE_ORIGIN!).host;}catch{}console.error(`Office source host wake unconfirmed (${code}, host=${host}); audits will validate stored source freshness independently.`);}}
   if(editorialWork && !shouldStop()) await editorialWork.tick();
   if(roleWork && !shouldStop()) await roleWork.tick();
   if(selfHeal && !shouldStop()){try{await selfHeal.tick();}catch{console.error("Office self-heal step unconfirmed; it will be reconciled on the next cycle.");}}
