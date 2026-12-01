@@ -63,6 +63,33 @@ export interface CloudState {
 }
 export const ytKey = (videoId: string) => `yt:${videoId}`;
 export const clipNetworks = (c: ClipRecord): string[] => c.networks ?? ["facebook"];
+/** Office controls written by /api/blackroom-bridge (read-only here): pause, publishing schedule, Mac bridge devices. */
+export interface ClipsControl { clips?: { paused?: boolean; schedule?: { days?: number[]; times?: string[]; perDay?: number } }; devices?: Array<{ revokedAt?: string | null }>; bridge?: { paused?: boolean } }
+export interface PublishPlan { days: number[]; times: string[] }
+/** Robert's schedule from the office (days 0=Sunday..6, HH:MM in New York, posts per day), or the defaults. */
+export function publishPlan(control: ClipsControl | null | undefined, perDayDefault = PER_DAY): PublishPlan {
+  const sc = control?.clips?.schedule;
+  const days = (sc?.days || []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  const times = (sc?.times || []).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort();
+  if (!days.length || !times.length) return { days: [0, 1, 2, 3, 4, 5, 6], times: SLOT_HOURS.slice(0, perDayDefault).sort() };
+  const n = Math.max(1, Math.min(times.length, Math.floor(Number(sc?.perDay) || times.length)));
+  return { days, times: times.slice(0, n) };
+}
+const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
+export const isPublishDay = (plan: PublishPlan, day: string) => plan.days.includes(weekday(day));
+/** First publishing day on or after `day` (at most a week later). */
+export function rollToPublishDay(plan: PublishPlan, day: string): string {
+  for (let i = 0; i < 7; i++) { const d = addDays(day, i); if (isPublishDay(plan, d)) return d; }
+  return day;
+}
+/** The Mac bridge is in charge of YouTube downloads when an active (not revoked) Mac is registered. */
+export const macBridgeActive = (control: ClipsControl | null | undefined) => (control?.devices || []).some((d) => !d?.revokedAt);
+export interface BridgeDriveFile { id: string; name: string; size: number | null; createdTime?: string | null; agentUploaded?: boolean; youtubeVideoId?: string | null; source?: string | null; youtubePublishedAt?: string | null }
+/** Sets the Mac bridge uploaded and the cloud has not clipped yet (keyed by YouTube id, never clipped twice). */
+export function macBridgeSets<T extends BridgeDriveFile>(files: T[], state: Pick<CloudState, "youtube" | "sets">): T[] {
+  return files.filter((f) => f.agentUploaded && f.source === "mac-bridge" && /^[A-Za-z0-9_-]{11}$/.test(String(f.youtubeVideoId || ""))
+    && !state.youtube?.[f.youtubeVideoId!] && !state.sets[ytKey(f.youtubeVideoId!)]);
+}
 /** Clips already scheduled on `day`, per network. */
 export function networkUseOnDay(state: CloudState, day: string): Partial<Record<ClipNetwork, number>> {
   const out: Partial<Record<ClipNetwork, number>> = {};
@@ -127,8 +154,8 @@ export function djsOnCooldown(state: CloudState, day: string): Set<string> {
 export const clipsOnDay = (state: CloudState, day: string) => Object.values(state.sets).reduce((n, s) => n + s.clips.filter((c) => c.day === day).length, 0);
 
 /** Days a new set's clips would land on, or null if the DJ would repeat inside the cooldown. */
-export function planSetDays(state: CloudState, dj: string, firstDay: string, count = CLIPS_PER_SET): string[] | null {
-  const days = Array.from({ length: count }, (_, i) => addDays(firstDay, i * SET_SPACING_DAYS));
+export function planSetDays(state: CloudState, dj: string, firstDay: string, count = CLIPS_PER_SET, plan?: PublishPlan): string[] | null {
+  const days = Array.from({ length: count }, (_, i) => { const d = addDays(firstDay, i * SET_SPACING_DAYS); return plan ? rollToPublishDay(plan, d) : d; });
   return days.every((d) => !djsOnCooldown(state, d).has(dj.toLowerCase())) ? days : null;
 }
 
@@ -355,11 +382,15 @@ async function duration(file: string) {
   return Number(stdout.trim());
 }
 
-interface Candidate { key: string; name: string; dj: string; size?: number | null; youtubeId?: string }
+interface Candidate { key: string; name: string; dj: string; size?: number | null; youtubeId?: string; /** set: Drive copy uploaded by the Mac bridge */ driveId?: string }
 const note = (msg: string) => process.env.GITHUB_STEP_SUMMARY ? appendFile(process.env.GITHUB_STEP_SUMMARY, `${msg}\n\n`).catch(() => undefined) : Promise.resolve();
 
 async function main() {
   if (TOKEN.length < 32) throw new Error("Falta SOCIAL_HUB_AGENT_TOKEN.");
+  const control: ClipsControl | null = await json("/social-hub-agent/state/blackroom-bridge").catch((e: any) => { console.warn(`Sin controles de la oficina (uso valores por defecto): ${String(e?.message || e).slice(0, 160)}`); return null; });
+  if (control?.clips?.paused) { const m = "Clips Black Room en pausa desde la oficina: no corto ni programo nada."; console.log(m); await note(m); return; }
+  const plan = publishPlan(control);
+  console.log(`Horario: días ${plan.days.join(",")} (0=domingo) a las ${plan.times.join(", ")} (Nueva York), ${plan.times.length} por día.`);
   const state: CloudState = (await json(`/social-hub-agent/state/${AGENT}`)) || { sets: {}, failures: {} };
   state.sets ||= {}; state.failures ||= {}; state.fails ||= {}; state.youtube ||= {};
   // Older records stored the whole filename as the DJ; normalise so the 15-day rule compares real names.
@@ -407,7 +438,9 @@ async function main() {
   } catch (e: any) { console.warn(`::warning::DRIVE_LIST_FAILED ${String(e?.message || e).slice(0, 240)}`); }
   const agentCopies = new Set(Object.values(state.sets).map((s) => s.driveId).filter(Boolean) as string[]);
   // Working copies left behind by a run that died after uploading: nobody references them, so they go to the trash.
-  for (const s of sets) if (s.agentUploaded && !agentCopies.has(s.id)) {
+  const fromMac = macBridgeSets(sets as BridgeDriveFile[], state);
+  const fromMacIds = new Set(fromMac.map((s) => s.id));
+  for (const s of sets) if (s.agentUploaded && !agentCopies.has(s.id) && !fromMacIds.has(s.id) && (s as BridgeDriveFile).source !== "mac-bridge") {
     console.log(`Copia de trabajo huérfana en Drive: ${s.name}${DRY ? " (dry-run: no la toco)" : " -> papelera"}`);
     if (!DRY) await api(`/social-hub-agent/drive/sets/${s.id}/trash?agentOnly=1`, { method: "POST" }).catch((e: any) => console.warn(`  no pude borrarla: ${String(e?.message || e).slice(0, 160)}`));
   }
@@ -419,7 +452,27 @@ async function main() {
   // 4) New long videos on Black Room's own YouTube channel, skipping every id already clipped.
   let ytFresh: Candidate[] = [];
   let ytOutcome: { reason: YoutubeReason | "OK" | "NO_NEW_VIDEOS"; detail?: string } = { reason: "NO_NEW_VIDEOS" };
-  if (process.env.BLACKROOM_CLOUD_YOUTUBE !== "false") {
+  // 4a) Sets the Mac bridge already put in Drive (YouTube blocks the runners; the Mac downloads on Robert's connection).
+  const driveKnown = [
+    ...manual.map((m) => ({ dj: djOf.get(m.id) || "", at: m.createdTime ?? null })),
+    ...Object.entries(state.sets).filter(([k]) => !k.startsWith("yt:")).map(([, r]) => ({ dj: r.dj, at: r.processedAt || null })),
+  ].filter((d) => d.dj);
+  const macTitle = (name: string) => name.replace(/\s*\[yt-[A-Za-z0-9_-]{11}\]/, "").replace(/\.mp4$/i, "");
+  const macSel = selectYoutubeCandidates(fromMac.map((f) => ({ id: f.youtubeVideoId!, title: macTitle(f.name), publishedAt: f.youtubePublishedAt || f.createdTime || "", file: f })), state.youtube!, youtubeDj, driveKnown);
+  for (const sk of macSel.skipped) {
+    const f = fromMac.find((x) => x.youtubeVideoId === sk.id)!;
+    console.log(`  Mac ${sk.id} "${sk.title}": ${sk.reason}${DRY ? "" : " -> no se clipea; borro la copia del Mac"}`);
+    if (DRY) continue;
+    state.youtube![sk.id] = { title: sk.title, dj: youtubeDj(sk.title), processedAt: new Date().toISOString(), skipped: sk.reason };
+    await api(`/social-hub-agent/drive/sets/${f.id}/trash?agentOnly=1`, { method: "POST" }).catch(() => undefined);
+    await saveState(state);
+  }
+  const macFresh: Candidate[] = macSel.candidates.filter((v) => (state.fails![ytKey(v.id)] || 0) < 2)
+    .map((v) => ({ key: ytKey(v.id), name: v.title, dj: v.dj, youtubeId: v.id, driveId: v.file.id, size: v.file.size }));
+  if (fromMac.length) console.log(`Puente del Mac: ${fromMac.length} sets en Drive sin clipear, ${macFresh.length} listos.`);
+  const macActive = macBridgeActive(control);
+  if (macActive) console.log("Puente del Mac activo: el runner no baja de YouTube (lo hace el Mac).");
+  if (process.env.BLACKROOM_CLOUD_YOUTUBE !== "false" && !macActive) {
     try {
       const videos = await listChannelVideos();
       // A set already in Drive by hand (or clipped from Drive before) is the same set: do not clip it again from YouTube.
@@ -436,7 +489,7 @@ async function main() {
       console.warn(`::warning::YOUTUBE_FEED_UNAVAILABLE ${ytOutcome.detail}. Sigo con los sets que ya están en Drive.`);
     }
   }
-  const queue: Candidate[] = [...ytFresh, ...driveFresh];
+  const queue: Candidate[] = [...macFresh, ...ytFresh, ...driveFresh];
   console.log(`${manual.length} sets en Drive, ${driveFresh.length} sin procesar; ${ytFresh.length} candidatos de YouTube.`);
 
   let processed = 0;
@@ -445,13 +498,14 @@ async function main() {
   const drop = (c: Candidate) => { const k = queue.indexOf(c); if (k >= 0) queue.splice(k, 1); };
   for (let i = 1; i <= DAYS_AHEAD && processed < maxSets && !tally.quota; i++) {
     const day = addDays(todayEt(), i);
-    while (clipsOnDay(state, day) < PER_DAY && processed < maxSets && !tally.quota) {
-      const pick = queue.find((c) => !state.sets[c.key] && planSetDays(state, c.dj, day));
+    if (!isPublishDay(plan, day)) { console.log(`${day}: no es día de publicación en el horario de la oficina.`); continue; }
+    while (clipsOnDay(state, day) < plan.times.length && processed < maxSets && !tally.quota) {
+      const pick = queue.find((c) => !state.sets[c.key] && planSetDays(state, c.dj, day, CLIPS_PER_SET, plan));
       if (!pick) { console.log(`${day}: no queda DJ disponible fuera de los 15 días; hace falta un set nuevo en YouTube o en Drive.`); break; }
-      const days = planSetDays(state, pick.dj, day)!;
+      const days = planSetDays(state, pick.dj, day, CLIPS_PER_SET, plan)!;
       processed++; tally.attempted++;
       try {
-        const rec = await processSet(pick, days, connected, caps, state);
+        const rec = await processSet(pick, days, connected, caps, state, plan);
         state.sets[pick.key] = rec;
         if (pick.youtubeId) {
           state.youtube![pick.youtubeId] = { title: pick.name, dj: pick.dj, processedAt: rec.processedAt, ...(rec.driveId ? { driveId: rec.driveId } : {}) };
@@ -503,13 +557,17 @@ async function main() {
   if (outcome.exitCode) process.exitCode = 1;
 }
 
-async function processSet(set: Candidate, days: string[], connected: ReturnType<typeof blackRoomAccounts>, caps: ReturnType<typeof networkCaps>, state: CloudState): Promise<SetRecord> {
+async function processSet(set: Candidate, days: string[], connected: ReturnType<typeof blackRoomAccounts>, caps: ReturnType<typeof networkCaps>, state: CloudState, plan: PublishPlan): Promise<SetRecord> {
   const dj = set.dj;
   const dir = await mkdtemp(path.join(os.tmpdir(), "brset-"));
   let driveId: string | undefined;
   try {
     const file = path.join(dir, "set.mp4");
-    if (set.youtubeId) {
+    if (set.driveId) {
+      console.log(`Set del puente del Mac: ${set.name} (${dj}) ${youtubeWatchUrl(set.youtubeId!)}`);
+      await downloadSet(set.driveId, file, set.size ?? null);
+      driveId = set.driveId;
+    } else if (set.youtubeId) {
       console.log(`Bajando de YouTube ${BLACKROOM_YT_HANDLE}: ${set.name} (${dj}) ${youtubeWatchUrl(set.youtubeId)}`);
       const meta = await downloadYoutubeSet(set.youtubeId, file, dir);
       console.log(`  bajado: ${Math.round(meta.duration / 60)} min, ${((await stat(file)).size / 2 ** 30).toFixed(2)} GB`);
@@ -538,7 +596,7 @@ async function processSet(set: Candidate, days: string[], connected: ReturnType<
       await run("ffmpeg", buildBlackRoomRenderArgs(file, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), { maxBuffer: 64_000_000 });
       const bytes = (await stat(out)).size;
       if (bytes < 50_000) throw new Error(`Clip ${k + 1} vacío o roto (${bytes} bytes).`);
-      const slot = SLOT_HOURS[clipsOnDay(state, day) % SLOT_HOURS.length];
+      const slot = plan.times[clipsOnDay(state, day) % plan.times.length];
       const publishAt = zonedToIso(`${day}T${slot}:00`, TZ);
       const networks = targets.map((t) => t.network);
       console.log(`  clip ${k + 1}: ${dur}s desde ${offsets[k]}s -> ${publishAt} en ${networks.join(", ")} (${(bytes / 2 ** 20).toFixed(1)} MB)`);
@@ -554,7 +612,8 @@ async function processSet(set: Candidate, days: string[], connected: ReturnType<
     return { name: set.name, dj, processedAt: new Date().toISOString(), clips, ...(set.youtubeId ? { youtubeId: set.youtubeId } : {}), ...(driveId ? { driveId, agentUploaded: true } : {}) };
   } catch (e) {
     // Do not leave a working copy behind for a set that produced nothing.
-    if (driveId && !DRY) await api(`/social-hub-agent/drive/sets/${driveId}/trash?agentOnly=1`, { method: "POST" }).catch(() => undefined);
+    // A Mac bridge copy stays for the next run (two failures at most, then Robert sees it in the office).
+    if (driveId && !set.driveId && !DRY) await api(`/social-hub-agent/drive/sets/${driveId}/trash?agentOnly=1`, { method: "POST" }).catch(() => undefined);
     throw e;
   } finally { await rm(dir, { recursive: true, force: true }); }
 }

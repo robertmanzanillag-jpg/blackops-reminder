@@ -8,11 +8,18 @@ export const DEFAULT_SETS_FOLDER_ID = "1O8IqLFcD5RKRuOlH9CSXOx839mdXcIaM";
 export const setsFolderId = () => (process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID || DEFAULT_SETS_FOLDER_ID).trim();
 const ID = /^[A-Za-z0-9_-]{10,128}$/;
 
-export interface SetVideo { id: string; name: string; size: number | null; createdTime: string | null; agentUploaded?: boolean; youtubeVideoId?: string | null }
+export interface SetVideo {
+  id: string; name: string; size: number | null; createdTime: string | null; agentUploaded?: boolean; youtubeVideoId?: string | null;
+  /** "mac-bridge" = downloaded by Robert's Mac bridge and waiting for the cloud clips run (not an orphan). */
+  source?: string | null; youtubePublishedAt?: string | null;
+}
 
 /** appProperties mark for working copies the clip agent uploaded itself. Only these are trashed automatically. */
 export const AGENT_UPLOAD_PROP = "blackroomAgentUpload";
 export const isAgentUpload = (f: any): boolean => f?.appProperties?.[AGENT_UPLOAD_PROP] === "1";
+/** appProperties key naming who uploaded an agent copy; only "mac-bridge" is used today. */
+export const SOURCE_PROP = "blackroomSource";
+export const MAC_BRIDGE_SOURCE = "mac-bridge";
 
 const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
 const READ_SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/drive.readonly"];
@@ -46,7 +53,11 @@ export function toSetVideo(f: any): SetVideo | null {
   if (!isVideo && !(sc?.targetId && String(sc.targetMimeType || "").startsWith("video/"))) return null;
   const base: SetVideo = { id: sc ? sc.targetId : f.id, name: f.name, size: f.size ? Number(f.size) : null, createdTime: f.createdTime ?? null };
   // A shortcut never counts as an agent upload: its target was put there by a person.
-  return !sc && isAgentUpload(f) ? { ...base, agentUploaded: true, youtubeVideoId: String(f.appProperties?.youtubeVideoId || "") || null } : base;
+  if (sc || !isAgentUpload(f)) return base;
+  const out: SetVideo = { ...base, agentUploaded: true, youtubeVideoId: String(f.appProperties?.youtubeVideoId || "") || null };
+  if (f.appProperties?.[SOURCE_PROP]) out.source = String(f.appProperties[SOURCE_PROP]);
+  if (f.appProperties?.youtubePublishedAt) out.youtubePublishedAt = String(f.appProperties.youtubePublishedAt);
+  return out;
 }
 
 async function drive() { return getDriveClient(getSystemUserId()); }
@@ -186,10 +197,14 @@ export async function trashSetVideo(id: string, opts: { agentOnly?: boolean } = 
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 export const UPLOAD_MAX_BYTES = 20 * 2 ** 30;
 /** Drive metadata for an agent working copy: lives in the sets folder and carries the agent mark + source video id. */
-export function agentUploadMetadata(name: string, youtubeVideoId: string) {
+export function agentUploadMetadata(name: string, youtubeVideoId: string, extra: { source?: string; publishedAt?: string } = {}) {
   if (!YT_ID.test(youtubeVideoId)) throw new Error("ID de YouTube inválido.");
   const clean = String(name || "").replace(/[\\/\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150) || `set-${youtubeVideoId}`;
-  return { name: /\.mp4$/i.test(clean) ? clean : `${clean}.mp4`, parents: [setsFolderId()], mimeType: "video/mp4", appProperties: { [AGENT_UPLOAD_PROP]: "1", youtubeVideoId } };
+  const appProperties: Record<string, string> = { [AGENT_UPLOAD_PROP]: "1", youtubeVideoId };
+  if (extra.source === MAC_BRIDGE_SOURCE) appProperties[SOURCE_PROP] = MAC_BRIDGE_SOURCE;
+  const pub = String(extra.publishedAt || "");
+  if (pub && Number.isFinite(Date.parse(pub))) appProperties.youtubePublishedAt = new Date(pub).toISOString();
+  return { name: /\.mp4$/i.test(clean) ? clean : `${clean}.mp4`, parents: [setsFolderId()], mimeType: "video/mp4", appProperties };
 }
 
 export interface UploadSession { uploadUrl: string; name: string; folderId: string }
@@ -198,10 +213,10 @@ export interface UploadSession { uploadUrl: string; name: string; folderId: stri
  * The runner PUTs the bytes straight to the returned googleapis.com session URL (no gigabytes through Replit,
  * no Google token leaves the server). The session can only create this one file in the sets folder.
  */
-export async function createSetUploadSession(input: { name: string; size: number; youtubeVideoId: string }, fetchImpl: typeof fetch = fetch): Promise<UploadSession> {
+export async function createSetUploadSession(input: { name: string; size: number; youtubeVideoId: string; source?: string; publishedAt?: string }, fetchImpl: typeof fetch = fetch): Promise<UploadSession> {
   const size = Number(input.size);
   if (!Number.isFinite(size) || size <= 0 || size > UPLOAD_MAX_BYTES) throw new Error("Tamaño de set inválido.");
-  const metadata = agentUploadMetadata(input.name, String(input.youtubeVideoId || ""));
+  const metadata = agentUploadMetadata(input.name, String(input.youtubeVideoId || ""), { source: input.source, publishedAt: input.publishedAt });
   const d: any = await drive();
   const auth = d?.context?._options?.auth;
   if (!auth?.getAccessToken) throw new Error("Drive not configured: sin cliente OAuth para subir.");
