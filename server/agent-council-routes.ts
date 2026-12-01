@@ -1,3 +1,4 @@
+import { readDjActivity } from "./kong-dj-activity";
 import type { Express } from "express";
 import { officeSameOrigin } from "./office-routes";
 import { kongInvitationReceiptSchema, parseKongInvitationLedger } from "../shared/kong-invitation-agent";
@@ -58,6 +59,12 @@ export function registerAgentCouncilRoutes(app: Express, dependencies: {
     const userId = requestUserId(req);
     return userId !== ownerUserId() && await isPartner(userId);
   };
+  app.get("/api/agents-office/kong-invitations/activity", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (requestUserId(req) !== ownerUserId()) return res.sendStatus(403);
+    const activity = await readDjActivity(process.env.KONG_OFFICE_READ_TOKEN);
+    return activity ? res.json(activity) : res.status(503).json({ error: "Fuente de KONG sin verificar." });
+  });
   app.get("/api/agents-office/kong-invitations", async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (requestUserId(req) !== ownerUserId()) return res.status(403).json({ error: "Solo el propietario puede leer los recibos." });

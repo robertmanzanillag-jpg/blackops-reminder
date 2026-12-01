@@ -1,3 +1,4 @@
+import { useKongDjActivity } from "@/lib/use-kong-dj-activity";
 import { KONG_INVITATION_AGENT_ID } from "@shared/kong-invitation-agent";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -38,6 +39,7 @@ export function OfficeRosterPanel() {
     enabled: open, retry: false, staleTime: 0,
     refetchInterval: open ? 30_000 : false,
   });
+  const activity = useKongDjActivity(open);
   const data = query.data;
   const now = data ? Date.parse(data.observedAt) : Date.now();
   const groups = useMemo(() => {
@@ -78,6 +80,7 @@ export function OfficeRosterPanel() {
                   <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${BADGE[agent.state].className}`}>{BADGE[agent.state].text}</span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-400">Última actividad: {ago(agent.lastActivityAt, now)}</p>
+                {agent.id === KONG_INVITATION_AGENT_ID && <p className="text-xs">{activity.label}. {activity.detail}</p>}
                 {agent.doing && <p className="mt-0.5 text-xs text-emerald-200">Ahora: {agent.doing}</p>}
                 {agent.reason && <p className="mt-0.5 text-xs text-red-200">Motivo: {agent.reason}</p>}
                 <p className="mt-0.5 text-xs text-sky-200" data-testid={`roster-learning-${agent.id}`}>Aprendizajes: {agent.aprendizajes ?? 0}{agent.ultimoAprendizaje ? ` · Último: ${agent.ultimoAprendizaje}` : ""}</p>

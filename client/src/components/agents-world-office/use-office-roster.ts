@@ -100,6 +100,8 @@ function academyFor(company: CompanyState | undefined) {
  * Partner redaction happens on the server (agent-council-routes / workspace-access); the
  * KONG reads answer 401/403 to anyone but the owner and the roster then shows no KONG activity.
  */
+import { useKongDjActivity } from "@/lib/use-kong-dj-activity";
+
 export function useOfficeRoster({ agents, kongTeam, legal, kongEnabled }: {
   agents: WorldAgent[];
   kongTeam: BuildingTeamAgent[];
@@ -243,7 +245,8 @@ export function useOfficeRoster({ agents, kongTeam, legal, kongEnabled }: {
     ...DEPARTMENTS,
     ...(mainAcademy.academyIds.length ? [{ id: "academia", name: "Academia", color: "#60a5fa", agentIds: mainAcademy.academyIds }] : []),
   ];
-  const kongWing = buildKongOfficeWing(citySnapshot.data?.evidence, cityRooms, statuses, clock, kongRingAssignment, !citySnapshot.isError, companyView.kongInvitations);
+  const activity = useKongDjActivity(kongEnabled);
+  const kongWing = buildKongOfficeWing(citySnapshot.data?.evidence, cityRooms, statuses, clock, kongRingAssignment, !citySnapshot.isError, companyView.kongInvitations, activity);
   const kongDepartments: OfficeDepartment[] = [
     ...kongWing.departments,
     ...(kongAcademy.academyIds.length ? [{ id: "kong-academia", name: "Academia KONG", color: "#60a5fa", agentIds: kongAcademy.academyIds, officeRing: 1 as const }] : []),

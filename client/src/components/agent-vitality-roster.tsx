@@ -1,3 +1,4 @@
+import { useKongDjActivity } from "@/lib/use-kong-dj-activity";
 import { useWorkspaceRole } from "@/lib/workspace-role";
 import { KONG_INVITATION_AGENT_ID } from "@shared/kong-invitation-agent";
 import { useMemo, useState } from "react";
@@ -29,6 +30,7 @@ type VitalityCouncilView = { vitality?: VitalityRow[]; clippersAcademy?: { obser
 
 export function AgentVitalityRoster({ groups, title = "Vida del equipo", testId = "agent-vitality-roster" }: { groups?: string[]; title?: string; testId?: string }) {
   const workspace = useWorkspaceRole();
+  const activity = useKongDjActivity(testId === "factory-vitality-roster");
   const council = useCouncil();
   const view = (council.view || null) as unknown as VitalityCouncilView | null;
   const [filter, setFilter] = useState<"todos" | "problemas">("todos");
@@ -65,6 +67,7 @@ export function AgentVitalityRoster({ groups, title = "Vida del equipo", testId 
           <b className="truncate">{testId === "factory-vitality-roster" && workspace.isOwner && row.agentId === KONG_INVITATION_AGENT_ID ? <a className="underline" href="/agents-office?panel=kong-invitations">{row.name}</a> : row.name}</b>
           <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${STATE_CLASS[row.state]}`}>{STATE_LABEL[row.state]}</span>
         </div>
+        {testId === "factory-vitality-roster" && workspace.isOwner && row.agentId === KONG_INVITATION_AGENT_ID && <p className="text-xs">{activity.label}. {activity.detail}</p>}
         {row.vida !== null ? <div className="mt-1 flex items-center gap-2">
           <meter aria-label={`Vida de ${row.name}`} min={0} max={100} low={26} high={61} optimum={100} value={row.vida} className={`h-2 flex-1 ${vidaClass(row.vida)}`} />
           <span className="w-12 text-right font-mono text-xs">{row.vida}/100</span>
