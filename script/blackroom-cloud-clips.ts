@@ -323,8 +323,12 @@ const ytDlpError = async (e: any, id: string, auth: string[]) => {
 async function downloadYoutubeSet(id: string, file: string, dir: string): Promise<{ title: string; duration: number }> {
   const auth = await ytDlpAuthArgs(dir);
   let meta: any;
-  try { meta = JSON.parse((await run("yt-dlp", [...auth, ...ytDlpMetaArgs(id)], { maxBuffer: 64_000_000 })).stdout); }
+  let metaWarnings = "";
+  try { const r = await run("yt-dlp", [...auth, ...ytDlpMetaArgs(id)], { maxBuffer: 64_000_000 }); metaWarnings = redactYtDlpOutput(r.stderr, 900); meta = JSON.parse(r.stdout); }
   catch (e: any) { throw await ytDlpError(e, id, auth); }
+  if (metaWarnings) console.log(`  yt-dlp avisos: ${metaWarnings}`);
+  // No channel id at all means yt-dlp did not get the video details (not that the video is someone else's): do not blacklist it.
+  if (!meta?.channel_id) throw new YoutubeIngestError("YOUTUBE_FORMAT_UNAVAILABLE", `yt-dlp no devolvió los datos del video (sin channel_id; duración ${String(meta?.duration ?? "?")}; ids: ${ytDlpFormatSummary(meta).ids || "ninguno"}) | avisos: ${metaWarnings || "ninguno"} | --list-formats: ${await listFormatsSummary(id, auth)}`);
   if (!isOwnChannelVideo(meta)) throw new YoutubeIngestError("YOUTUBE_NOT_OWN_CHANNEL", `canal ${String(meta?.channel_id || "?")}`);
   const seconds = Number(meta?.duration || 0);
   if (!(seconds >= MIN_SET_SECONDS)) throw new YoutubeIngestError("YOUTUBE_TOO_SHORT", `${Math.round(seconds)} s`);
