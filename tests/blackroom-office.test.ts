@@ -41,7 +41,7 @@ test("office entry points: top-bar button and department click", () => {
   const scene = readFileSync("client/src/components/agents-world-office/office-scene.ts", "utf8");
   assert.match(scene, /departmentId === "blackroom"/);
   const office = readFileSync("client/src/components/blackroom-office.tsx", "utf8");
-  for (const id of ["clips-start", "clips-pause", "bridge-start", "bridge-pause", "ScheduleEditor", "/social-hub", "clips-next-run"]) assert.ok(office.includes(id), id);
+  for (const id of ["testId=\"clips\"", "testId=\"bridge\"", "ControlRow", "ScheduleEditor", "/social-hub", "clips-next-run"]) assert.ok(office.includes(id), id);
 });
 
 test("Black Room controls show one action, a status chip and the disabled reason", async () => {
