@@ -1,7 +1,11 @@
 name: Black Room cloud clips
 
-# Daily: Drive "Black Room - Sets para clips" -> drops -> 15/30/60 s vertical clips -> Social Hub (Facebook Black Room).
-# TikTok keeps going through Metricool until the TikTok app is approved. $0 AI. See script/blackroom-cloud-clips.ts.
+# Daily: newest long set on Black Room's own YouTube channel (@blackroom_us) -> working copy in Drive -> drops ->
+# 15/30/60 s vertical clips -> Social Hub on every connected Black Room network (Facebook, Instagram, TikTok, YouTube
+# Shorts) -> working copy trashed once the clips are out. Falls back to the sets already in Drive if YouTube blocks
+# the runner. $0 AI. See script/blackroom-cloud-clips.ts.
+# Optional: secret BLACKROOM_YTDLP_COOKIES_B64 (base64 cookies.txt of the channel owner) if YouTube blocks the runner;
+# variables BLACKROOM_CLOUD_CAP_FACEBOOK / _INSTAGRAM / _TIKTOK / _YOUTUBE (clips per day, 0 = off).
 # Off by default. Enable: repository variable BLACKROOM_CLOUD_CLIPS_ENABLED = 'true'.
 # Needs repository secret SOCIAL_HUB_AGENT_TOKEN (same value as the Replit secret).
 on:
@@ -33,10 +37,19 @@ jobs:
           node-version: 20
           cache: npm
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-      - run: npm ci --no-audit --no-fund
+      # Own-channel downloads only. A failed install is not fatal: the script records YTDLP_MISSING and uses Drive.
+      - run: pipx install "yt-dlp[default]" || python3 -m pip install --user --break-system-packages -U "yt-dlp[default]" || true
+      - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - run: npx tsx script/blackroom-cloud-clips.ts
         env:
           SOCIAL_HUB_URL: ${{ vars.SOCIAL_HUB_URL || 'https://robplanner.replit.app' }}
           SOCIAL_HUB_AGENT_TOKEN: ${{ secrets.SOCIAL_HUB_AGENT_TOKEN }}
           BLACKROOM_CLOUD_POSTS_PER_DAY: ${{ vars.BLACKROOM_CLOUD_POSTS_PER_DAY || '4' }}
+          BLACKROOM_YTDLP_COOKIES_B64: ${{ secrets.BLACKROOM_YTDLP_COOKIES_B64 }}
+          BLACKROOM_CLOUD_YOUTUBE: ${{ vars.BLACKROOM_CLOUD_YOUTUBE || 'true' }}
+          BLACKROOM_CLOUD_CAP_FACEBOOK: ${{ vars.BLACKROOM_CLOUD_CAP_FACEBOOK }}
+          BLACKROOM_CLOUD_CAP_INSTAGRAM: ${{ vars.BLACKROOM_CLOUD_CAP_INSTAGRAM }}
+          BLACKROOM_CLOUD_CAP_TIKTOK: ${{ vars.BLACKROOM_CLOUD_CAP_TIKTOK }}
+          BLACKROOM_CLOUD_CAP_YOUTUBE: ${{ vars.BLACKROOM_CLOUD_CAP_YOUTUBE }}
+          BLACKROOM_CLOUD_TRASH_PROCESSED: ${{ vars.BLACKROOM_CLOUD_TRASH_PROCESSED || 'false' }}
           BLACKROOM_CLOUD_DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'true' || 'false' }}

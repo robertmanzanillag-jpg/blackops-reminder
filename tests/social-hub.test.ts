@@ -1,3 +1,4 @@
+import { classifyDriveSetsError, driveMediaUrl, withStreamErrorBody, DriveScopeInsufficientError, hasDriveReadScope, parseByteRange, setsFolderId, toSetVideo } from "../server/social-hub/drive-sets";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateSocialPost } from "@shared/social-hub";
@@ -185,4 +186,88 @@ test("agent API rejects missing or short tokens and accepts the configured one",
   const ok = await call("Bearer " + "a".repeat(40));
   assert.equal(ok.status, 200);
   assert.equal(ok.body.length, 1);
+});
+
+test("token endpoint 400 (bare Bad Request) is reported as drive_auth_failed", () => {
+  const e = Object.assign(new Error("Bad Request"), { status: 400, config: { url: "https://oauth2.googleapis.com/token" }, response: { status: 400, data: { error: "invalid_grant", error_description: "Token has been expired or revoked." } } });
+  const c = classifyDriveSetsError(e);
+  assert.equal(c.code, "drive_auth_failed");
+  assert.equal(c.status, 503);
+  assert.match(c.upstream!, /invalid_grant/);
+  assert.match(c.hint, /GOOGLE_DRIVE_REFRESH_TOKEN/);
+});
+test("missing connector and folder errors get specific codes", () => {
+  assert.equal(classifyDriveSetsError(new Error("Google Drive is not connected. Open /api/google-drive/auth")).code, "drive_not_connected");
+  assert.equal(classifyDriveSetsError(Object.assign(new Error("File not found: x"), { code: 404 })).code, "drive_folder_not_found");
+  assert.equal(classifyDriveSetsError(Object.assign(new Error("Insufficient"), { code: 403 })).code, "drive_permission_denied");
+  assert.equal(classifyDriveSetsError(Object.assign(new Error("Bad Request"), { code: 400 })).code, "drive_bad_request");
+  assert.equal(classifyDriveSetsError(new Error("ID de Drive inválido.")).status, 400);
+});
+
+test("drive sets: env folder overrides the default and ranges are parsed for 9 GB files", () => {
+  const prev = process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID;
+  process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID = " 1RyEEx3TguPkatHuf2TZtDEM1TOPqQ6f_ ";
+  assert.equal(setsFolderId(), "1RyEEx3TguPkatHuf2TZtDEM1TOPqQ6f_");
+  if (prev === undefined) delete process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID; else process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID = prev;
+  const size = 9_206_831_749;
+  assert.deepEqual(parseByteRange("bytes=8000000000-", size), { start: 8_000_000_000, end: size - 1 });
+  assert.deepEqual(parseByteRange("bytes=0-99", size), { start: 0, end: 99 });
+  assert.deepEqual(parseByteRange("bytes=-100", size), { start: size - 100, end: size - 1 });
+  assert.equal(parseByteRange(undefined, size), null);
+  assert.equal(parseByteRange("bytes=9999999999-", size), "invalid");
+});
+
+test("drive sets: drive.file-only token is reported as drive_scope_insufficient with re-auth hint", () => {
+  assert.equal(hasDriveReadScope(["https://www.googleapis.com/auth/drive.file"]), false);
+  assert.equal(hasDriveReadScope(["https://www.googleapis.com/auth/drive.readonly"]), true);
+  assert.equal(hasDriveReadScope(["https://www.googleapis.com/auth/drive"]), true);
+  assert.equal(hasDriveReadScope(null), true);
+  const c = classifyDriveSetsError(new DriveScopeInsufficientError(["https://www.googleapis.com/auth/drive.file"]));
+  assert.equal(c.code, "drive_scope_insufficient");
+  assert.match(c.hint, /\/api\/google-drive\/auth/);
+  const g = Object.assign(new Error("Request had insufficient authentication scopes."), { code: 403, response: { status: 403, data: { error: { errors: [{ reason: "insufficientPermissions" }] } } } });
+  assert.equal(classifyDriveSetsError(g).code, "drive_scope_insufficient");
+});
+
+test("drive sets: shortcuts to videos resolve to their target; other files are skipped", () => {
+  assert.deepEqual(toSetVideo({ id: "s1", name: "SET.mp4", mimeType: "application/vnd.google-apps.shortcut", shortcutDetails: { targetId: "t1", targetMimeType: "video/mp4" } }),
+    { id: "t1", name: "SET.mp4", size: null, createdTime: null });
+  assert.equal(toSetVideo({ id: "s2", name: "doc", mimeType: "application/vnd.google-apps.shortcut", shortcutDetails: { targetId: "t2", targetMimeType: "application/pdf" } }), null);
+  assert.equal(toSetVideo({ id: "x", name: "a.mp4", mimeType: "video/mp4", size: "9600000000" })!.size, 9600000000);
+});
+
+test("driveMediaUrl targets googleapis with acknowledgeAbuse and rejects bad IDs", () => {
+  assert.equal(driveMediaUrl("1mJ6NKJHjYdB5KXDeV2F3nns-sbENK7sO"), "https://www.googleapis.com/drive/v3/files/1mJ6NKJHjYdB5KXDeV2F3nns-sbENK7sO?alt=media&acknowledgeAbuse=true&supportsAllDrives=true");
+  assert.throws(() => driveMediaUrl("../x?y"));
+});
+
+test("withStreamErrorBody reads a streamed Google error so the real reason is classified", async () => {
+  const { Readable } = await import("node:stream");
+  const body = JSON.stringify({ error: { code: 403, message: "This file has been identified as malware or spam", errors: [{ reason: "cannotDownloadAbusiveFile" }] } });
+  const e: any = Object.assign(new Error("Request failed with status code 403"), { status: 403, response: { status: 403, data: Readable.from([Buffer.from(body)]) } });
+  const out = await withStreamErrorBody(e);
+  const c = classifyDriveSetsError(out);
+  assert.match(c.upstream || "", /cannotDownloadAbusiveFile/);
+});
+
+// ---- Black Room agent working copies in Drive ----
+import { agentUploadMetadata, isAgentUpload, AGENT_UPLOAD_PROP, NotAgentUploadError } from "../server/social-hub/drive-sets";
+
+test("agent working copies are marked in Drive and manual sets are not", () => {
+  const meta = agentUploadMetadata("RYZIO - DJ Set / Black Room [yt-aaaaaaaaaa1]", "aaaaaaaaaa1");
+  assert.equal(meta.name, "RYZIO - DJ Set Black Room [yt-aaaaaaaaaa1].mp4");
+  assert.deepEqual(meta.parents, [setsFolderId()]);
+  assert.deepEqual(meta.appProperties, { [AGENT_UPLOAD_PROP]: "1", youtubeVideoId: "aaaaaaaaaa1" });
+  assert.throws(() => agentUploadMetadata("x", "not-a-video-id!"));
+  const agent = toSetVideo({ id: "a1", name: "x.mp4", mimeType: "video/mp4", appProperties: meta.appProperties })!;
+  assert.equal(agent.agentUploaded, true);
+  assert.equal(agent.youtubeVideoId, "aaaaaaaaaa1");
+  const manual = toSetVideo({ id: "m1", name: "SET RYZIO.mp4", mimeType: "video/mp4" })!;
+  assert.equal(manual.agentUploaded, undefined);
+  assert.equal(isAgentUpload({ appProperties: { other: "1" } }), false);
+  // A shortcut to a marked file is still a person's choice: never an agent upload.
+  assert.equal(toSetVideo({ id: "s1", name: "SET.mp4", mimeType: "application/vnd.google-apps.shortcut", appProperties: meta.appProperties, shortcutDetails: { targetId: "t1", targetMimeType: "video/mp4" } })!.agentUploaded, undefined);
+  const c = classifyDriveSetsError(new NotAgentUploadError());
+  assert.equal(c.status, 409);
+  assert.equal(c.code, "drive_not_agent_upload");
 });
