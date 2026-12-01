@@ -30,6 +30,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { BlackRoomOffice } from "@/components/blackroom-office";
 import { Button } from "@/components/ui/button";
 import { OfficeConnectionsPanel } from "@/components/office-connections-panel";
 import { OfficeVerificationPanel } from "@/components/office-verification-panel";
@@ -1086,6 +1087,8 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
   const [directMessage, setDirectMessage] = useState("");
   const [kongWingRequest, setKongWingRequest] = useState(0);
   const openKongOffice = () => setKongWingRequest(value => value + 1);
+  const [blackRoomOfficeOpen, setBlackRoomOfficeOpen] = useState(false);
+  const openBlackRoomOffice = () => setBlackRoomOfficeOpen(true);
   // Deep link from the central panel: /agents-office?agent=<officeAgentId> opens that agent in the 3D office.
   const deepLinkAgentId = useMemo(() => {
     if (typeof window === "undefined") return undefined;
@@ -1437,6 +1440,10 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
               <button type="button" data-testid="office-open-kong" onClick={openKongOffice} className="rounded-xl border border-lime-300/35 bg-lime-400/10 px-3 py-2 text-xs font-semibold text-lime-100">
                 Oficina KONG
               </button>
+              <button type="button" data-testid="office-open-blackroom" onClick={openBlackRoomOffice} className="rounded-xl border border-fuchsia-300/35 bg-fuchsia-400/10 px-3 py-2 text-xs font-semibold text-fuchsia-100">
+                Oficina Black Room
+              </button>
+              {blackRoomOfficeOpen && <BlackRoomOffice onClose={() => setBlackRoomOfficeOpen(false)} />}
               <div data-testid="office-kong-operations-slot">
                 <KongOperationsPanel />
               </div>
@@ -1488,6 +1495,7 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
           <AgentsOfficeWorld
               initialAgentId={deepLinkAgentId}
               onOpenKongOffice={openKongOffice}
+              onOpenBlackRoomOffice={openBlackRoomOffice}
               kongWingRequest={kongWingRequest}
               agents={agents}
               kongTeam={githubAppTeams.find((team) => team.app === "Kong")?.agents ?? []}
