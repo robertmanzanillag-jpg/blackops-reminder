@@ -1,16 +1,24 @@
 // Black Room cloud clip agent (GitHub Actions, $0 AI).
-// Drive "Black Room - Sets para clips" -> find the drops -> render vertical 15/30/60 s clips with ffmpeg ->
-// upload to the Social Hub and schedule them on Facebook (Black Room). TikTok stays on Metricool until the app is approved.
-// Rules: 3-5 clips per day, the same DJ never within 15 days, several clips per set on different days
-// (16 days apart). Master sets stay in Drive: a processed set is only marked in the hub state.
-// Drive trash (recoverable 30 days) happens only with BLACKROOM_CLOUD_TRASH_PROCESSED=true.
+// 1) Take the newest long DJ set from Black Room's OWN YouTube channel (@blackroom_us, never third-party videos),
+// 2) put a working copy in the Drive sets folder, 3) find the drops and render vertical 15/30/60 s clips with ffmpeg,
+// 4) schedule them in the Social Hub on every connected Black Room network (Facebook, Instagram, TikTok, YouTube Shorts),
+// 5) once the clips are out, trash the working copy the agent uploaded.
+// If YouTube blocks the runner, a reason code is recorded and the run falls back to sets already in Drive.
+// Rules: 3-5 clips per day, per-network daily caps, the same DJ never within 15 days, a set (YouTube video id or
+// Drive file) is never clipped twice, several clips per set on different days (16 days apart).
+// Sets Robert uploaded by hand stay in Drive unless BLACKROOM_CLOUD_TRASH_PROCESSED=true (trash is recoverable 30 days).
 import { execFile } from "node:child_process";
-import { appendFile, open, mkdtemp, readFile, rm, stat, statfs } from "node:fs/promises";
+import { appendFile, open, mkdtemp, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { buildBlackRoomRenderArgs, parseBlackRoomEnergySamples, type BlackRoomEnergySample } from "../server/blackroom-deterministic-editor";
 import { zonedToIso } from "../server/social-hub/metricool-calendar";
+import {
+  BLACKROOM_YT_CHANNEL_ID, BLACKROOM_YT_HANDLE, CLIP_NETWORKS, MIN_SET_SECONDS, blackRoomAccounts, blackRoomFeedUrls, classifyYtDlpFailure, clipTargets,
+  isOwnChannelVideo, isRunnerBlock, missingNetworks, networkCaps, parseYoutubeFeed, selectYoutubeCandidates, youtubeWatchUrl, ytDlpDownloadArgs, ytDlpMetaArgs,
+  type ClipNetwork, type HubAccount, type YoutubeFeedVideo, type YoutubeLedgerEntry, type YoutubeReason,
+} from "../server/social-hub/blackroom-ingest";
 
 const execRun = promisify(execFile);
 /** Strips bearer tokens from text (execFile's "Command failed: …" message echoes every arg, including -headers). */
@@ -36,10 +44,42 @@ export const SLOT_HOURS = ["12:00", "15:00", "18:00", "21:00", "10:00"];
 // Mostly 20-60 s; one 15 s learning test per set.
 export const DURATIONS = [30, 60, 15, 45];
 
-export interface ClipRecord { postId: string; publishAt: string; day: string; duration: number; offset: number }
-export interface SetRecord { name: string; dj: string; processedAt: string; clips: ClipRecord[]; trashedAt?: string; completedAt?: string }
-/** `fails` counts real per-set failures. Legacy `failures` also counted Drive quota errors, so it is no longer read. */
-export interface CloudState { sets: Record<string, SetRecord>; failures: Record<string, number>; fails?: Record<string, number> }
+/** `networks` = where the clip was scheduled. Records from before multi-network publishing went to Facebook only. */
+export interface ClipRecord { postId: string; publishAt: string; day: string; duration: number; offset: number; networks?: string[] }
+/**
+ * Keyed in CloudState.sets by Drive file id (sets found in Drive) or `yt:<videoId>` (sets taken from YouTube).
+ * `driveId` + `agentUploaded` = the working copy the agent itself put in Drive, the only kind it trashes on its own.
+ */
+export interface SetRecord { name: string; dj: string; processedAt: string; clips: ClipRecord[]; trashedAt?: string; completedAt?: string; youtubeId?: string; driveId?: string; agentUploaded?: boolean }
+/**
+ * `fails` counts real per-set failures. Legacy `failures` also counted Drive quota errors, so it is no longer read.
+ * `youtube` = every YouTube video id already clipped (never re-clipped), `lastYoutube` = last ingestion outcome.
+ */
+export interface CloudState {
+  sets: Record<string, SetRecord>; failures: Record<string, number>; fails?: Record<string, number>;
+  youtube?: Record<string, YoutubeLedgerEntry>;
+  lastYoutube?: { at: string; reason: YoutubeReason | "OK" | "NO_NEW_VIDEOS"; detail?: string };
+}
+export const ytKey = (videoId: string) => `yt:${videoId}`;
+export const clipNetworks = (c: ClipRecord): string[] => c.networks ?? ["facebook"];
+/** Clips already scheduled on `day`, per network. */
+export function networkUseOnDay(state: CloudState, day: string): Partial<Record<ClipNetwork, number>> {
+  const out: Partial<Record<ClipNetwork, number>> = {};
+  for (const s of Object.values(state.sets)) for (const c of s.clips) if (c.day === day) for (const n of clipNetworks(c)) out[n as ClipNetwork] = (out[n as ClipNetwork] || 0) + 1;
+  return out;
+}
+/** A set's clips are finished once none is still waiting: published everywhere, on some networks, or cancelled. */
+export const CLIP_DONE_STATUSES = ["published", "partially_published", "cancelled"];
+export type TrashDecision = "agent-copy" | "manual-master" | "keep";
+/**
+ * Which Drive file (if any) goes to the trash when a set is finished. The agent's own working copy always goes;
+ * a set Robert uploaded by hand only with BLACKROOM_CLOUD_TRASH_PROCESSED=true.
+ */
+export function trashDecision(key: string, rec: Pick<SetRecord, "driveId" | "agentUploaded" | "youtubeId">, trashManual: boolean): { decision: TrashDecision; driveId: string | null } {
+  if (rec.agentUploaded && rec.driveId) return { decision: "agent-copy", driveId: rec.driveId };
+  if (rec.youtubeId || key.startsWith("yt:")) return { decision: "keep", driveId: null };
+  return trashManual ? { decision: "manual-master", driveId: key } : { decision: "keep", driveId: null };
+}
 
 /**
  * DJ name from a Drive filename: "SET BLACKROOM RADIO RYZIO.mp4" -> "Ryzio", "SET HANNAH BR RADIO X YOUTH.mp4" -> "Hannah",
@@ -53,6 +93,11 @@ export function parseSetDj(filename: string): string {
     .split(" ")
     .filter((w) => w && !/^(?:sets?|editado|edit|br|blackroom|radio|youth|at|final|v?\d+)$/i.test(w));
   return words.map((w) => w.charAt(0).toLocaleUpperCase("es") + w.slice(1).toLocaleLowerCase("es")).join(" ").slice(0, 80);
+}
+/** DJ name from a YouTube title: "RYZIO - DJ Set at Black Room Radio | Miami" -> "Ryzio"; "Black Room Radio 012 - Ryzio" -> "Ryzio". */
+export function youtubeDj(title: string): string {
+  const parts = String(title || "").split(/\s+[-–—|]\s+|\s+DJ\s+Set\b/i).map((p) => parseSetDj(p)).filter(Boolean);
+  return parts[0] || parseSetDj(title);
 }
 /** Drive's per-file/per-user daily download quota: nothing to fix, retry tomorrow. */
 export const isDownloadQuotaError = (message: string) => /downloadQuotaExceeded/i.test(String(message || ""));
@@ -166,6 +211,8 @@ export function isRetryableDrive(status: number, reason: string): boolean {
 }
 export const backoffMs = (attempt: number) => Math.min(120_000, 2_000 * 2 ** attempt) + Math.floor(Math.random() * 1000);
 export const CHUNK_BYTES = 256 * 1024 * 1024;
+/** Drive resumable chunks must be multiples of 256 KiB. */
+export const UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024;
 /** Byte ranges for a resumable chunked download, starting at `from`. */
 export function chunkRanges(size: number, from = 0, chunk = CHUNK_BYTES): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -212,6 +259,68 @@ async function downloadSet(id: string, dest: string, sizeHint: number | null): P
   return written;
 }
 
+/** Uploads the downloaded set to the Drive sets folder through a hub-issued resumable session. Returns the Drive file id. */
+async function uploadSetToDrive(file: string, name: string, youtubeVideoId: string): Promise<string> {
+  const size = (await stat(file)).size;
+  const session: any = await json("/social-hub-agent/drive/sets/upload-session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, size, youtubeVideoId }) });
+  if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\//.test(String(session?.uploadUrl || ""))) throw new Error("El hub no devolvió una sesión de subida de Drive.");
+  const fh = await open(file, "r");
+  try {
+    for (const [a, b] of chunkRanges(size, 0, UPLOAD_CHUNK_BYTES)) {
+      const buf = Buffer.alloc(b - a + 1);
+      await fh.read(buf, 0, buf.length, a);
+      for (let attempt = 0; ; attempt++) {
+        let r: Response | null = null;
+        try { r = await fetch(session.uploadUrl, { method: "PUT", headers: { "content-range": `bytes ${a}-${b}/${size}` }, body: buf, signal: AbortSignal.timeout(15 * 60_000) }); }
+        catch (e: any) { console.warn(`  corte de red subiendo a Drive: ${String(e?.message || e).slice(0, 120)}`); }
+        if (r && (r.status === 200 || r.status === 201)) { const done: any = await r.json().catch(() => null); if (done?.id) return String(done.id); throw new Error("Drive terminó la subida sin devolver el id."); }
+        if (r && r.status === 308) break;
+        const why = r ? driveErrorReason(r.status, await r.text().catch(() => "")) : "sin respuesta";
+        if ((r && !isRetryableDrive(r.status, why)) || attempt >= 5) throw new Error(`Drive rechazó la subida (bytes ${a}-${b}): ${why}`);
+        await sleep(backoffMs(attempt));
+      }
+    }
+  } finally { await fh.close(); }
+  throw new Error("La subida a Drive terminó sin confirmación.");
+}
+
+/** Recent videos of Black Room's own channel, from the public RSS feed (no key needed; entries of other channels are dropped). */
+async function listChannelVideos(): Promise<YoutubeFeedVideo[]> {
+  let lastErr = "";
+  for (const url of blackRoomFeedUrls()) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) { lastErr = `HTTP ${r.status}`; continue; }
+      const videos = parseYoutubeFeed(await r.text());
+      if (videos.length) return videos;
+      lastErr = "feed sin videos del canal";
+    } catch (e: any) { lastErr = String(e?.message || e).slice(0, 160); }
+  }
+  throw new Error(lastErr || "feed no disponible");
+}
+/** Optional Netscape cookie file for yt-dlp (base64 in BLACKROOM_YTDLP_COOKIES_B64), only needed if YouTube blocks the runner. Never logged. */
+async function ytDlpAuthArgs(dir: string): Promise<string[]> {
+  const b64 = (process.env.BLACKROOM_YTDLP_COOKIES_B64 || "").trim();
+  if (!b64) return [];
+  const file = path.join(dir, "yt-cookies.txt");
+  await writeFile(file, Buffer.from(b64, "base64"), { mode: 0o600 });
+  return ["--cookies", file];
+}
+class YoutubeIngestError extends Error { constructor(public reason: YoutubeReason, detail: string) { super(`${reason}: ${detail}`); } }
+/** Verifies the video belongs to Black Room's channel and is a long set, then downloads it to `file`. */
+async function downloadYoutubeSet(id: string, file: string, dir: string): Promise<{ title: string; duration: number }> {
+  const auth = await ytDlpAuthArgs(dir);
+  let meta: any;
+  try { meta = JSON.parse((await run("yt-dlp", [...auth, ...ytDlpMetaArgs(id)], { maxBuffer: 64_000_000 })).stdout); }
+  catch (e: any) { const text = `${e?.message || e} ${e?.stderr || ""}`; throw new YoutubeIngestError(classifyYtDlpFailure(text), text.replace(/\s+/g, " ").slice(-300)); }
+  if (!isOwnChannelVideo(meta)) throw new YoutubeIngestError("YOUTUBE_NOT_OWN_CHANNEL", `canal ${String(meta?.channel_id || "?")}`);
+  const seconds = Number(meta?.duration || 0);
+  if (!(seconds >= MIN_SET_SECONDS)) throw new YoutubeIngestError("YOUTUBE_TOO_SHORT", `${Math.round(seconds)} s`);
+  try { await run("yt-dlp", [...auth, ...ytDlpDownloadArgs(id, file)], { maxBuffer: 64_000_000, timeout: 50 * 60_000 }); }
+  catch (e: any) { const text = `${e?.message || e} ${e?.stderr || ""}`; throw new YoutubeIngestError(classifyYtDlpFailure(text), text.replace(/\s+/g, " ").slice(-300)); }
+  return { title: String(meta?.title || ""), duration: seconds };
+}
+
 async function energy(file: string): Promise<BlackRoomEnergySample[]> {
   const { stdout, stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", "-i", file, "-vn", "-af",
     "aresample=8000,asetnsamples=n=8000,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"],
@@ -223,59 +332,132 @@ async function duration(file: string) {
   return Number(stdout.trim());
 }
 
+interface Candidate { key: string; name: string; dj: string; size?: number | null; youtubeId?: string }
+const note = (msg: string) => process.env.GITHUB_STEP_SUMMARY ? appendFile(process.env.GITHUB_STEP_SUMMARY, `${msg}\n\n`).catch(() => undefined) : Promise.resolve();
+
 async function main() {
   if (TOKEN.length < 32) throw new Error("Falta SOCIAL_HUB_AGENT_TOKEN.");
   const state: CloudState = (await json(`/social-hub-agent/state/${AGENT}`)) || { sets: {}, failures: {} };
-  state.sets ||= {}; state.failures ||= {}; state.fails ||= {};
+  state.sets ||= {}; state.failures ||= {}; state.fails ||= {}; state.youtube ||= {};
   // Older records stored the whole filename as the DJ; normalise so the 15-day rule compares real names.
-  for (const s of Object.values(state.sets)) s.dj = parseSetDj(s.name) || s.dj;
+  for (const [k, s] of Object.entries(state.sets)) s.dj = (k.startsWith("yt:") ? youtubeDj(s.name) : parseSetDj(s.name)) || s.dj;
   const posts: any[] = await json(`/social-hub-agent/posts?agent=${AGENT}`);
   const byId = new Map(posts.map((p) => [p.id, p]));
 
-  // 1) Sets whose clips are all published (or cancelled): clean the hub's clip copies. The master stays in Drive
-  //    (marked processed in the hub state) unless BLACKROOM_CLOUD_TRASH_PROCESSED=true.
+  // 1) Sets whose clips are all out (or cancelled): clean the hub's clip copies and trash the working copy the agent
+  //    uploaded to Drive. A set Robert uploaded by hand stays unless BLACKROOM_CLOUD_TRASH_PROCESSED=true.
   const TRASH = trashProcessedEnabled();
-  for (const [id, s] of Object.entries(state.sets)) {
+  for (const [key, s] of Object.entries(state.sets)) {
     if (s.trashedAt || s.completedAt || !s.clips.length) continue;
-    const done = s.clips.every((c) => ["published", "cancelled"].includes(byId.get(c.postId)?.status));
-    if (!done) continue;
-    console.log(TRASH ? `Set publicado completo, a la papelera de Drive: ${s.name}` : `Set publicado completo (el original se queda en Drive): ${s.name}`);
-    if (!DRY) {
-      if (TRASH) await api(`/social-hub-agent/drive/sets/${id}/trash`, { method: "POST" });
-      for (const c of s.clips) if (byId.get(c.postId)?.status === "published") await api("/social-hub-agent/media/cleanup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ postId: c.postId }) }).catch(() => undefined);
-      if (TRASH) s.trashedAt = new Date().toISOString(); else s.completedAt = new Date().toISOString();
-      await saveState(state);
+    if (!s.clips.every((c) => CLIP_DONE_STATUSES.includes(byId.get(c.postId)?.status))) continue;
+    const t = trashDecision(key, s, TRASH);
+    console.log(`Set publicado completo: ${s.name} -> ${t.decision === "agent-copy" ? "borro mi copia de trabajo de Drive" : t.decision === "manual-master" ? "a la papelera de Drive (BLACKROOM_CLOUD_TRASH_PROCESSED=true)" : "el original se queda en Drive"}`);
+    if (DRY) continue;
+    let trashed = false;
+    if (t.driveId) {
+      try { await api(`/social-hub-agent/drive/sets/${t.driveId}/trash${t.decision === "agent-copy" ? "?agentOnly=1" : ""}`, { method: "POST" }); trashed = true; }
+      catch (e: any) { console.warn(`::warning::DRIVE_TRASH_FAILED ${s.name}: ${String(e?.message || e).slice(0, 200)}. Reintento en la próxima corrida.`); continue; }
     }
+    for (const c of s.clips) if (byId.get(c.postId)?.status === "published") await api("/social-hub-agent/media/cleanup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ postId: c.postId }) }).catch(() => undefined);
+    if (trashed) s.trashedAt = new Date().toISOString(); else s.completedAt = new Date().toISOString();
+    await saveState(state);
   }
 
-  // 2) Fill the next days.
-  const accounts: any[] = await json("/social-hub-agent/accounts");
-  const fb = accounts.find((a) => a.network === "facebook" && /black\s*room/i.test(a.label || ""));
-  if (!fb) throw new Error("No hay cuenta de Facebook Black Room conectada en el Social Hub.");
-  const listRes = await api("/social-hub-agent/drive/sets");
-  const sets: Array<{ id: string; name: string; size: number | null }> = JSON.parse(await listRes.text());
-  console.log(`Drive: carpeta=${listRes.headers.get("x-drive-folder") || "(desconocida: el deploy es anterior a este cambio)"} cuenta=${listRes.headers.get("x-drive-account") || "?"}`);
-  const djOf = new Map(sets.map((s) => [s.id, parseSetDj(s.name)]));
-  for (const s of sets) if (!state.sets[s.id] && !djOf.get(s.id)) console.warn(`::warning::No pude sacar el nombre del DJ de "${s.name}"; no lo publico. Renombra el archivo en Drive.`);
-  const fresh = sets.filter((s) => !state.sets[s.id] && djOf.get(s.id) && (state.fails![s.id] || 0) < 2);
-  console.log(`${sets.length} sets en Drive, ${fresh.length} sin procesar. Cuenta FB: ${fb.label}`);
+  // 2) Networks: every Black Room account connected in the Social Hub.
+  const accounts: HubAccount[] = await json("/social-hub-agent/accounts");
+  const connected = blackRoomAccounts(accounts);
+  const on = CLIP_NETWORKS.filter((n) => connected[n]);
+  const off = missingNetworks(connected);
+  const caps = networkCaps();
+  const netLine = `Redes Black Room conectadas en el Social Hub: ${on.map((n) => `${n} (${connected[n]!.label || connected[n]!.accountId}, máx ${caps[n]}/día)`).join(", ") || "ninguna"}. Sin conectar: ${off.join(", ") || "ninguna"}.`;
+  console.log(netLine);
+  await note(netLine);
+  if (off.length) console.log(`::warning::NETWORKS_NOT_CONNECTED ${off.join(",")}: conéctalas en /social-hub para que los clips salgan también ahí.`);
+  if (!on.length) throw new Error("No hay ninguna cuenta de Black Room conectada en el Social Hub (facebook, instagram, tiktok, youtube).");
+
+  // 3) Sets already in Drive (fallback source). A Drive problem must not stop the YouTube path.
+  let sets: Array<{ id: string; name: string; size: number | null; createdTime?: string | null; agentUploaded?: boolean }> = [];
+  try {
+    const listRes = await api("/social-hub-agent/drive/sets");
+    sets = JSON.parse(await listRes.text());
+    console.log(`Drive: carpeta=${listRes.headers.get("x-drive-folder") || "(desconocida: el deploy es anterior a este cambio)"} cuenta=${listRes.headers.get("x-drive-account") || "?"}`);
+  } catch (e: any) { console.warn(`::warning::DRIVE_LIST_FAILED ${String(e?.message || e).slice(0, 240)}`); }
+  const agentCopies = new Set(Object.values(state.sets).map((s) => s.driveId).filter(Boolean) as string[]);
+  // Working copies left behind by a run that died after uploading: nobody references them, so they go to the trash.
+  for (const s of sets) if (s.agentUploaded && !agentCopies.has(s.id)) {
+    console.log(`Copia de trabajo huérfana en Drive: ${s.name}${DRY ? " (dry-run: no la toco)" : " -> papelera"}`);
+    if (!DRY) await api(`/social-hub-agent/drive/sets/${s.id}/trash?agentOnly=1`, { method: "POST" }).catch((e: any) => console.warn(`  no pude borrarla: ${String(e?.message || e).slice(0, 160)}`));
+  }
+  const manual = sets.filter((s) => !s.agentUploaded && !agentCopies.has(s.id));
+  const djOf = new Map(manual.map((s) => [s.id, parseSetDj(s.name)]));
+  for (const s of manual) if (!state.sets[s.id] && !djOf.get(s.id)) console.warn(`::warning::No pude sacar el nombre del DJ de "${s.name}"; no lo publico. Renombra el archivo en Drive.`);
+  const driveFresh: Candidate[] = manual.filter((s) => !state.sets[s.id] && djOf.get(s.id) && (state.fails![s.id] || 0) < 2).map((s) => ({ key: s.id, name: s.name, dj: djOf.get(s.id)!, size: s.size }));
+
+  // 4) New long videos on Black Room's own YouTube channel, skipping every id already clipped.
+  let ytFresh: Candidate[] = [];
+  let ytOutcome: { reason: YoutubeReason | "OK" | "NO_NEW_VIDEOS"; detail?: string } = { reason: "NO_NEW_VIDEOS" };
+  if (process.env.BLACKROOM_CLOUD_YOUTUBE !== "false") {
+    try {
+      const videos = await listChannelVideos();
+      // A set already in Drive by hand (or clipped from Drive before) is the same set: do not clip it again from YouTube.
+      const driveSets = [
+        ...manual.map((m) => ({ dj: djOf.get(m.id) || "", at: m.createdTime ?? null })),
+        ...Object.entries(state.sets).filter(([k]) => !k.startsWith("yt:")).map(([, r]) => ({ dj: r.dj, at: r.processedAt || null })),
+      ].filter((d) => d.dj);
+      const sel = selectYoutubeCandidates(videos, state.youtube!, youtubeDj, driveSets);
+      for (const sk of sel.skipped) console.log(`  YouTube ${sk.id} "${sk.title}": ${sk.reason}`);
+      ytFresh = sel.candidates.filter((v) => (state.fails![ytKey(v.id)] || 0) < 2).map((v) => ({ key: ytKey(v.id), name: v.title, dj: v.dj, youtubeId: v.id }));
+      console.log(`YouTube ${BLACKROOM_YT_HANDLE} (${BLACKROOM_YT_CHANNEL_ID}): ${videos.length} videos recientes, ${ytFresh.length} sin procesar.`);
+    } catch (e: any) {
+      ytOutcome = { reason: "YOUTUBE_FEED_UNAVAILABLE", detail: String(e?.message || e).slice(0, 200) };
+      console.warn(`::warning::YOUTUBE_FEED_UNAVAILABLE ${ytOutcome.detail}. Sigo con los sets que ya están en Drive.`);
+    }
+  }
+  const queue: Candidate[] = [...ytFresh, ...driveFresh];
+  console.log(`${manual.length} sets en Drive, ${driveFresh.length} sin procesar; ${ytFresh.length} candidatos de YouTube.`);
 
   let processed = 0;
+  const maxSets = DRY ? 1 : MAX_SETS_PER_RUN; // a dry run renders one set, enough to prove the path
   const tally: RunTally = { attempted: 0, ok: 0, failed: 0, quota: false };
-  for (let i = 1; i <= DAYS_AHEAD && processed < MAX_SETS_PER_RUN && !tally.quota; i++) {
+  const drop = (c: Candidate) => { const k = queue.indexOf(c); if (k >= 0) queue.splice(k, 1); };
+  for (let i = 1; i <= DAYS_AHEAD && processed < maxSets && !tally.quota; i++) {
     const day = addDays(todayEt(), i);
-    while (clipsOnDay(state, day) < PER_DAY && processed < MAX_SETS_PER_RUN && !tally.quota) {
-      const pick = fresh.find((s) => !state.sets[s.id] && planSetDays(state, djOf.get(s.id)!, day));
-      if (!pick) { console.log(`${day}: no queda DJ disponible fuera de los 15 días; sube más sets a Drive.`); break; }
-      const dj = djOf.get(pick.id)!;
-      const days = planSetDays(state, dj, day)!;
+    while (clipsOnDay(state, day) < PER_DAY && processed < maxSets && !tally.quota) {
+      const pick = queue.find((c) => !state.sets[c.key] && planSetDays(state, c.dj, day));
+      if (!pick) { console.log(`${day}: no queda DJ disponible fuera de los 15 días; hace falta un set nuevo en YouTube o en Drive.`); break; }
+      const days = planSetDays(state, pick.dj, day)!;
       processed++; tally.attempted++;
       try {
-        state.sets[pick.id] = await processSet(pick, dj, days, fb, state);
+        const rec = await processSet(pick, days, connected, caps, state);
+        state.sets[pick.key] = rec;
+        if (pick.youtubeId) {
+          state.youtube![pick.youtubeId] = { title: pick.name, dj: pick.dj, processedAt: rec.processedAt, ...(rec.driveId ? { driveId: rec.driveId } : {}) };
+          ytOutcome = { reason: "OK", detail: pick.youtubeId };
+          state.lastYoutube = { at: new Date().toISOString(), ...ytOutcome };
+        }
         tally.ok++;
         await saveState(state);
       } catch (e: any) {
         const msg = String(e?.message || e);
+        drop(pick);
+        if (e instanceof YoutubeIngestError && e.reason !== "YOUTUBE_DOWNLOAD_FAILED") {
+          // Not a failed set: YouTube did not hand over the video. Record why and move on to the next source.
+          processed--; tally.attempted--;
+          ytOutcome = { reason: e.reason, detail: msg.slice(0, 300) };
+          state.lastYoutube = { at: new Date().toISOString(), ...ytOutcome };
+          if (isRunnerBlock(e.reason)) {
+            for (const c of queue.filter((q) => q.youtubeId)) drop(c);
+            console.warn(`::warning::${e.reason}: YouTube no dejó bajar "${pick.name}" desde el runner (${msg.slice(0, 200)}). Sigo con los sets que ya están en Drive.`);
+          } else if (e.reason === "YOUTUBE_TOO_SHORT" || e.reason === "YOUTUBE_NOT_OWN_CHANNEL") {
+            state.youtube![pick.youtubeId!] = { title: pick.name, dj: pick.dj, processedAt: new Date().toISOString(), skipped: e.reason };
+            console.log(`  YouTube ${pick.youtubeId} "${pick.name}": ${msg} (no se vuelve a intentar)`);
+          } else {
+            state.fails![pick.key] = (state.fails![pick.key] || 0) + 1;
+            console.warn(`  YouTube ${pick.youtubeId} "${pick.name}": ${msg}`);
+          }
+          await saveState(state);
+          continue;
+        }
         if (isDownloadQuotaError(msg)) {
           // Not the set's fault: do not count it against the set, and stop so the rest of the quota is not burned.
           tally.quota = true;
@@ -283,51 +465,73 @@ async function main() {
           break;
         }
         tally.failed++;
-        state.fails![pick.id] = (state.fails![pick.id] || 0) + 1;
+        state.fails![pick.key] = (state.fails![pick.key] || 0) + 1;
         console.error(`Falló ${pick.name}: ${msg}`);
         await saveState(state);
-        fresh.splice(fresh.indexOf(pick), 1);
       }
     }
   }
   const outcome = runOutcome(tally);
-  const line = `Black Room cloud clips: ${tally.ok} sets listos, ${tally.failed} fallidos de ${tally.attempted} intentados${tally.quota ? ", cuota de Drive agotada" : ""}.`;
+  const line = `Black Room cloud clips${DRY ? " (dry-run)" : ""}: ${tally.ok} sets listos, ${tally.failed} fallidos de ${tally.attempted} intentados${tally.quota ? ", cuota de Drive agotada" : ""}. YouTube: ${ytOutcome.reason}${ytOutcome.detail ? ` (${ytOutcome.detail})` : ""}.`;
   console.log(line);
   if (outcome.warning) console.log(`::${outcome.exitCode ? "error" : "warning"}::${outcome.warning}`);
-  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${line}\n\n${outcome.warning || "Sin avisos."}\n`).catch(() => undefined);
+  await note(`${line}\n\n${outcome.warning || "Sin avisos."}`);
   if (outcome.exitCode) process.exitCode = 1;
 }
 
-async function processSet(set: { id: string; name: string; size?: number | null }, dj: string, days: string[], fb: any, state: CloudState): Promise<SetRecord> {
+async function processSet(set: Candidate, days: string[], connected: ReturnType<typeof blackRoomAccounts>, caps: ReturnType<typeof networkCaps>, state: CloudState): Promise<SetRecord> {
+  const dj = set.dj;
   const dir = await mkdtemp(path.join(os.tmpdir(), "brset-"));
+  let driveId: string | undefined;
   try {
     const file = path.join(dir, "set.mp4");
-    console.log(`Descargando ${set.name} (${dj}) al disco del runner…`);
-    await downloadSet(set.id, file, set.size ?? null);
+    if (set.youtubeId) {
+      console.log(`Bajando de YouTube ${BLACKROOM_YT_HANDLE}: ${set.name} (${dj}) ${youtubeWatchUrl(set.youtubeId)}`);
+      const meta = await downloadYoutubeSet(set.youtubeId, file, dir);
+      console.log(`  bajado: ${Math.round(meta.duration / 60)} min, ${((await stat(file)).size / 2 ** 30).toFixed(2)} GB`);
+      if (DRY) console.log("  dry-run: no subo la copia de trabajo a Drive.");
+      else {
+        // The copy in Drive is a working copy; if Drive refuses it the clips are still cut from the runner disk.
+        try { driveId = await uploadSetToDrive(file, `${set.name} [yt-${set.youtubeId}].mp4`, set.youtubeId); console.log(`  copia de trabajo en Drive: ${driveId}`); }
+        catch (e: any) { console.warn(`::warning::DRIVE_UPLOAD_SKIPPED ${String(e?.message || e).slice(0, 240)}. Corto los clips desde el runner sin copia en Drive.`); }
+      }
+    } else {
+      console.log(`Descargando ${set.name} (${dj}) al disco del runner…`);
+      await downloadSet(set.key, file, set.size ?? null);
+    }
     const total = await duration(file);
     if (!(total > 0)) throw new Error("ffprobe no pudo leer la duración del set descargado.");
     const offsets = pickDrops(await energy(file), total, days.length);
     if (!offsets.length) throw new Error("No encontré drops en el audio.");
+    const setUrl = set.youtubeId ? youtubeWatchUrl(set.youtubeId) : undefined;
     const clips: ClipRecord[] = [];
     for (let k = 0; k < offsets.length; k++) {
+      const day = days[k];
+      const targets = clipTargets(connected, dj, networkUseOnDay(state, day), caps, setUrl);
+      if (!targets.length) { console.log(`  clip ${k + 1}: ${day} ya tiene el máximo en todas las redes; no lo corto.`); continue; }
       const dur = DURATIONS[k % DURATIONS.length];
       const out = path.join(dir, `clip-${k}.mp4`);
       await run("ffmpeg", buildBlackRoomRenderArgs(file, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), { maxBuffer: 64_000_000 });
       const bytes = (await stat(out)).size;
       if (bytes < 50_000) throw new Error(`Clip ${k + 1} vacío o roto (${bytes} bytes).`);
-      const day = days[k];
       const slot = SLOT_HOURS[clipsOnDay(state, day) % SLOT_HOURS.length];
       const publishAt = zonedToIso(`${day}T${slot}:00`, TZ);
-      console.log(`  clip ${k + 1}: ${dur}s desde ${offsets[k]}s -> ${publishAt} (${(bytes / 2 ** 20).toFixed(1)} MB)`);
-      if (DRY) { clips.push({ postId: `dry-${k}`, publishAt, day, duration: dur, offset: offsets[k] }); continue; }
+      const networks = targets.map((t) => t.network);
+      console.log(`  clip ${k + 1}: ${dur}s desde ${offsets[k]}s -> ${publishAt} en ${networks.join(", ")} (${(bytes / 2 ** 20).toFixed(1)} MB)`);
+      if (DRY) { clips.push({ postId: `dry-${k}`, publishAt, day, duration: dur, offset: offsets[k], networks }); continue; }
       const up = await json("/social-hub-agent/media", { method: "POST", headers: { "content-type": "video/mp4", "x-filename": encodeURIComponent(`${dj}-${k}.mp4`) }, body: await readFile(out) });
       const post = await json("/social-hub-agent/posts", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ agent: AGENT, brand: "blackroom", caption: `${dj} en Black Room 🔊\n#blackroom #dj #techno #housemusic`, mediaKind: "video", mediaUrls: [up.url], targets: [{ network: "facebook", accountId: fb.accountId }], publishAt }),
+        body: JSON.stringify({ agent: AGENT, brand: "blackroom", caption: `${dj} en Black Room 🔊\n#blackroom #dj #techno #housemusic`, mediaKind: "video", mediaUrls: [up.url], targets, publishAt }),
       });
-      clips.push({ postId: post.id, publishAt, day, duration: dur, offset: offsets[k] });
+      clips.push({ postId: post.id, publishAt, day, duration: dur, offset: offsets[k], networks });
     }
-    return { name: set.name, dj, processedAt: new Date().toISOString(), clips };
+    if (!clips.length) throw new Error("Ningún día tenía cupo en ninguna red para este set.");
+    return { name: set.name, dj, processedAt: new Date().toISOString(), clips, ...(set.youtubeId ? { youtubeId: set.youtubeId } : {}), ...(driveId ? { driveId, agentUploaded: true } : {}) };
+  } catch (e) {
+    // Do not leave a working copy behind for a set that produced nothing.
+    if (driveId && !DRY) await api(`/social-hub-agent/drive/sets/${driveId}/trash?agentOnly=1`, { method: "POST" }).catch(() => undefined);
+    throw e;
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 

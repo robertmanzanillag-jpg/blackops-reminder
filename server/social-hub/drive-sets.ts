@@ -8,7 +8,11 @@ export const DEFAULT_SETS_FOLDER_ID = "1O8IqLFcD5RKRuOlH9CSXOx839mdXcIaM";
 export const setsFolderId = () => (process.env.BLACKROOM_SETS_DRIVE_FOLDER_ID || DEFAULT_SETS_FOLDER_ID).trim();
 const ID = /^[A-Za-z0-9_-]{10,128}$/;
 
-export interface SetVideo { id: string; name: string; size: number | null; createdTime: string | null }
+export interface SetVideo { id: string; name: string; size: number | null; createdTime: string | null; agentUploaded?: boolean; youtubeVideoId?: string | null }
+
+/** appProperties mark for working copies the clip agent uploaded itself. Only these are trashed automatically. */
+export const AGENT_UPLOAD_PROP = "blackroomAgentUpload";
+export const isAgentUpload = (f: any): boolean => f?.appProperties?.[AGENT_UPLOAD_PROP] === "1";
 
 const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
 const READ_SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/drive.readonly"];
@@ -40,7 +44,9 @@ export function toSetVideo(f: any): SetVideo | null {
   const isVideo = String(f?.mimeType || "").startsWith("video/");
   const sc = f?.mimeType === SHORTCUT_MIME ? f.shortcutDetails : null;
   if (!isVideo && !(sc?.targetId && String(sc.targetMimeType || "").startsWith("video/"))) return null;
-  return { id: sc ? sc.targetId : f.id, name: f.name, size: f.size ? Number(f.size) : null, createdTime: f.createdTime ?? null };
+  const base: SetVideo = { id: sc ? sc.targetId : f.id, name: f.name, size: f.size ? Number(f.size) : null, createdTime: f.createdTime ?? null };
+  // A shortcut never counts as an agent upload: its target was put there by a person.
+  return !sc && isAgentUpload(f) ? { ...base, agentUploaded: true, youtubeVideoId: String(f.appProperties?.youtubeVideoId || "") || null } : base;
 }
 
 async function drive() { return getDriveClient(getSystemUserId()); }
@@ -52,7 +58,7 @@ export async function listSetVideos(): Promise<SetVideo[]> {
   do {
     const r = await d.files.list({
       q: `'${setsFolderId()}' in parents and trashed = false and (mimeType contains 'video/' or mimeType = '${SHORTCUT_MIME}')`,
-      fields: "nextPageToken, files(id, name, size, createdTime, mimeType, shortcutDetails(targetId, targetMimeType))", pageSize: 200, pageToken,
+      fields: "nextPageToken, files(id, name, size, createdTime, mimeType, appProperties, shortcutDetails(targetId, targetMimeType))", pageSize: 200, pageToken,
       supportsAllDrives: true, includeItemsFromAllDrives: true,
     });
     for (const f of r.data.files ?? []) { const v = toSetVideo(f); if (v && !out.some((o) => o.id === v.id)) out.push(v); }
@@ -67,7 +73,7 @@ export async function listSetVideos(): Promise<SetVideo[]> {
 
 async function assertInFolder(d: any, id: string) {
   if (!ID.test(id)) throw new Error("ID de Drive inválido.");
-  const m = await d.files.get({ fileId: id, fields: "id, name, size, mimeType, parents, trashed", supportsAllDrives: true });
+  const m = await d.files.get({ fileId: id, fields: "id, name, size, mimeType, parents, trashed, appProperties", supportsAllDrives: true });
   if (!String(m.data.mimeType || "").startsWith("video/")) throw new Error("El archivo no está en la carpeta de sets.");
   if (!(m.data.parents ?? []).includes(setsFolderId())) {
     // A shortcut in the folder may point at a video stored elsewhere.
@@ -161,12 +167,58 @@ export async function directSetAccess(id: string): Promise<DirectSetAccess> {
   return { id, url: driveMediaUrl(id), accessToken: token, expiresAt: exp ? new Date(exp).toISOString() : null, size: meta.size ? Number(meta.size) : null };
 }
 
-/** Moves the set to Drive trash (recoverable for 30 days). */
-export async function trashSetVideo(id: string): Promise<{ id: string; trashed: true }> {
+export class NotAgentUploadError extends Error {
+  constructor() { super("El archivo no lo subió el agente (sin marca blackroomAgentUpload); no se manda a la papelera."); }
+}
+
+/**
+ * Moves the set to Drive trash (recoverable for 30 days). With agentOnly, refuses any file the clip agent
+ * did not upload itself, so Robert's manually uploaded masters can't be trashed by the automatic cleanup.
+ */
+export async function trashSetVideo(id: string, opts: { agentOnly?: boolean } = {}): Promise<{ id: string; trashed: true }> {
   const d: any = await drive();
-  await assertInFolder(d, id);
+  const meta = await assertInFolder(d, id);
+  if (opts.agentOnly && (!isAgentUpload(meta) || !(meta.parents ?? []).includes(setsFolderId()))) throw new NotAgentUploadError();
   await d.files.update({ fileId: id, requestBody: { trashed: true }, supportsAllDrives: true });
   return { id, trashed: true };
+}
+
+const YT_ID = /^[A-Za-z0-9_-]{11}$/;
+export const UPLOAD_MAX_BYTES = 20 * 2 ** 30;
+/** Drive metadata for an agent working copy: lives in the sets folder and carries the agent mark + source video id. */
+export function agentUploadMetadata(name: string, youtubeVideoId: string) {
+  if (!YT_ID.test(youtubeVideoId)) throw new Error("ID de YouTube inválido.");
+  const clean = String(name || "").replace(/[\\/\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150) || `set-${youtubeVideoId}`;
+  return { name: /\.mp4$/i.test(clean) ? clean : `${clean}.mp4`, parents: [setsFolderId()], mimeType: "video/mp4", appProperties: { [AGENT_UPLOAD_PROP]: "1", youtubeVideoId } };
+}
+
+export interface UploadSession { uploadUrl: string; name: string; folderId: string }
+/**
+ * Opens a Drive resumable upload session for a set the agent downloaded from Black Room's own YouTube channel.
+ * The runner PUTs the bytes straight to the returned googleapis.com session URL (no gigabytes through Replit,
+ * no Google token leaves the server). The session can only create this one file in the sets folder.
+ */
+export async function createSetUploadSession(input: { name: string; size: number; youtubeVideoId: string }, fetchImpl: typeof fetch = fetch): Promise<UploadSession> {
+  const size = Number(input.size);
+  if (!Number.isFinite(size) || size <= 0 || size > UPLOAD_MAX_BYTES) throw new Error("Tamaño de set inválido.");
+  const metadata = agentUploadMetadata(input.name, String(input.youtubeVideoId || ""));
+  const d: any = await drive();
+  const auth = d?.context?._options?.auth;
+  if (!auth?.getAccessToken) throw new Error("Drive not configured: sin cliente OAuth para subir.");
+  const { token } = await auth.getAccessToken();
+  if (!token) throw new Error("Drive not connected: no se obtuvo access token.");
+  const r = await fetchImpl("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,size", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=UTF-8", "x-upload-content-type": "video/mp4", "x-upload-content-length": String(size) },
+    body: JSON.stringify(metadata),
+  });
+  const uploadUrl = r.headers.get("location") || "";
+  if (!r.ok || !/^https:\/\/www\.googleapis\.com\/upload\/drive\//.test(uploadUrl)) {
+    const text = await r.text().catch(() => "");
+    let data: any; try { data = JSON.parse(text); } catch { data = { error: { message: text.slice(0, 300) } }; }
+    throw Object.assign(new Error(`Drive no abrió la sesión de subida (HTTP ${r.status}).`), { status: r.status, response: { status: r.status, data } });
+  }
+  return { uploadUrl, name: metadata.name, folderId: setsFolderId() };
 }
 
 export interface DriveSetsError { status: number; code: string; error: string; hint: string; upstream?: string }
@@ -197,6 +249,7 @@ export function classifyDriveSetsError(e: any): DriveSetsError {
   if (status === 403) return { status: 503, code: "drive_permission_denied", error: msg, hint: "La cuenta conectada no tiene acceso a la carpeta de sets; compártela con esa cuenta.", upstream };
   if (status === 404 || /File not found/i.test(text)) return { status: 503, code: "drive_folder_not_found", error: msg, hint: "BLACKROOM_SETS_DRIVE_FOLDER_ID debe ser el ID al final de la URL de la carpeta (drive.google.com/drive/folders/<ID>).", upstream };
   if (status === 400 || /Bad Request|Invalid Value/i.test(text)) return { status: 502, code: "drive_bad_request", error: msg, hint: `Drive devolvió 400. Si upstream está vacío suele ser el refresh del token (ver drive_auth_failed): ${auth} Revisa también BLACKROOM_SETS_DRIVE_FOLDER_ID.`, upstream };
+  if (e instanceof NotAgentUploadError) return { status: 409, code: "drive_not_agent_upload", error: msg, hint: "Solo se mandan a la papelera las copias que subió el agente. Para los sets subidos a mano usa BLACKROOM_CLOUD_TRASH_PROCESSED=true.", upstream };
   if (/inválido|no está en la carpeta/i.test(msg)) return { status: 400, code: "drive_set_invalid", error: msg, hint: "Usa un ID listado por /social-hub-agent/drive/sets.", upstream };
   return { status: 502, code: "drive_error", error: msg, hint: "Error de Google Drive.", upstream };
 }

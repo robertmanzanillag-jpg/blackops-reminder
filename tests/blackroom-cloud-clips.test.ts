@@ -125,3 +125,126 @@ test("run outcome: all sets failing exits 1, download quota is a soft retry-tomo
   const quota = runOutcome({ attempted: 1, ok: 0, failed: 0, quota: true });
   assert.equal(quota.exitCode, 0); assert.match(quota.warning!, /downloadQuotaExceeded/);
 });
+
+// ---- YouTube ingestion, multi-network publishing, agent-copy trash ----
+import { youtubeDj, trashDecision, networkUseOnDay, clipNetworks, ytKey, CLIP_DONE_STATUSES, UPLOAD_CHUNK_BYTES } from "../script/blackroom-cloud-clips";
+import {
+  BLACKROOM_YT_CHANNEL_ID, blackRoomAccounts, blackRoomFeedUrls, classifyYtDlpFailure, clipCaption, clipTargets, isOwnChannelVideo, isRunnerBlock,
+  missingNetworks, networkCaps, parseYoutubeFeed, selectYoutubeCandidates, shortsTitle, ytDlpDownloadArgs, ytDlpMetaArgs,
+} from "../server/social-hub/blackroom-ingest";
+import { NETWORK_CAPABILITIES, validateSocialPost } from "../shared/social-hub";
+
+const entry = (id: string, title: string, channel = BLACKROOM_YT_CHANNEL_ID, published = "2026-11-20T18:00:00+00:00") =>
+  `<entry><id>yt:video:${id}</id><yt:videoId>${id}</yt:videoId><yt:channelId>${channel}</yt:channelId><title>${title}</title><published>${published}</published></entry>`;
+
+test("the feed is Black Room's own channel only; entries of any other channel are dropped", () => {
+  for (const u of blackRoomFeedUrls()) assert.match(u, /^https:\/\/www\.youtube\.com\/feeds\/videos\.xml\?(playlist_id=UULFi__qHBfHLlYg0fu86BUA8g|channel_id=UCi__qHBfHLlYg0fu86BUA8g)$/);
+  const xml = `<feed>${entry("aaaaaaaaaa1", "RYZIO - DJ Set at Black Room Radio &amp; Friends")}${entry("bbbbbbbbbb2", "Someone else", "UCX6OQ3DkcsbYNE6H8uQQuVA")}${entry("aaaaaaaaaa1", "dup")}${entry("bad id", "x")}</feed>`;
+  assert.deepEqual(parseYoutubeFeed(xml), [{ id: "aaaaaaaaaa1", title: "RYZIO - DJ Set at Black Room Radio & Friends", publishedAt: "2026-11-20T18:00:00+00:00" }]);
+  assert.equal(isOwnChannelVideo({ channel_id: BLACKROOM_YT_CHANNEL_ID }), true);
+  assert.equal(isOwnChannelVideo({ channel_id: "UCX6OQ3DkcsbYNE6H8uQQuVA" }), false);
+  assert.equal(isOwnChannelVideo(null), false);
+});
+
+test("youtubeDj reads the DJ from a channel title", () => {
+  assert.equal(youtubeDj("RYZIO - DJ Set at Black Room Radio | Miami"), "Ryzio");
+  assert.equal(youtubeDj("Black Room Radio 012 - Lucía Reina"), "Lucía Reina");
+  assert.equal(youtubeDj("HANNAH DJ Set at Black Room"), "Hannah");
+  assert.equal(youtubeDj("Black Room Radio"), "");
+});
+
+test("a YouTube set is never clipped twice and never duplicates a set already in Drive", () => {
+  const videos = [
+    { id: "aaaaaaaaaa1", title: "RYZIO - DJ Set", publishedAt: "2026-11-20T00:00:00Z" },
+    { id: "bbbbbbbbbb2", title: "HANNAH - DJ Set", publishedAt: "2026-11-21T00:00:00Z" },
+    { id: "cccccccccc3", title: "Black Room Radio", publishedAt: "2026-11-22T00:00:00Z" },
+    { id: "dddddddddd4", title: "MAU - DJ Set", publishedAt: "2026-11-23T00:00:00Z" },
+    { id: "eeeeeeeeee5", title: "HANNAH - DJ Set vol 2", publishedAt: "2027-03-01T00:00:00Z" },
+  ];
+  const ledger = { aaaaaaaaaa1: { title: "RYZIO - DJ Set", dj: "Ryzio", processedAt: "2026-11-21T00:00:00Z" } };
+  const { candidates, skipped } = selectYoutubeCandidates(videos, ledger, youtubeDj, [{ dj: "hannah", at: "2026-11-10T00:00:00Z" }]);
+  // Hannah's November upload is the set already in Drive; her March one is a new set.
+  assert.deepEqual(candidates.map((c) => [c.id, c.dj]), [["dddddddddd4", "Mau"], ["eeeeeeeeee5", "Hannah"]]);
+  assert.deepEqual(skipped.map((s) => s.reason), ["YOUTUBE_ALREADY_PROCESSED", "YOUTUBE_DUPLICATE_OF_DRIVE_SET", "YOUTUBE_DJ_UNKNOWN"]);
+  // Unknown dates are treated as the same set (never re-clip on doubt).
+  assert.equal(selectYoutubeCandidates([videos[4]], {}, youtubeDj, [{ dj: "Hannah", at: null }]).candidates.length, 0);
+  assert.equal(ytKey("dddddddddd4"), "yt:dddddddddd4");
+});
+
+test("a runner block gets its own reason code so the run falls back to Drive", () => {
+  assert.equal(classifyYtDlpFailure("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies"), "YOUTUBE_BLOCKED_RUNNER");
+  assert.equal(classifyYtDlpFailure("ERROR: unable to download video data: HTTP Error 403: Forbidden"), "YOUTUBE_BLOCKED_RUNNER");
+  assert.equal(classifyYtDlpFailure("spawn yt-dlp ENOENT"), "YTDLP_MISSING");
+  assert.equal(classifyYtDlpFailure("ERROR: [youtube] x: Private video. Sign in if you've been granted access"), "YOUTUBE_VIDEO_UNAVAILABLE");
+  assert.equal(classifyYtDlpFailure("ERROR: ffmpeg merge failed"), "YOUTUBE_DOWNLOAD_FAILED");
+  assert.equal(isRunnerBlock("YOUTUBE_BLOCKED_RUNNER"), true);
+  assert.equal(isRunnerBlock("YTDLP_MISSING"), true);
+  assert.equal(isRunnerBlock("YOUTUBE_VIDEO_UNAVAILABLE"), false);
+});
+
+test("yt-dlp only ever gets a watch URL built from a valid video id, capped at 1080p", () => {
+  const args = ytDlpDownloadArgs("aaaaaaaaaa1", "/tmp/set.mp4");
+  assert.equal(args.at(-1), "https://www.youtube.com/watch?v=aaaaaaaaaa1");
+  assert.ok(args.includes("--no-playlist") && args.includes("--ignore-config") && args.join(" ").includes("height<=1080"));
+  assert.ok(ytDlpMetaArgs("aaaaaaaaaa1").includes("--skip-download"));
+  assert.throws(() => ytDlpDownloadArgs("https://evil.example/x", "/tmp/o.mp4"));
+  assert.throws(() => ytDlpMetaArgs("--exec=rm"));
+});
+
+const ACCOUNTS = [
+  { network: "facebook", accountId: "1290355464151585", label: "Black Room" },
+  { network: "facebook", accountId: "1251688224688420", label: "Kong" },
+  { network: "instagram", accountId: "178414000000", label: "blackroom_us" },
+  { network: "tiktok", accountId: "kongnightlife", label: "@kongnightlife" },
+  { network: "youtube", accountId: "UCi__qHBfHLlYg0fu86BUA8g", label: "BLACKROOM" },
+  { network: "x", accountId: "blackroom", label: "Black Room" },
+];
+
+test("clips go to every connected Black Room network, never to another brand's account", () => {
+  const connected = blackRoomAccounts(ACCOUNTS);
+  assert.deepEqual(Object.keys(connected), ["facebook", "instagram", "youtube"]);
+  assert.equal(connected.facebook!.accountId, "1290355464151585");
+  assert.deepEqual(missingNetworks(connected), ["tiktok"]);
+  const targets = clipTargets(connected, "Ryzio", {}, networkCaps({}), "https://www.youtube.com/watch?v=aaaaaaaaaa1");
+  assert.deepEqual(targets.map((t) => t.network), ["facebook", "instagram", "youtube"]);
+  assert.equal(targets[2].options!.title, "Ryzio en Black Room #Shorts");
+  // The hub accepts the post as built (captions inside each network's limit, YouTube title present).
+  assert.deepEqual(validateSocialPost({ brand: "blackroom", caption: "x", mediaKind: "video", mediaUrls: ["https://h/social-hub-media/a.mp4"], targets, createdBy: "office:blackroom-cloud" }), []);
+  assert.deepEqual(blackRoomAccounts([]), {});
+});
+
+test("per-network daily caps and captions", () => {
+  const connected = blackRoomAccounts([...ACCOUNTS, { network: "tiktok", accountId: "blackroom.clipss", label: "clips" }]);
+  assert.deepEqual(networkCaps({}), { facebook: 4, instagram: 3, tiktok: 3, youtube: 3 });
+  const caps = networkCaps({ BLACKROOM_CLOUD_CAP_TIKTOK: "0", BLACKROOM_CLOUD_CAP_FACEBOOK: "2", BLACKROOM_CLOUD_CAP_YOUTUBE: "nope" });
+  assert.deepEqual(caps, { facebook: 2, instagram: 3, tiktok: 0, youtube: 3 });
+  assert.deepEqual(clipTargets(connected, "Mau", { facebook: 2, instagram: 2 }, caps).map((t) => t.network), ["instagram", "youtube"]);
+  assert.deepEqual(clipTargets(connected, "Mau", { facebook: 2, instagram: 3, youtube: 3 }, caps), []);
+  const long = "D".repeat(6000);
+  for (const n of ["facebook", "instagram", "tiktok", "youtube"] as const) {
+    assert.ok(clipCaption(n, long, "https://www.youtube.com/watch?v=aaaaaaaaaa1").length <= NETWORK_CAPABILITIES[n].maxCaptionChars, n);
+    assert.match(clipCaption(n, "Mau"), /Mau en Black Room/);
+  }
+  assert.match(clipCaption("youtube", "Mau"), /#Shorts/);
+  assert.match(clipCaption("tiktok", "Mau"), /#fyp/);
+  assert.ok(shortsTitle(long).length <= 100);
+});
+
+test("network use per day counts legacy Facebook-only clips", () => {
+  const s: CloudState = { failures: {}, sets: {
+    old: { name: "A", dj: "A", processedAt: "", clips: [{ postId: "1", publishAt: "", day: "2026-12-01", duration: 30, offset: 0 }] },
+    "yt:aaaaaaaaaa1": { name: "B", dj: "B", processedAt: "", clips: [{ postId: "2", publishAt: "", day: "2026-12-01", duration: 30, offset: 0, networks: ["facebook", "tiktok"] }] },
+  } };
+  assert.deepEqual(networkUseOnDay(s, "2026-12-01"), { facebook: 2, tiktok: 1 });
+  assert.deepEqual(clipNetworks(s.sets.old.clips[0]), ["facebook"]);
+  assert.ok(CLIP_DONE_STATUSES.includes("partially_published") && !CLIP_DONE_STATUSES.includes("failed"));
+  assert.equal(UPLOAD_CHUNK_BYTES % (256 * 1024), 0);
+});
+
+test("only the agent's own working copy is trashed; Robert's manual sets stay unless the flag is on", () => {
+  assert.deepEqual(trashDecision("yt:aaaaaaaaaa1", { youtubeId: "aaaaaaaaaa1", driveId: "driveCopy12345", agentUploaded: true }, false), { decision: "agent-copy", driveId: "driveCopy12345" });
+  // YouTube set whose Drive upload was skipped: nothing to trash, and the yt: key is never used as a Drive id.
+  assert.deepEqual(trashDecision("yt:aaaaaaaaaa1", { youtubeId: "aaaaaaaaaa1" }, true), { decision: "keep", driveId: null });
+  assert.deepEqual(trashDecision("manualDriveId123", {}, false), { decision: "keep", driveId: null });
+  assert.deepEqual(trashDecision("manualDriveId123", {}, true), { decision: "manual-master", driveId: "manualDriveId123" });
+});

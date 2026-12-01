@@ -249,3 +249,25 @@ test("withStreamErrorBody reads a streamed Google error so the real reason is cl
   const c = classifyDriveSetsError(out);
   assert.match(c.upstream || "", /cannotDownloadAbusiveFile/);
 });
+
+// ---- Black Room agent working copies in Drive ----
+import { agentUploadMetadata, isAgentUpload, AGENT_UPLOAD_PROP, NotAgentUploadError } from "../server/social-hub/drive-sets";
+
+test("agent working copies are marked in Drive and manual sets are not", () => {
+  const meta = agentUploadMetadata("RYZIO - DJ Set / Black Room [yt-aaaaaaaaaa1]", "aaaaaaaaaa1");
+  assert.equal(meta.name, "RYZIO - DJ Set Black Room [yt-aaaaaaaaaa1].mp4");
+  assert.deepEqual(meta.parents, [setsFolderId()]);
+  assert.deepEqual(meta.appProperties, { [AGENT_UPLOAD_PROP]: "1", youtubeVideoId: "aaaaaaaaaa1" });
+  assert.throws(() => agentUploadMetadata("x", "not-a-video-id!"));
+  const agent = toSetVideo({ id: "a1", name: "x.mp4", mimeType: "video/mp4", appProperties: meta.appProperties })!;
+  assert.equal(agent.agentUploaded, true);
+  assert.equal(agent.youtubeVideoId, "aaaaaaaaaa1");
+  const manual = toSetVideo({ id: "m1", name: "SET RYZIO.mp4", mimeType: "video/mp4" })!;
+  assert.equal(manual.agentUploaded, undefined);
+  assert.equal(isAgentUpload({ appProperties: { other: "1" } }), false);
+  // A shortcut to a marked file is still a person's choice: never an agent upload.
+  assert.equal(toSetVideo({ id: "s1", name: "SET.mp4", mimeType: "application/vnd.google-apps.shortcut", appProperties: meta.appProperties, shortcutDetails: { targetId: "t1", targetMimeType: "video/mp4" } })!.agentUploaded, undefined);
+  const c = classifyDriveSetsError(new NotAgentUploadError());
+  assert.equal(c.status, 409);
+  assert.equal(c.code, "drive_not_agent_upload");
+});
