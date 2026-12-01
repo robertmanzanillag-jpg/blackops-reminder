@@ -328,6 +328,10 @@ async function downloadYoutubeSet(id: string, file: string, dir: string): Promis
   catch (e: any) { throw await ytDlpError(e, id, auth); }
   if (metaWarnings) console.log(`  yt-dlp avisos: ${metaWarnings}`);
   // No channel id at all means yt-dlp did not get the video details (not that the video is someone else's): do not blacklist it.
+  if (!meta?.channel_id && classifyYtDlpFailure(metaWarnings) === "YOUTUBE_BLOCKED_RUNNER") {
+    const stale = /cookies are no longer valid/i.test(metaWarnings);
+    throw new YoutubeIngestError("YOUTUBE_BLOCKED_RUNNER", `${stale ? "las cookies de BLACKROOM_YTDLP_COOKIES_B64 ya no son válidas (YouTube las rotó): hay que exportarlas de nuevo desde una ventana privada y actualizar el secreto. " : ""}${metaWarnings.slice(-300)}`);
+  }
   if (!meta?.channel_id) throw new YoutubeIngestError("YOUTUBE_FORMAT_UNAVAILABLE", `yt-dlp no devolvió los datos del video (sin channel_id; duración ${String(meta?.duration ?? "?")}; ids: ${ytDlpFormatSummary(meta).ids || "ninguno"}) | avisos: ${metaWarnings || "ninguno"} | --list-formats: ${await listFormatsSummary(id, auth)}`);
   if (!isOwnChannelVideo(meta)) throw new YoutubeIngestError("YOUTUBE_NOT_OWN_CHANNEL", `canal ${String(meta?.channel_id || "?")}`);
   const seconds = Number(meta?.duration || 0);
