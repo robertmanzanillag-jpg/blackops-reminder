@@ -9,7 +9,7 @@ test("cloud clips never repeat a DJ within 15 days", () => {
   assert.equal(djsOnCooldown(s, "2026-12-10").has("mau"), true);
   assert.equal(djsOnCooldown(s, "2026-12-16").has("mau"), false);
   assert.equal(planSetDays(s, "MAU", "2026-12-05"), null);
-  assert.deepEqual(planSetDays(s, "Other", "2026-12-05"), ["2026-12-05", "2026-12-21", "2027-01-06"]);
+  assert.deepEqual(planSetDays(s, "Other", "2026-12-05"), ["2026-12-05", "2026-12-06", "2026-12-07"]);
 });
 
 test("cloud clips spread one set over different days", () => {
@@ -17,6 +17,13 @@ test("cloud clips spread one set over different days", () => {
   assert.equal(new Set(days).size, days.length);
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
   assert.equal(clipsOnDay(st("A", ["2026-12-01", "2026-12-01"]), "2026-12-01"), 2);
+});
+
+test("15-day rule is between sets of a DJ; a full day pushes the clip to the next day", () => {
+  const s = st("Mau", ["2026-12-02", "2026-12-02", "2026-12-02", "2026-12-02"]);
+  assert.deepEqual(planSetDays(s, "Other", "2026-12-02", 3, { days: [0, 1, 2, 3, 4, 5, 6], times: ["12:00", "15:00", "18:00", "21:00"] }), ["2026-12-03", "2026-12-04", "2026-12-05"]);
+  assert.equal(planSetDays(s, "Mau", "2026-12-16"), null);
+  assert.ok(planSetDays(s, "Mau", "2026-12-17"));
 });
 
 test("cloud clips pick distinct drops away from intro and end", () => {

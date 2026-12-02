@@ -40,7 +40,8 @@ const DRY = process.env.BLACKROOM_CLOUD_DRY_RUN === "true";
 /** Robert's 5-9 GB masters are never trashed unless this is explicitly "true". */
 export const trashProcessedEnabled = (env: Record<string, string | undefined> = process.env) => env.BLACKROOM_CLOUD_TRASH_PROCESSED === "true";
 export const COOLDOWN_DAYS = 15;
-export const SET_SPACING_DAYS = 16;
+/** A set's clips all land within this many days of its first day. */
+export const SET_WINDOW_DAYS = 10;
 export const SLOT_HOURS = ["12:00", "15:00", "18:00", "21:00", "10:00"];
 // Mostly 20-60 s; one 15 s learning test per set.
 export const DURATIONS = [30, 60, 15, 45];
@@ -153,10 +154,21 @@ export function djsOnCooldown(state: CloudState, day: string): Set<string> {
 }
 export const clipsOnDay = (state: CloudState, day: string) => Object.values(state.sets).reduce((n, s) => n + s.clips.filter((c) => c.day === day).length, 0);
 
-/** Days a new set's clips would land on, or null if the DJ would repeat inside the cooldown. */
+/**
+ * Days a new set's clips would land on, or null if the DJ would repeat inside the cooldown.
+ * The 15-day rule is between sets of the same DJ: one set's clips go on consecutive publishing days (one clip per
+ * day, only on days with a free slot in the office schedule), so other DJs' sets fill the rest of each day.
+ */
 export function planSetDays(state: CloudState, dj: string, firstDay: string, count = CLIPS_PER_SET, plan?: PublishPlan): string[] | null {
-  const days = Array.from({ length: count }, (_, i) => { const d = addDays(firstDay, i * SET_SPACING_DAYS); return plan ? rollToPublishDay(plan, d) : d; });
-  return days.every((d) => !djsOnCooldown(state, d).has(dj.toLowerCase())) ? days : null;
+  if (djsOnCooldown(state, firstDay).has(dj.toLowerCase())) return null;
+  const perDay = plan ? plan.times.length : PER_DAY;
+  const days: string[] = [];
+  for (let i = 0; i < SET_WINDOW_DAYS && days.length < count; i++) {
+    const d = addDays(firstDay, i);
+    if (plan && !isPublishDay(plan, d)) continue;
+    if (clipsOnDay(state, d) < perDay) days.push(d);
+  }
+  return days.length ? days : null;
 }
 
 /** Strongest distinct energy rises (drops), at least `gap` s apart, leaving room for the clip. */
