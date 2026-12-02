@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, parseSetDj, isDownloadQuotaError, runOutcome, trashProcessedEnabled, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, parseSetDj, isDownloadQuotaError, runOutcome, trashProcessedEnabled, adoptOrphanPosts, cloudRenderArgs, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -295,4 +295,18 @@ test("only the agent's own working copy is trashed; Robert's manual sets stay un
   assert.deepEqual(trashDecision("yt:aaaaaaaaaa1", { youtubeId: "aaaaaaaaaa1" }, true), { decision: "keep", driveId: null });
   assert.deepEqual(trashDecision("manualDriveId123", {}, false), { decision: "keep", driveId: null });
   assert.deepEqual(trashDecision("manualDriveId123", {}, true), { decision: "manual-master", driveId: "manualDriveId123" });
+});
+
+test("orphan hub posts count for the calendar and the DJ cooldown", () => {
+  const s: CloudState = { sets: {}, failures: {} };
+  const posts = [{ id: "p1", status: "scheduled", publishAt: "2026-12-02T17:00:00.000Z", caption: "DR.K en Black Room 🔊\n#blackroom", targets: [{ network: "facebook" }] }, { id: "p2", status: "cancelled", publishAt: "2026-12-02T17:00:00.000Z", caption: "X en Black Room" }];
+  assert.equal(adoptOrphanPosts(s, posts), 1);
+  assert.equal(clipsOnDay(s, "2026-12-02"), 1);
+  assert.equal(djsOnCooldown(s, "2026-12-10").has("dr.k"), true);
+  assert.equal(adoptOrphanPosts(s, posts), 0);
+});
+
+test("cloud clips render at 3 Mb/s so a 60 s clip fits the hub upload", () => {
+  const a = cloudRenderArgs(["-c:v", "libx264", "-b:v", "8M", "-maxrate", "8M", "-bufsize", "10M", "out.mp4"]);
+  assert.deepEqual(a, ["-c:v", "libx264", "-b:v", "3M", "-maxrate", "3M", "-bufsize", "6M", "out.mp4"]);
 });

@@ -42,6 +42,13 @@ export const trashProcessedEnabled = (env: Record<string, string | undefined> = 
 export const COOLDOWN_DAYS = 15;
 /** A set's clips all land within this many days of its first day. */
 export const SET_WINDOW_DAYS = 10;
+/** The hub's public edge answers 413 above ~32 MB (a 58 MB 60 s clip failed on 2026-12-02), so cloud clips stay small. */
+export const CLIP_MAX_BYTES = 30 * 2 ** 20;
+export const CLOUD_VIDEO_BITRATE = "3M";
+/** 3 Mb/s video + 128 kb/s audio: a 60 s vertical clip is ~23 MB. */
+export function cloudRenderArgs(args: string[], bitrate = CLOUD_VIDEO_BITRATE): string[] {
+  return args.map((a, i) => (args[i - 1] === "-b:v" || args[i - 1] === "-maxrate") ? bitrate : args[i - 1] === "-bufsize" ? "6M" : a);
+}
 export const SLOT_HOURS = ["12:00", "15:00", "18:00", "21:00", "10:00"];
 // Mostly 20-60 s; one 15 s learning test per set.
 export const DURATIONS = [30, 60, 15, 45];
@@ -169,6 +176,25 @@ export function planSetDays(state: CloudState, dj: string, firstDay: string, cou
     if (clipsOnDay(state, d) < perDay) days.push(d);
   }
   return days.length ? days : null;
+}
+
+/**
+ * Posts this agent queued in the hub that no set record knows about (a set failed after some clips were already
+ * scheduled). They are adopted as `orphan:<postId>` records so the day's slots, network caps and the DJ's 15-day
+ * rule count them, and the set is not clipped again on top of them.
+ */
+export function adoptOrphanPosts(state: CloudState, posts: Array<{ id: string; status?: string; publishAt?: string; caption?: string; targets?: Array<{ network?: string }> }>, tz = TZ): number {
+  const known = new Set(Object.values(state.sets).flatMap((s) => s.clips.map((c) => c.postId)));
+  let n = 0;
+  for (const p of posts) {
+    if (!p?.id || known.has(p.id) || !p.publishAt || ["cancelled", "failed"].includes(String(p.status))) continue;
+    const dj = String(p.caption || "").split(" en Black Room")[0].trim();
+    if (!dj) continue;
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(p.publishAt));
+    state.sets[`orphan:${p.id}`] = { name: dj, dj, processedAt: new Date().toISOString(), clips: [{ postId: p.id, publishAt: p.publishAt, day, duration: 0, offset: 0, networks: (p.targets || []).map((t) => String(t.network)) }] };
+    n++;
+  }
+  return n;
 }
 
 /** Strongest distinct energy rises (drops), at least `gap` s apart, leaving room for the clip. */
@@ -406,9 +432,11 @@ async function main() {
   const state: CloudState = (await json(`/social-hub-agent/state/${AGENT}`)) || { sets: {}, failures: {} };
   state.sets ||= {}; state.failures ||= {}; state.fails ||= {}; state.youtube ||= {};
   // Older records stored the whole filename as the DJ; normalise so the 15-day rule compares real names.
-  for (const [k, s] of Object.entries(state.sets)) s.dj = (k.startsWith("yt:") ? youtubeDj(s.name) : parseSetDj(s.name)) || s.dj;
+  for (const [k, s] of Object.entries(state.sets)) if (!k.startsWith("orphan:")) s.dj = (k.startsWith("yt:") ? youtubeDj(s.name) : parseSetDj(s.name)) || s.dj;
   const posts: any[] = await json(`/social-hub-agent/posts?agent=${AGENT}`);
   const byId = new Map(posts.map((p) => [p.id, p]));
+  const adopted = adoptOrphanPosts(state, posts);
+  if (adopted) { console.warn(`::warning::ORPHAN_POSTS ${adopted} clips programados sin registro de set; los cuento en el calendario y la regla de 15 días.`); await saveState(state); }
 
   // 1) Sets whose clips are all out (or cancelled): clean the hub's clip copies and trash the working copy the agent
   //    uploaded to Drive. A set Robert uploaded by hand stays unless BLACKROOM_CLOUD_TRASH_PROCESSED=true.
@@ -573,6 +601,7 @@ async function processSet(set: Candidate, days: string[], connected: ReturnType<
   const dj = set.dj;
   const dir = await mkdtemp(path.join(os.tmpdir(), "brset-"));
   let driveId: string | undefined;
+  const clips: ClipRecord[] = [];
   try {
     const file = path.join(dir, "set.mp4");
     if (set.driveId) {
@@ -598,15 +627,15 @@ async function processSet(set: Candidate, days: string[], connected: ReturnType<
     const offsets = pickDrops(await energy(file), total, days.length);
     if (!offsets.length) throw new Error("No encontré drops en el audio.");
     const setUrl = set.youtubeId ? youtubeWatchUrl(set.youtubeId) : undefined;
-    const clips: ClipRecord[] = [];
     for (let k = 0; k < offsets.length; k++) {
       const day = days[k];
       const targets = clipTargets(connected, dj, networkUseOnDay(state, day), caps, setUrl);
       if (!targets.length) { console.log(`  clip ${k + 1}: ${day} ya tiene el máximo en todas las redes; no lo corto.`); continue; }
       const dur = DURATIONS[k % DURATIONS.length];
       const out = path.join(dir, `clip-${k}.mp4`);
-      await run("ffmpeg", buildBlackRoomRenderArgs(file, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264"), { maxBuffer: 64_000_000 });
+      await run("ffmpeg", cloudRenderArgs(buildBlackRoomRenderArgs(file, out, { format: "vertical", durationSeconds: dur }, offsets[k], "libx264")), { maxBuffer: 64_000_000 });
       const bytes = (await stat(out)).size;
+      if (bytes > CLIP_MAX_BYTES) throw new Error(`Clip ${k + 1} pesa ${(bytes / 2 ** 20).toFixed(1)} MB; el hub acepta hasta ${CLIP_MAX_BYTES / 2 ** 20} MB.`);
       if (bytes < 50_000) throw new Error(`Clip ${k + 1} vacío o roto (${bytes} bytes).`);
       const slot = plan.times[clipsOnDay(state, day) % plan.times.length];
       const publishAt = zonedToIso(`${day}T${slot}:00`, TZ);
@@ -623,6 +652,11 @@ async function processSet(set: Candidate, days: string[], connected: ReturnType<
     if (!clips.length) throw new Error("Ningún día tenía cupo en ninguna red para este set.");
     return { name: set.name, dj, processedAt: new Date().toISOString(), clips, ...(set.youtubeId ? { youtubeId: set.youtubeId } : {}), ...(driveId ? { driveId, agentUploaded: true } : {}) };
   } catch (e) {
+    // Some clips are already scheduled in the hub: keep them on record (no duplicates next run) and stop this set.
+    if (clips.length && !DRY) {
+      console.warn(`::warning::Set ${set.name}: ${clips.length} clips ya programados, el resto falló: ${String((e as any)?.message || e).slice(0, 200)}`);
+      return { name: set.name, dj, processedAt: new Date().toISOString(), clips, ...(set.youtubeId ? { youtubeId: set.youtubeId } : {}), ...(driveId ? { driveId, agentUploaded: true } : {}) };
+    }
     // Do not leave a working copy behind for a set that produced nothing.
     // A Mac bridge copy stays for the next run (two failures at most, then Robert sees it in the office).
     if (driveId && !set.driveId && !DRY) await api(`/social-hub-agent/drive/sets/${driveId}/trash?agentOnly=1`, { method: "POST" }).catch(() => undefined);
