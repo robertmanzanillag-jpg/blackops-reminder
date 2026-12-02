@@ -17,10 +17,15 @@ function fakeProvider() {
     async freeSlots() { return { provider: 'fake', slots: ['2026-12-01T10:00:00'] }; } } };
 }
 
-test('default provider is metricool and blackops-hub is not registered by default', () => {
+test('default provider stays metricool; blackops-hub only when selected', () => {
   assert.equal(resolveSocialPublishingProvider({}, undefined, { log: silent }).provider, metricoolPublishingProvider);
-  assert.deepEqual(Object.keys(SOCIAL_PUBLISHING_PROVIDERS), ['metricool']);
-  assert.equal(resolveSocialPublishingProvider({ SOCIAL_PUBLISHING_PROVIDER: 'blackops-hub' }, undefined, { log: silent }).provider, null);
+  assert.deepEqual(Object.keys(SOCIAL_PUBLISHING_PROVIDERS), ['metricool', 'blackops-hub']);
+  assert.equal(resolveSocialPublishingProvider({ SOCIAL_PUBLISHING_PROVIDER: 'blackops-hub' }, undefined, { log: silent }).provider, blackopsHubPublishingProvider);
+});
+
+test('blackops-hub keeps Metricool-only flows fail-closed', () => {
+  assert.throws(() => createPublishingClient({ token: 't', userId: 'u', env: { SOCIAL_PUBLISHING_PROVIDER: 'blackops-hub' } }, { log: silent }), /lacks:createClient/);
+  assert.throws(() => publishingCapability('callMetricoolMcp', { env: { SOCIAL_PUBLISHING_PROVIDER: 'blackops-hub' }, log: silent }), /lacks:callMetricoolMcp/);
 });
 
 test('unknown provider fails closed: nothing posted, reason logged', async () => {
@@ -78,13 +83,20 @@ test('metricool adapter keeps the existing client and refuses cancel', async () 
   assert.equal(r.reason, 'destination_not_allowlisted');
 });
 
-test('blackops-hub template speaks the documented contract', async () => {
+test('blackops-hub adapter speaks the real hub agent API', async () => {
   const seen = [];
-  const fetcher = async (url, init) => { seen.push({ url: String(url), init }); return { ok: true, status: 200, json: async () => ({ status: 'scheduled', providerPostId: 'h1', publicUrl: null }) }; };
+  const post = { id: 'h1', status: 'published', publishAt: '2026-12-01T15:00:00.000Z', results: [{ network: 'tiktok', accountId: '6431685', status: 'published', url: 'https://tiktok.com/v/1', attempts: 1 }], totals: { views: 10 } };
+  const fetcher = async (url, init) => { seen.push({ url: String(url), init }); return { ok: true, status: 200, json: async () => post }; };
   const env = { BLACKOPS_HUB_URL: 'https://hub.example.com', SOCIAL_HUB_AGENT_TOKEN: 't'.repeat(40) };
   const r = await blackopsHubPublishingProvider.schedulePost(request(), { env, fetcher });
-  assert.equal(r.providerPostId, 'h1');
-  assert.equal(seen[0].url, 'https://hub.example.com/social-hub-agent/v1/publishing/posts');
-  assert.equal(seen[0].init.headers['idempotency-key'], 'clip-0001-tiktok');
+  assert.equal(r.providerPostId, 'h1'); assert.equal(r.publicUrl, 'https://tiktok.com/v/1'); assert.deepEqual(r.metrics, { views: 10 });
+  assert.equal(seen[0].url, 'https://hub.example.com/social-hub-agent/posts');
+  const body = JSON.parse(seen[0].init.body);
+  assert.equal(body.idempotencyKey, 'clip-0001-tiktok'); assert.equal(body.caption, 'Clip #fyp'); assert.equal(body.mediaKind, 'video');
+  assert.deepEqual(body.targets, [{ network: 'tiktok', accountId: '6431685' }]);
+  await blackopsHubPublishingProvider.getPublication({ providerPostId: 'h1', network: 'tiktok' }, { env, fetcher });
+  assert.equal(seen[1].url, 'https://hub.example.com/social-hub-agent/posts/h1?agent=social-publishing');
+  await blackopsHubPublishingProvider.cancel({ providerPostId: 'h1' }, { env, fetcher });
+  assert.equal(seen[2].url, 'https://hub.example.com/social-hub-agent/posts/h1/cancel');
   await assert.rejects(() => blackopsHubPublishingProvider.schedulePost(request(), { env: {}, fetcher }), /blackops_hub_not_configured/);
 });

@@ -188,6 +188,36 @@ test("agent API rejects missing or short tokens and accepts the configured one",
   assert.equal(ok.body.length, 1);
 });
 
+test("idempotencyKey never creates a second post for the same creator", () => {
+  const hub = new SocialHub({ store: memorySocialHubStore(), credentials: creds });
+  const a = hub.create({ ...base, createdBy: "office:clippers", idempotencyKey: "clip-1" });
+  const b = hub.create({ ...base, createdBy: "office:clippers", idempotencyKey: "clip-1" });
+  const c = hub.create({ ...base, createdBy: "office:other", idempotencyKey: "clip-1" });
+  assert.equal(a.id, b.id);
+  assert.notEqual(a.id, c.id);
+  assert.equal(hub.list().length, 2);
+});
+
+test("report joins latest metrics per target and totals them, newest first", () => {
+  const hub = new SocialHub({ store: memorySocialHubStore(), credentials: creds });
+  const old = hub.create({ ...base, createdBy: "robert", publishAt: "2026-01-01T00:00:00Z" });
+  const nu = hub.create({ ...base, createdBy: "robert", publishAt: "2026-02-01T00:00:00Z" });
+  const state = (hub as any).opts.store.load();
+  state.posts.find((p: any) => p.id === old.id).results[0].externalId = "ig1";
+  (hub as any).opts.store.save(state);
+  hub.recordMetrics([
+    { network: "instagram", accountId: "1", externalId: "ig1", capturedAt: "2026-01-02T00:00:00Z", views: 5, likes: 1 },
+    { network: "instagram", accountId: "1", externalId: "ig1", capturedAt: "2026-01-03T00:00:00Z", views: 50, likes: 4, comments: 1 },
+  ]);
+  const rows = hub.report({ from: "2025-12-01T00:00:00Z", to: "2026-03-01T00:00:00Z" });
+  assert.deepEqual(rows.map((r) => r.id), [nu.id, old.id]);
+  assert.equal(rows[1].results[0].metrics?.views, 50);
+  assert.equal(rows[1].totals.views, 50);
+  assert.equal(rows[1].totals.engagement, 4 + 2);
+  assert.equal(rows[0].totals.views, 0);
+  assert.equal(hub.report({ from: "2026-01-15T00:00:00Z" }).length, 1);
+});
+
 test("token endpoint 400 (bare Bad Request) is reported as drive_auth_failed", () => {
   const e = Object.assign(new Error("Bad Request"), { status: 400, config: { url: "https://oauth2.googleapis.com/token" }, response: { status: 400, data: { error: "invalid_grant", error_description: "Token has been expired or revoked." } } });
   const c = classifyDriveSetsError(e);

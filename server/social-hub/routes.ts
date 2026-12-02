@@ -14,6 +14,21 @@ import { BRIDGE_STATE_KEY, registerBlackRoomBridgeRoutes } from "./blackroom-bri
 
 let hub: SocialHub | undefined;
 
+const REPORT_MAX_DAYS = 400;
+/** Parses ?from&to&brand&status; defaults to the last 30 days + next 30 days. Rejects bad or huge ranges. */
+export function reportFilter(q: Record<string, unknown>, now = Date.now()) {
+  const from = q.from ? new Date(String(q.from)) : new Date(now - 30 * 86_400_000);
+  const to = q.to ? new Date(String(q.to)) : new Date(now + 30 * 86_400_000);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from || to.getTime() - from.getTime() > REPORT_MAX_DAYS * 86_400_000) {
+    throw new Error(`Rango de fechas inválido (máx. ${REPORT_MAX_DAYS} días).`);
+  }
+  return {
+    from: from.toISOString(), to: to.toISOString(),
+    brand: q.brand ? String(q.brand).slice(0, 60) : undefined,
+    status: q.status ? (String(q.status) as SocialPostStatus) : undefined,
+  };
+}
+
 export function getSocialHub(): SocialHub {
   return hub ||= new SocialHub({
     store: persistentSocialHubStore(),
@@ -64,6 +79,8 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
 
   app.get("/api/social-hub/networks", h(() => ({ capabilities: NETWORK_CAPABILITIES, accounts: listEnvAccounts(), publishingEnabled: process.env.SOCIAL_HUB_PUBLISHING_ENABLED === "true" })));
   app.get("/api/social-hub/posts", h((req) => getHub().list({ status: req.query.status as SocialPostStatus | undefined, brand: req.query.brand as string | undefined })));
+  // Metricool-style list: every post in the range with its latest metrics per network and totals.
+  app.get("/api/social-hub/posts/report", h((req) => getHub().report(reportFilter(req.query))));
   app.post("/api/social-hub/posts", h((req) => getHub().create({ ...(req.body as SocialPostInput), createdBy: "robert" })));
   app.post("/api/social-hub/posts/:id/approve", h((req) => getHub().approve(String(req.params.id))));
   app.post("/api/social-hub/posts/:id/cancel", h((req) => getHub().cancel(String(req.params.id))));
@@ -198,6 +215,35 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     await socialHubReady();
     const who = `office:${agentName(req.query.agent)}`;
     res.json(getHub().list().filter((p) => p.createdBy === who).slice(-500));
+  });
+  // Same agent can read, cancel and list its own posts only (createdBy must match).
+  app.get("/social-hub-agent/posts/report", async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    await socialHubReady();
+    try { res.json(getHub().report({ ...reportFilter(req.query as any), createdBy: `office:${agentName(req.query.agent)}` })); }
+    catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : "Error" }); }
+  });
+  app.get("/social-hub-agent/posts/:id", async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    await socialHubReady();
+    const [row] = getHub().report({ createdBy: `office:${agentName(req.query.agent)}` }).filter((p) => p.id === String(req.params.id));
+    if (!row) return res.status(404).json({ error: "Post no encontrado." });
+    res.json(row);
+  });
+  app.post("/social-hub-agent/posts/:id/cancel", async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    await socialHubReady();
+    const post = getHub().get(String(req.params.id));
+    if (!post || post.createdBy !== `office:${agentName(req.body?.agent ?? req.query.agent)}`) return res.status(404).json({ error: "Post no encontrado." });
+    try { const out = getHub().cancel(post.id); await kvFlushOrThrow(); res.json(out); }
+    catch (e) { res.status(409).json({ error: e instanceof Error ? e.message : "Error" }); }
+  });
+  app.get("/social-hub-agent/best-time", async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    await socialHubReady();
+    const networks = String(req.query.networks ?? "").split(",").filter((n) => (SOCIAL_NETWORKS as readonly string[]).includes(n)) as SocialNetwork[];
+    if (!networks.length) return res.status(400).json({ error: "networks requerido." });
+    res.json({ at: getHub().bestTime(networks).toISOString() });
   });
   app.get("/social-hub-agent/metrics", async (req, res) => {
     if (!agentAuth(req, res)) return;

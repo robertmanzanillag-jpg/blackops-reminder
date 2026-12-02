@@ -28,6 +28,12 @@ Agents call in-process: `queueAgentSocialPost("factory:clippers", input)`.
 
 **Receipts** (`results[]` per target): `network`, `accountId`, `status` (`pending|published|failed`), `externalId`, `url`, `error`, `attempts`. Retryable errors (429/5xx) retry up to 3 times; 4xx stop.
 
+## Post list with data (Metricool-style)
+- Owner: `GET /api/social-hub/posts/report?from&to&brand&status` → every post in the range (default: last 30 + next 30 days, max 400) with each network receipt, its latest metrics (views, reach, likes, comments, shares, saves, clicks, engagement) and per-post totals.
+- Agents (Bearer `SOCIAL_HUB_AGENT_TOKEN`, only their own posts): `GET /social-hub-agent/posts/report`, `GET /social-hub-agent/posts/:id`, `POST /social-hub-agent/posts/:id/cancel`, `GET /social-hub-agent/best-time?networks=tiktok`.
+- `idempotencyKey` on a post: the same creator + key returns the existing post instead of creating a second one.
+- Scripts adapter `script/social-publishing/blackops-hub.mjs` is registered; Metricool stays the default until `SOCIAL_PUBLISHING_PROVIDER=blackops-hub`.
+
 ## Safety switches
 - `SOCIAL_HUB_PUBLISHING_ENABLED=true` required for any external post (default off).
 - `SOCIAL_HUB_SCHEDULER=on` starts the 1-minute runner.
