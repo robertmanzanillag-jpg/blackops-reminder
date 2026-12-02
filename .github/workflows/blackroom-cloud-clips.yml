@@ -10,7 +10,8 @@ name: Black Room cloud clips
 # Needs repository secret SOCIAL_HUB_AGENT_TOKEN (same value as the Replit secret).
 on:
   schedule:
-    # Every 3 h (GitHub delays or drops busy :00 schedules; one daily slot was often hours late). Runs with nothing
+    # Backup only: office-worker-cloud.yml (clips-dispatch job) dispatches this every 3 h, since GitHub drops these
+    # schedules here. Every 3 h (GitHub delays or drops busy :00 schedules; one daily slot was often hours late). Runs with nothing
     # to fill exit early; the office pause and publishing times (Social Hub) still decide what is cut and when it posts.
     - cron: "41 */3 * * *"
   workflow_dispatch:
