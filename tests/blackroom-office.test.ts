@@ -26,10 +26,10 @@ test("network coverage only counts connected Black Room accounts", () => {
 });
 
 test("next cloud clips run follows the workflow cron", () => {
-  assert.equal(nextBlackRoomCloudClipsRun(Date.parse("2026-12-01T10:00:00Z")).toISOString(), "2026-12-01T13:17:00.000Z");
-  assert.equal(nextBlackRoomCloudClipsRun(Date.parse("2026-12-01T13:17:00Z")).toISOString(), "2026-12-02T13:17:00.000Z");
+  assert.equal(nextBlackRoomCloudClipsRun(Date.parse("2026-12-01T10:00:00Z")).toISOString(), "2026-12-01T12:41:00.000Z");
+  assert.equal(nextBlackRoomCloudClipsRun(Date.parse("2026-12-01T21:41:00Z")).toISOString(), "2026-12-02T00:41:00.000Z");
   const yml = readFileSync(".github/workflows/blackroom-cloud-clips.yml", "utf8");
-  assert.match(yml, /cron: "17 13 \* \* \*"/);
+  assert.match(yml, /cron: "41 \*\/3 \* \* \*"/);
 });
 
 test("office entry points: top-bar button and department click", () => {
