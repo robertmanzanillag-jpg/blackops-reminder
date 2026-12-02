@@ -32,13 +32,14 @@ export function blackRoomNetworkCoverage(accounts: Array<{ network: string; bran
   return { connected, missing };
 }
 
-/** The cloud clips workflow runs daily at 13:17 UTC (.github/workflows/blackroom-cloud-clips.yml). */
-export const BLACKROOM_CLOUD_CLIPS_CRON_UTC = { hour: 13, minute: 17 } as const;
-
+/** The cloud clips workflow runs every 3 hours at :41 UTC (.github/workflows/blackroom-cloud-clips.yml). */
+export const BLACKROOM_CLOUD_CLIPS_CRON_UTC = { everyHours: 3, minute: 41 } as const;
 export function nextBlackRoomCloudClipsRun(now: number): Date {
+  const { everyHours, minute } = BLACKROOM_CLOUD_CLIPS_CRON_UTC;
   const d = new Date(now);
-  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), BLACKROOM_CLOUD_CLIPS_CRON_UTC.hour, BLACKROOM_CLOUD_CLIPS_CRON_UTC.minute);
-  return new Date(next > now ? next : next + 86_400_000);
+  const base = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, minute);
+  for (let h = 0; h <= 24; h += everyHours) { const t = base + h * 3_600_000; if (t > now) return new Date(t); }
+  return new Date(base + 86_400_000);
 }
 
 /** z-index for Black Room modals: above every office overlay (highest is z-[9999]). */

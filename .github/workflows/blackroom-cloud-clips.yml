@@ -1,6 +1,6 @@
 name: Black Room cloud clips
 
-# Daily: newest long set on Black Room's own YouTube channel (@blackroom_us) -> working copy in Drive -> drops ->
+# Every 3 hours: newest long set on Black Room's own YouTube channel (@blackroom_us) -> working copy in Drive -> drops ->
 # 15/30/60 s vertical clips -> Social Hub on every connected Black Room network (Facebook, Instagram, TikTok, YouTube
 # Shorts) -> working copy trashed once the clips are out. Falls back to the sets already in Drive if YouTube blocks
 # the runner. $0 AI. See script/blackroom-cloud-clips.ts.
@@ -10,7 +10,9 @@ name: Black Room cloud clips
 # Needs repository secret SOCIAL_HUB_AGENT_TOKEN (same value as the Replit secret).
 on:
   schedule:
-    - cron: "17 13 * * *" # ~09:17 New York
+    # Every 3 h (GitHub delays or drops busy :00 schedules; one daily slot was often hours late). Runs with nothing
+    # to fill exit early; the office pause and publishing times (Social Hub) still decide what is cut and when it posts.
+    - cron: "41 */3 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

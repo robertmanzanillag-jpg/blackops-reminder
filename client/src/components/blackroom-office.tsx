@@ -80,7 +80,7 @@ export function BlackRoomOffice({ onClose }: { onClose: () => void }) {
             <p>Sets procesados: {clips?.setsCount ?? "—"} · Último: {lastClip}</p>
             <ControlRow view={blackRoomAgentControl({ loaded: !!clips, paused: !!clips?.paused, pending: control.isPending })} testId="clips" onAct={(action) => control.mutate({ agent: "clips", action })} />
             {/* No safe server path dispatches the cloud workflow, so show the next scheduled run instead of a "Run now" button. */}
-            <p data-testid="clips-next-run">Próxima corrida en la nube: {when(nextBlackRoomCloudClipsRun(Date.now()))} (diaria, si está habilitada{clips?.paused ? "; en pausa" : ""})</p>
+            <p data-testid="clips-next-run">Próxima corrida en la nube: {when(nextBlackRoomCloudClipsRun(Date.now()))} (cada 3 h, si está habilitada{clips?.paused ? "; en pausa" : ""})</p>
           </div>
           <div className="space-y-2 rounded-xl bg-slate-900 p-3 text-sm">
             <p className="font-semibold">Puente Mac · {statusOf("blackroom-mac-bridge")}</p>
