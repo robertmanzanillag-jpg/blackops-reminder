@@ -161,7 +161,7 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   assert.equal(await page.getByTestId('world-talk').isEnabled(),true);
   await page.getByLabel('Chat de estado',{exact:true}).fill('¿Qué estás haciendo?');
   await page.getByRole('button',{name:'Preguntar',exact:true}).click();
-  await page.getByRole('status').filter({hasText:/no incluye el detalle de la tarea/}).waitFor();
+  await page.getByRole('status').filter({hasText:/KONG Native reporta actividad; no hay una tarea en ejecución verificada/}).waitFor();
   await page.getByTestId('world-talk').click();
   await page.getByRole('heading',{name:/Videos Kong/i,exact:true}).waitFor();
   await page.getByTestId('button-close-agent-card').click();
@@ -247,7 +247,8 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   await company.getByRole('navigation',{name:'Departamentos'}).getByRole('button',{name:/Ingeniería/}).click();await company.getByRole('button',{name:'App QA',exact:true}).click();
   await page.screenshot({path:path.join(evidenceDir,'integrated-session-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(evidenceDir,'integrated-session-mobile.png'),fullPage:true});
-  await page.goto(base+'/app-qa-agent');await page.getByRole('heading',{name:'Cobertura y resultados por misión'}).waitFor();await page.getByText('26/26 rutas clasificadas.',{exact:false}).waitFor();assert.equal(await page.locator('[data-testid^=qa-mission-]').count(),5);await page.setViewportSize({width:1440,height:1080});await page.screenshot({path:path.join(evidenceDir,'missions-desktop.png'),fullPage:true});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(evidenceDir,'missions-mobile.png'),fullPage:true});await page.goto(base+'/agents-office');await openCompany();
+  const routeCount=runtime.__appQaAgentInternals.LOCAL_ROUTE_MAP.length;
+  await page.goto(base+'/app-qa-agent');await page.getByRole('heading',{name:'Cobertura y resultados por misión'}).waitFor();await page.getByText(`${routeCount}/${routeCount} rutas clasificadas.`,{exact:false}).waitFor();assert.equal(await page.locator('[data-testid^=qa-mission-]').count(),5);await page.setViewportSize({width:1440,height:1080});await page.screenshot({path:path.join(evidenceDir,'missions-desktop.png'),fullPage:true});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(evidenceDir,'missions-mobile.png'),fullPage:true});await page.goto(base+'/agents-office');await openCompany();
   await page.route('**/api/auth/logout',route=>route.fulfill({status:503,json:{error:'Fixture logout unavailable'}}));await page.getByRole('button',{name:'Salir',exact:true}).click();await page.getByRole('alert').filter({hasText:/No se pudo cerrar/}).waitFor();assert.equal(await page.locator('.company-office').count(),1);await page.unroute('**/api/auth/logout');
   await page.getByRole('button',{name:'Salir',exact:true}).click();await page.getByLabel('Usuario',{exact:true}).waitFor();assert.equal(await page.locator('.company-office').count(),0);assert.equal((await context.request.get(base+'/api/monthly-goals')).status(),401);assert.deepEqual(errors,[]);
   await loginForm('fixture-owner');await openCompany();
