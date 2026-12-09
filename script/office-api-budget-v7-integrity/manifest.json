@@ -103,7 +103,7 @@
     },
     {
       "path": "server/software-factory-anthropic-ledger.ts",
-      "sha256": "4c65bb68058b1d9139dc91d38c6deb793d508525fdaf6913e45ad857a324c082"
+      "sha256": "b2ae2e096324a05f48209c7738eb52e0cd2ba3e0fe4b1e2fb3e24600cd68c488"
     },
     {
       "path": "server/software-factory-anthropic.ts",

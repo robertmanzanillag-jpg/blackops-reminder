@@ -10,12 +10,6 @@
       "flaky": true,
       "timeoutMs": 180000
     },
-    "tests/app-qa-agent.test.ts": {
-      "reason": "'mission inventory covers every explicit client route exactly once': the App QA route inventory no longer matches client/src/App.tsx routes (pre-existing).",
-      "failing": [
-        "mission inventory covers every explicit client route exactly once"
-      ]
-    },
     "tests/clippers-agent.test.ts": {
       "reason": "Several cases need DEFAULT_USER_ID in the environment ('DEFAULT_USER_ID is required for system jobs'); the test does not set it (pre-existing).",
       "failing": [

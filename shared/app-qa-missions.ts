@@ -1,9 +1,9 @@
 export const QA_MISSIONS = [
-  { id: 'direction', label: 'Dirección y equipo', paths: ['/', '/dashboard', '/assistant', '/ceo', '/agents-office'] },
+  { id: 'direction', label: 'Dirección y equipo', paths: ['/', '/dashboard', '/assistant', '/ceo', '/agents-office', '/agents-office/panel', '/agent-chat'] },
   { id: 'business', label: 'Negocio y finanzas', paths: ['/revenue-engine', '/revenue-engine/advanced', '/dropshipping-ceo', '/portfolio', '/portfolio/:symbol'] },
   { id: 'operations', label: 'Producto y operaciones', paths: ['/tools', '/projects', '/automations', '/code-agent', '/github-agent', '/app-qa-agent'] },
   { id: 'trust', label: 'Seguridad y legal', paths: ['/cybersecurity-agent', '/legal-compliance'] },
-  { id: 'content', label: 'Contenido y noticias', paths: ['/marketing-command-center', '/radio', '/promo-video', '/clippers', '/news', '/news/miami', '/news/new-york', '/news/article/:slug'] },
+  { id: 'content', label: 'Contenido y noticias', paths: ['/marketing-command-center', '/social-hub', '/radio', '/promo-video', '/clippers', '/news', '/news/miami', '/news/new-york', '/news/article/:slug'] },
 ] as const;
 
 export type QaMissionId = typeof QA_MISSIONS[number]['id'];

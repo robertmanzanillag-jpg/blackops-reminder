@@ -109,10 +109,11 @@ test("paired profile catches false positives on clean code and records multi-fin
 
 test("provider models and measured usage must be comparable; missing API usage is not free",async()=>{
   const reserved=reserveAcademyReview(setup(),modules,NOW,"usage");
-  for(const mode of ["model-mismatch","missing-usage","missing-model","invalid-tokens"]){
+  for(const mode of ["model-mismatch","missing-usage","missing-model","invalid-tokens","mixed-provider","unknown-provider"]){
     let calls=0;
     const run=createAcademyReviewRunner({now:()=>NOW+100,run:async prompt=>({
-      sessionId:`api-${++calls}`,text:correctText(prompt),completedAt:new Date(NOW+100).toISOString(),provider:"openai",
+      sessionId:`api-${++calls}`,text:correctText(prompt),completedAt:new Date(NOW+100).toISOString(),
+      provider:mode==="mixed-provider"&&calls===2?"anthropic":mode==="unknown-provider"?"other":"openai",
       model:mode==="missing-model"?"":mode==="model-mismatch"&&calls===2?"different":"same",
       ...(mode==="missing-usage"&&calls===2?{}:{usage:{totalTokens:mode==="invalid-tokens"?NaN:12}}),
     })});
@@ -123,6 +124,24 @@ test("provider models and measured usage must be comparable; missing API usage i
   const result=await run(reserved.state,reserved.job!);
   assert.equal(result.cost,10);assert.equal(result.incumbentCost,12);assert.equal(result.costBasis,"measured_tokens_not_usd");
   assert.equal(result.artifacts.provider,"openai");assert.equal(result.artifacts.candidateModel,result.artifacts.incumbentModel);
+});
+
+test("Claude API fallback pairs persist both measured costs and the actual provider",async()=>{
+  const reserved=reserveAcademyReview(setup(),modules,NOW,"claude-fallback");
+  let calls=0;
+  const run=createAcademyReviewRunner({now:()=>NOW+100,run:async prompt=>({
+    sessionId:`msg_${++calls}`,text:correctText(prompt),completedAt:new Date(NOW+100).toISOString(),
+    provider:"anthropic",model:"claude-test",usage:{totalTokens:calls===1?12:10}
+  })});
+  const result=await run(reserved.state,reserved.job!);
+  const updated=commitAcademyReview(reserved.state,reserved.job!,result,NOW+100);
+  const restored=parseCompanyState(JSON.parse(JSON.stringify(updated)));
+  assert.equal(restored.academyJobs![0].status,"completed");
+  const assessment=restored.trainees[0].assessments![0];
+  assert.equal(assessment.costBasis,"measured_tokens_not_usd");
+  assert.equal(assessment.artifacts?.provider,"anthropic");
+  assert.equal(assessment.cost,10);
+  assert.equal(assessment.incumbentCost,12);
 });
 
 test("commit rejects unbound policy, legacy profile, tampered metrics and forged grades",async()=>{
