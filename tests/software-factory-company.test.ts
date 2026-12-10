@@ -92,3 +92,20 @@ test("CEO order fixing KONG's status label on the BlackOps office screen is admi
   assert.equal(classifyCompanyOrderAdmission({ ...order, text, assignees: [...roles(["code"]), { agentId: "kong:CEO", status: "pendiente", note: "" }] }, auto), "kong_assignee");
   assert.throws(() => companyOrderJob({ ...order, text: "Arregla KONG", assignees: roles(["code"]) }, project, 1), /INELIGIBLE/);
 });
+
+test("resolved or superseded self-heal attempts cannot re-enter Factory admission", () => {
+  const withStatus = (status: string): CompanyOrder => ({
+    ...order, selfHeal: {
+      origin: "office-self-heal", version: 1, entryId: "entry", key: "key",
+      attempt: 1, role: "code", code: "PR_FAILING_CHECKS", recordId: "record",
+      chain: { status, readyToMerge: false, updatedAt: order.createdAt, finding: {} },
+    },
+  });
+  for (const status of ["verified", "cleared", "retried"]) {
+    assert.throws(() => companyOrderJob(withStatus(status), project, 1), /ORDER_INELIGIBLE/);
+    assert.equal(classifyCompanyOrderAdmission(withStatus(status), undefined), "done");
+  }
+  for (const status of ["ordered", "in_factory", "needs_owner", "escalated"]) {
+    assert.equal(classifyCompanyOrderAdmission(withStatus(status), undefined), "self_heal_order");
+  }
+});

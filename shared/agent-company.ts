@@ -199,6 +199,15 @@ export type SelfHealOrderMarker = {
     factory?: Record<string, unknown>; preMerge?: Record<string, unknown>; postMerge?: Record<string, unknown> };
 };
 
+/** Resolved or superseded system records remain evidence, not live queue slots.
+ * A blocked or escalated order still needs a decision and is deliberately not archived. */
+export function isHistoricalSelfHealOrder(order: CompanyOrder): boolean {
+  const marker = order.selfHeal;
+  if (marker?.origin !== "office-self-heal" || marker.version !== 1) return false;
+  const status = marker.chain?.status;
+  return status === "verified" || status === "cleared" || status === "retried";
+}
+
 export type OrderEvidence = { ref: string; source: "automation_run"; summary: string; at: string };
 
 export type CompanyState = {

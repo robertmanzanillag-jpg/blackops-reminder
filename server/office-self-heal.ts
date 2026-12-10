@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { CompanyOrder, CompanyState } from "../shared/agent-company";
-import { isKongCompanyAgent } from "../shared/agent-company";
+import { isHistoricalSelfHealOrder, isKongCompanyAgent } from "../shared/agent-company";
 import { SELF_HEAL_APP_QA_ROUTE, selfHealAppQaRecordId } from "./app-qa-self-heal";
 import type { SelfHealAgentSummary, SelfHealOfficeView } from "../shared/office-self-heal-view";
 
@@ -443,8 +443,10 @@ export function planSelfHeal(input: { state: unknown; company: CompanyState; jou
   if (input.fundableOrders !== undefined) budget = Math.min(budget, input.fundableOrders - entries.filter(e => e.status === "ordered" || (e.status === "in_factory" && !e.attempts.at(-1)?.factory?.prUrl)).length);
   // Concurrency bound: at most maxOpen system orders open at once.
   budget = Math.min(budget, maxOpen - entries.filter(e => OPEN_SYSTEM.includes(e.status)).length);
-  // Never evict an open company order: create only as many as fit beside every open order.
-  budget = Math.min(budget, MAX_ORDERS - input.company.orders.filter(o => !o.doneAt).length);
+  // Mirror fresh outcomes before counting slots so completed or superseded
+  // attempts do not crowd out new repairs. Keep blocked work actionable.
+  const existingOrders = mirror(input.company, { ...state, entries });
+  budget = Math.min(budget, MAX_ORDERS - existingOrders.filter(isOpenCompanyOrder).length);
   const created: CompanyOrder[] = [];
   const fixPrs = new Set(entries.flatMap(e => e.attempts.map(a => a.factory?.prUrl ? pullRecordId(a.factory.prUrl) : undefined)).filter(Boolean));
   entries = entries.map(entry => {
@@ -490,13 +492,14 @@ export function planSelfHeal(input: { state: unknown; company: CompanyState; jou
   const next: SelfHealState = { version: 1, ownerKey: state.ownerKey, entries: entries.filter(e => kept.has(e.id)), notes: [...notes.values()].slice(0, MAX_NOTES) };
   if (open.length > MAX_ENTRIES) throw Error("SELF_HEAL_LEDGER_REQUIRES_RECONCILIATION");
   stateSchema.parse(next);
-  let company: CompanyState = input.company;
+  const mirroredOrders = mirror(input.company, next);
+  let company: CompanyState = { ...input.company, orders: mirroredOrders };
   if (created.length) {
     company = { ...company,
-      orders: keepOpenOrders(created, company.orders),
+      orders: keepOpenOrders(created, mirroredOrders),
       events: [...created.map(o => ({ at: iso, text: `Auto-reparación: orden del sistema ${o.selfHeal!.role}:${o.selfHeal!.code} (intento ${o.selfHeal!.attempt}/${SELF_HEAL_MAX_ATTEMPTS}).` })), ...company.events].slice(0, MAX_EVENTS) };
   }
-  return { state: next, company: { ...company, orders: mirror(company, next) }, created };
+  return { state: next, company, created };
 }
 
 /**
@@ -570,13 +573,16 @@ export function selfHealSettings(env: Record<string, string | undefined>): { ena
   return { enabled: true, maxPerDay, maxOpenOrders };
 }
 
-/** New orders first, then every open order (owner or system) in its original order, then as many
- * closed orders as still fit. Open orders are never evicted; the planner creates fewer instead. */
+const isOpenCompanyOrder = (order: CompanyOrder) => !order.doneAt && !isHistoricalSelfHealOrder(order);
+
+/** New orders first, then every open order in its original order, then as much history as fits.
+ * Open orders are never evicted; the planner creates fewer instead. */
+
 function keepOpenOrders(created: CompanyOrder[], existing: CompanyOrder[]): CompanyOrder[] {
-  const open = existing.filter(o => !o.doneAt).length;
+  const open = existing.filter(isOpenCompanyOrder).length;
   let closedRoom = Math.max(0, MAX_ORDERS - created.length - open);
-  const kept = existing.filter(o => !o.doneAt || closedRoom-- > 0);
-  if (created.length + kept.filter(o => !o.doneAt).length > MAX_ORDERS) throw Error("SELF_HEAL_ORDER_CAPACITY");
+  const kept = existing.filter(o => isOpenCompanyOrder(o) || closedRoom-- > 0);
+  if (created.length + kept.filter(isOpenCompanyOrder).length > MAX_ORDERS) throw Error("SELF_HEAL_ORDER_CAPACITY");
   return [...created, ...kept];
 }
 

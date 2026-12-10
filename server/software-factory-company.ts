@@ -1,7 +1,7 @@
 import { assertCeoOrderActive } from "./ceo-domain-policy";
 import { createHash } from "node:crypto";
 import type { CompanyOrder } from "../shared/agent-company";
-import { isKongCompanyAgent } from "../shared/agent-company";
+import { isHistoricalSelfHealOrder, isKongCompanyAgent } from "../shared/agent-company";
 import type { FactoryProject } from "./software-factory";
 import type { FactoryJobInput } from "./software-factory-store";
 import type { FactoryPipelineDependencies } from "./software-factory-pipeline";
@@ -26,7 +26,7 @@ export function companyOrderJob(order: CompanyOrder, project: FactoryProject, re
   if (!Number.isSafeInteger(retry) || retry < 0 || retry > 2) throw Error("FACTORY_COMPANY_RETRY_INVALID");
   assertCeoOrderActive(order);
   if (project.repo !== ASISTENTE_REPOSITORY) throw Error("FACTORY_COMPANY_REPOSITORY_MISMATCH");
-  if (!order.id || order.doneAt || !order.text.trim() || order.text.length > 500
+  if (!order.id || order.doneAt || isHistoricalSelfHealOrder(order) || !order.text.trim() || order.text.length > 500
     || !Number.isFinite(Date.parse(order.createdAt))
     || order.assignees.some(a => isKongCompanyAgent(a.agentId))
     || isOutOfScopeKongText(order)
@@ -52,7 +52,7 @@ export type CompanyOrderAdmissionReason = "eligible" | "done" | "empty_text" | "
  * out of automatic admission, mirroring companyOrderJob and the operator's
  * autoEligible filter. Returns a code only, never order text. */
 export function classifyCompanyOrderAdmission(order: CompanyOrder, auto: { enabled: boolean; since?: string; mappedIds?: readonly string[] } | undefined): CompanyOrderAdmissionReason {
-  if (order.doneAt) return "done";
+  if (order.doneAt || isHistoricalSelfHealOrder(order)) return "done";
   if (!order.text?.trim()) return "empty_text";
   if (order.text.length > 500) return "text_too_long";
   if (!Number.isFinite(Date.parse(order.createdAt))) return "invalid_created_at";
