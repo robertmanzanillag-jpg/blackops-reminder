@@ -187,10 +187,10 @@ async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver
 export async function runKongReleaseWorker() {
   if (process.env.KONG_CLOUD_WORKER_ENABLED!=="true" || process.env.KONG_CLOUD_RELEASE_REVIEW_ENABLED!=="true")
     return {enabled:false,decisions:[]};
-  const [{getSystemUserId,DEFAULT_DEV_USER_ID},{getCouncilStore},{getKongRepairBridge}]=await Promise.all([
+  const [{getSystemUserId},{getCouncilStore},{getKongRepairBridge}]=await Promise.all([
     import("./user-context"),import("./agent-council-store"),import("./kong-repair-runtime")]);
   const owner=getSystemUserId();
-  if (!owner || owner===DEFAULT_DEV_USER_ID || owner!==process.env.DEFAULT_USER_ID?.trim()) throw Error("KONG_RELEASE_OWNER_REQUIRED");
+  await (await import("./kong-release-owner")).checkKongReleaseOwner(owner);
   const bridge=await getKongRepairBridge();
   if (!bridge) throw Error("KONG_RELEASE_BRIDGE_REQUIRED");
   const store=await getCouncilStore();
