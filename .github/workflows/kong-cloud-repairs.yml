@@ -2,6 +2,11 @@ name: KONG cloud repairs
 on:
   workflow_dispatch:
     inputs:
+      inspect_owner:
+        description: Verify the signed-in office owner for release review only
+        required: false
+        type: boolean
+        default: false
       repair_key:
         description: Optional CEO repair key
         required: false
@@ -69,6 +74,7 @@ jobs:
           echo "FACTORY_CONFIG_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Process one KONG repair
+        if: inputs.inspect_owner != true
         env:
           NODE_ENV: production
           AGENT_COUNCIL_STORAGE: postgres
@@ -79,6 +85,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           KONG_CLOUD_WORKER_ENABLED: 'true'
           KONG_CLOUD_RELEASE_REVIEW_ENABLED: 'true'
+          KONG_RELEASE_OWNER_BINDING: ${{ vars.KONG_RELEASE_OWNER_BINDING }}
           KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED: 'true'
           KONG_CLOUD_REPAIR_KEY: ${{ inputs.repair_key }}
           KONG_REPAIR_CHECKER_ENGINE_COMMIT: ${{ vars.KONG_REPAIR_CHECKER_ENGINE_COMMIT }}
@@ -97,3 +104,15 @@ jobs:
           export OPENAI_SHARED_CREDIT_CONFIG="$FACTORY_CONFIG_DIR/shared-credit.json"
           export SOFTWARE_FACTORY_OPERATOR_CONFIG="$FACTORY_CONFIG_DIR/operator.json"
           node --import tsx script/kong-cloud-worker.ts
+      - name: Verify office owner without processing a repair
+        if: inputs.inspect_owner == true
+        env:
+          NODE_ENV: production
+          AGENT_COUNCIL_STORAGE: postgres
+          SOFTWARE_FACTORY_STORAGE_BACKEND: postgres
+          DEFAULT_USER_ID: ${{ secrets.FACTORY_OWNER_ID || secrets.OFFICE_OWNER_ID }}
+          SOFTWARE_FACTORY_OWNER_ID: ${{ secrets.FACTORY_OWNER_ID || secrets.OFFICE_OWNER_ID }}
+          DATABASE_URL: ${{ secrets.FACTORY_DATABASE_URL || secrets.OFFICE_DATABASE_URL }}
+        run: |
+          export SOFTWARE_FACTORY_OPERATOR_CONFIG="$FACTORY_CONFIG_DIR/operator.json"
+          node --import tsx script/kong-release-owner-check.ts
