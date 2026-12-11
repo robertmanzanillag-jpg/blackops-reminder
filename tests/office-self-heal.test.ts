@@ -430,3 +430,23 @@ test("release gate finding becomes an admitted factory order; within caps; allow
   const later = planSelfHeal({ state: out.state, company: out.company, journal: { jobs: [] }, owner, now: T0 + HOUR + 1000, maxPerDay: 5, extraAudits: fixed });
   assert.deepEqual(later.state.entries.map(e => `${e.testPath}:${e.status}`).sort(), ["tests/app-qa-agent.test.ts:cleared", "tests/office-internal-work.test.ts:ordered"]);
 });
+
+test("a newly cleared CEO repair frees a full queue slot without fabricating verified work", () => {
+  const oldJob = codeJob(T0, [{ n: 615 }], [{ code: "PR_FAILING_CHECKS", recordIds: [prId(615)] }]);
+  const first = plan(undefined, [oldJob], T0, company(), 1);
+  assert.equal(first.created.length, 1);
+  const ownerOrders: CompanyOrder[] = Array.from({ length: 59 }, (_, i) => ({
+    id: `owner-live-${i}`, text: "orden pendiente", createdAt: iso(T0 - i),
+    assignees: [{ agentId: "code", status: "en_curso", note: "" }],
+  }));
+  const latest = codeJob(T0 + DAY, [{ n: 801 }], [{ code: "PR_FAILING_CHECKS", recordIds: [prId(801)] }]);
+  const next = plan(first.state, [oldJob, latest], T0 + DAY + 1000, {
+    ...first.company, orders: [...first.company.orders, ...ownerOrders],
+  }, 1);
+  assert.equal(next.state.entries.find(e => e.prNumber === 615)?.status, "cleared");
+  assert.equal(next.created.length, 1);
+  assert.equal(next.created[0].selfHeal?.prNumber, 801);
+  assert.equal(next.company.orders.length, 60);
+  assert.equal(next.company.orders.filter(o => o.id.startsWith("owner-live-")).length, 59);
+  assert.equal(next.state.entries.find(e => e.prNumber === 615)?.attempts[0].outcome, "cleared");
+});

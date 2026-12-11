@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { CompanyOrder } from "../shared/agent-company";
+import { isHistoricalSelfHealOrder } from "../shared/agent-company";
 import type { FactoryEvidence } from "./software-factory";
 import type { FactoryJobInput } from "./software-factory-store";
 import { configuredSoftwareFactoryStore } from "./software-factory-store-provider";
@@ -349,7 +350,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             throw Error("FACTORY_OPERATOR_ACCEPTANCE_BASE_CHANGED"); return { kind: mapping.kind, regressionScenarioId: mapping.scenarioId, sourcePaths: [...mapping.paths] }; } });
     /** Safe schedule summary: decision codes and counts only (no ids, text or amounts). */
     const logSchedule = (rows: readonly CompanyOrder[], decide: (order: CompanyOrder) => string) => { const reasons: Record<string, number> = {};
-        for (const order of rows) { if (order.doneAt) continue; const code = decide(order); reasons[code] = (reasons[code] ?? 0) + 1; }
+        for (const order of rows) { if (order.doneAt || isHistoricalSelfHealOrder(order)) continue; const code = decide(order); reasons[code] = (reasons[code] ?? 0) + 1; }
         deps.log?.(`Factory schedule: ${JSON.stringify({ open: Object.values(reasons).reduce((a, b) => a + b, 0), reasons })}`); };
     const ineligibleCode = (order: CompanyOrder) => { const c = classifyCompanyOrderAdmission(order, undefined); return c === "self_heal_order" || c === "auto_admit_disabled" ? "ineligible" : c; };
     const schedule = createFactoryCompanyOrderScheduler({ owner, project, readOrders: async () => { const rows = await orders(), jobs = await store.list(owner), at = now();
