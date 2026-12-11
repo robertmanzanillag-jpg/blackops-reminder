@@ -86,10 +86,14 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY || secrets.OFFICE_OPENAI_API_KEY }}
           DATABASE_URL: ${{ secrets.FACTORY_DATABASE_URL || secrets.OFFICE_DATABASE_URL }}
           SOFTWARE_FACTORY_OWNER_ID: ${{ secrets.FACTORY_OWNER_ID || secrets.OFFICE_OWNER_ID }}
-          GH_TOKEN: ${{ secrets.SOFTWARE_FACTORY_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.KONG_FACTORY_GITHUB_TOKEN }}
           OPENAI_SHARED_CREDITS_REQUIRED: 'true'
           FACTORY_API_PRICING_CONFIG: ${{ vars.FACTORY_API_PRICING_CONFIG }}
         run: |
+          if [ -z "${GITHUB_TOKEN:-}" ]; then
+            echo '{"stage":"configuration","state":"blocked","reason":"KONG_FACTORY_GITHUB_TOKEN_REQUIRED"}'
+            exit 1
+          fi
           export OPENAI_SHARED_CREDIT_CONFIG="$FACTORY_CONFIG_DIR/shared-credit.json"
           export SOFTWARE_FACTORY_OPERATOR_CONFIG="$FACTORY_CONFIG_DIR/operator.json"
           node --import tsx script/kong-cloud-worker.ts
