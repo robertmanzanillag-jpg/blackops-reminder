@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {REPOSITORY,BASE_BRANCH,canonicalJson} from '../script/kong-repair-subscription-worker.mjs';
 import {runKongCloudOnce} from '../script/kong-cloud-maker.mjs';
-import {syntax} from '../script/kong-cloud-worker.ts';
+import {failureCode,failingFrame,syntax} from '../script/kong-cloud-worker.ts';
+test('worker diagnostics expose only known codes and repository locations',()=>{
+  const opaque=Object.assign(Error('private issue contents'),{code:'private connection information'});
+  opaque.stack='Error: private issue contents\n    at read (/private/home/server/github-client.ts:282:14)';
+  assert.equal(failureCode(opaque),'UNKNOWN_FAILURE');
+  assert.equal(failingFrame(opaque),'github-client:282');
+  assert.equal(failureCode(Object.assign(opaque,{status:403})),'HTTP_403');
+  assert.equal(failureCode(Error('PRIVATE_REPOSITORY_REQUIRED')),'PRIVATE_REPOSITORY_REQUIRED');
+  opaque.stack='Error: private issue contents\n    at read (/private/home/server/private.ts:282:14)';
+  assert.equal(failingFrame(opaque),undefined);
+});
 const hash=(text,alg='sha256')=>createHash(alg).update(text).digest('hex');
 const owner=REPOSITORY.split('/')[0],base='a'.repeat(40),pin='b'.repeat(40),head='c'.repeat(40),tree='d'.repeat(40);
 const before='export const plus = (n: number) => n - 1;';
