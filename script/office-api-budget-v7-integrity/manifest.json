@@ -99,7 +99,7 @@
     },
     {
       "path": "server/shared-openai-credit-runtime.ts",
-      "sha256": "a41c76d9fd7751500a5bde35aac9bdc8d79908d431cc037ded34feb7932a64ca"
+      "sha256": "f34293659cdd724dbbead3a989cd1d055d782e9dc1b622f11bd340760caac743"
     },
     {
       "path": "server/software-factory-anthropic-ledger.ts",
