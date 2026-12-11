@@ -69,6 +69,8 @@ export interface SocialPostInput {
   publishAt?: string | "best";
   /** Who created it: "robert", "factory:<role>", "office:<agent>". */
   createdBy: string;
+  /** Optional caller key: the same creator + key never creates a second post (safe retries). */
+  idempotencyKey?: string;
 }
 
 export interface SocialTargetResult {
@@ -126,4 +128,14 @@ export function validateSocialPost(input: SocialPostInput): string[] {
   }
   if (input.mediaKind !== "none" && !input.mediaUrls.length) problems.push("Falta la URL del archivo.");
   return problems;
+}
+
+/** One post with the latest metrics of every target, like Metricool's post list. */
+export interface SocialPostReportTarget extends SocialTargetResult {
+  metrics?: SocialMetricSnapshot;
+  engagement?: number;
+}
+export interface SocialPostReportRow extends Omit<SocialPost, "results"> {
+  results: SocialPostReportTarget[];
+  totals: { views: number; reach: number; impressions: number; likes: number; comments: number; shares: number; saves: number; clicks: number; engagement: number };
 }
