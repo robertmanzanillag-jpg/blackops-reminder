@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-25T23:08:47-05:00",
+  "generatedAt": "2026-12-11T07:03:39-05:00",
   "repoRoot": ".",
   "packageName": "rest-express",
   "scripts": {
@@ -126,48 +126,13 @@
     "test:social-hub": "node --import tsx --test tests/social-hub.test.ts"
   },
   "totals": {
-    "filesVisible": 1494,
-    "filesIndexed": 1369,
-    "imports": 5764,
-    "routes": 676,
-    "symbols": 31976
+    "filesVisible": 1537,
+    "filesIndexed": 1409,
+    "imports": 5947,
+    "routes": 696,
+    "symbols": 33283
   },
   "directories": {
-    "client/src/components": {
-      "files": 38,
-      "indexed": 38,
-      "kinds": {
-        "client-component": 38
-      }
-    },
-    "docs": {
-      "files": 96,
-      "indexed": 93,
-      "kinds": {
-        "docs": 96
-      }
-    },
-    "server": {
-      "files": 318,
-      "indexed": 311,
-      "kinds": {
-        "server": 318
-      }
-    },
-    "shared": {
-      "files": 62,
-      "indexed": 55,
-      "kinds": {
-        "shared": 62
-      }
-    },
-    "tests": {
-      "files": 415,
-      "indexed": 410,
-      "kinds": {
-        "test": 415
-      }
-    },
     ".": {
       "files": 33,
       "indexed": 18,
@@ -184,17 +149,11 @@
         "docs": 5
       }
     },
-    ".agents/skills/codebase-overview": {
-      "files": 1,
+    ".agents/skills": {
+      "files": 2,
       "indexed": 1,
       "kinds": {
-        "docs": 1
-      }
-    },
-    ".agents/skills/codebase-overview/agents": {
-      "files": 1,
-      "indexed": 0,
-      "kinds": {
+        "docs": 1,
         "other": 1
       }
     },
@@ -206,10 +165,10 @@
       }
     },
     ".github/workflows": {
-      "files": 14,
+      "files": 16,
       "indexed": 0,
       "kinds": {
-        "other": 14
+        "other": 16
       }
     },
     "assets/fonts": {
@@ -234,108 +193,29 @@
       }
     },
     "client/public": {
-      "files": 14,
+      "files": 16,
       "indexed": 2,
       "kinds": {
-        "other": 14
-      }
-    },
-    "client/public/local-news": {
-      "files": 2,
-      "indexed": 0,
-      "kinds": {
-        "other": 2
+        "other": 16
       }
     },
     "client/src": {
-      "files": 3,
-      "indexed": 3,
+      "files": 170,
+      "indexed": 168,
       "kinds": {
-        "other": 3
-      }
-    },
-    "client/src/components/agent-chat": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "client-component": 1
-      }
-    },
-    "client/src/components/agents-building": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "client-component": 1
-      }
-    },
-    "client/src/components/agents-world-office": {
-      "files": 7,
-      "indexed": 7,
-      "kinds": {
-        "client-component": 7
-      }
-    },
-    "client/src/components/blackroom-ceo-chat": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "client-component": 1
-      }
-    },
-    "client/src/components/clippers": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "client-component": 1
-      }
-    },
-    "client/src/components/company-office": {
-      "files": 5,
-      "indexed": 5,
-      "kinds": {
-        "client-component": 5
-      }
-    },
-    "client/src/components/ui": {
-      "files": 55,
-      "indexed": 55,
-      "kinds": {
-        "ui-component": 55
-      }
-    },
-    "client/src/components/workspace": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "client-component": 1
-      }
-    },
-    "client/src/hooks": {
-      "files": 3,
-      "indexed": 3,
-      "kinds": {
-        "client-hook": 3
-      }
-    },
-    "client/src/lib": {
-      "files": 21,
-      "indexed": 21,
-      "kinds": {
-        "client-lib": 21
-      }
-    },
-    "client/src/pages": {
-      "files": 29,
-      "indexed": 27,
-      "kinds": {
+        "other": 4,
+        "client-component": 58,
+        "ui-component": 55,
+        "client-hook": 3,
+        "client-lib": 21,
         "client-page": 29
       }
     },
-    "client/src/types": {
-      "files": 1,
-      "indexed": 1,
+    "docs": {
+      "files": 96,
+      "indexed": 93,
       "kinds": {
-        "other": 1
+        "docs": 96
       }
     },
     "examples/clippers-motivation": {
@@ -347,24 +227,17 @@
       }
     },
     "script": {
-      "files": 171,
-      "indexed": 154,
+      "files": 180,
+      "indexed": 162,
       "kinds": {
-        "script": 171
+        "script": 180
       }
     },
     "script/office-api-budget-v6": {
-      "files": 6,
-      "indexed": 4,
+      "files": 10,
+      "indexed": 8,
       "kinds": {
-        "script": 6
-      }
-    },
-    "script/office-api-budget-v6/files/server": {
-      "files": 4,
-      "indexed": 4,
-      "kinds": {
-        "script": 4
+        "script": 10
       }
     },
     "script/office-api-budget-v7-integrity": {
@@ -402,60 +275,25 @@
         "script": 4
       }
     },
+    "server": {
+      "files": 326,
+      "indexed": 319,
+      "kinds": {
+        "server": 326
+      }
+    },
     "server/blackroom-team": {
-      "files": 12,
-      "indexed": 12,
+      "files": 17,
+      "indexed": 17,
       "kinds": {
-        "server": 12
+        "server": 17
       }
     },
-    "server/blackroom-team/blackroom-analytics": {
-      "files": 1,
-      "indexed": 1,
+    "server/replit_integrations": {
+      "files": 9,
+      "indexed": 9,
       "kinds": {
-        "server": 1
-      }
-    },
-    "server/blackroom-team/blackroom-competition": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "server": 1
-      }
-    },
-    "server/blackroom-team/blackroom-scripts": {
-      "files": 2,
-      "indexed": 2,
-      "kinds": {
-        "server": 2
-      }
-    },
-    "server/blackroom-team/blackroom-website": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "server": 1
-      }
-    },
-    "server/replit_integrations/batch": {
-      "files": 2,
-      "indexed": 2,
-      "kinds": {
-        "server": 2
-      }
-    },
-    "server/replit_integrations/chat": {
-      "files": 4,
-      "indexed": 4,
-      "kinds": {
-        "server": 4
-      }
-    },
-    "server/replit_integrations/image": {
-      "files": 3,
-      "indexed": 3,
-      "kinds": {
-        "server": 3
+        "server": 9
       }
     },
     "server/social-analytics": {
@@ -466,10 +304,10 @@
       }
     },
     "server/social-hub": {
-      "files": 9,
-      "indexed": 9,
+      "files": 11,
+      "indexed": 11,
       "kinds": {
-        "server": 9
+        "server": 11
       }
     },
     "server/social-publishing": {
@@ -479,6 +317,13 @@
         "server": 5
       }
     },
+    "shared": {
+      "files": 67,
+      "indexed": 60,
+      "kinds": {
+        "shared": 67
+      }
+    },
     "shared/models": {
       "files": 1,
       "indexed": 1,
@@ -486,25 +331,18 @@
         "shared": 1
       }
     },
+    "tests": {
+      "files": 429,
+      "indexed": 424,
+      "kinds": {
+        "test": 429
+      }
+    },
     "tests/fixtures": {
-      "files": 8,
-      "indexed": 8,
+      "files": 11,
+      "indexed": 9,
       "kinds": {
-        "test": 8
-      }
-    },
-    "tests/fixtures/factory-exact-source": {
-      "files": 2,
-      "indexed": 0,
-      "kinds": {
-        "test": 2
-      }
-    },
-    "tests/fixtures/office-api-budget-v6-public": {
-      "files": 1,
-      "indexed": 1,
-      "kinds": {
-        "test": 1
+        "test": 11
       }
     },
     "tests/harness": {
@@ -857,6 +695,8 @@
         "agent",
         "agentById",
         "agentIds",
+        "applied",
+        "appliedText",
         "byKey",
         "className",
         "content",
@@ -994,6 +834,7 @@
         "name",
         "nameOf",
         "notice",
+        "onOpenBlackRoomOfficeRef",
         "open",
         "orderCompany",
         "panelAgent",
@@ -1625,6 +1466,51 @@
       "routes": []
     },
     {
+      "path": "client/src/components/blackroom-bridge-desks.tsx",
+      "kind": "client-component",
+      "imports": [
+        "@/components/ui/button",
+        "@/components/ui/dialog",
+        "@/lib/queryClient",
+        "@shared/blackroom-office",
+        "@tanstack/react-query",
+        "lucide-react",
+        "react"
+      ],
+      "exports": [
+        "BLACKROOM_BRIDGE_STATUS",
+        "BlackRoomBridgeDesks",
+        "BlackRoomBridgeStatus",
+        "ControlRow",
+        "ScheduleEditor"
+      ],
+      "symbols": [
+        "BLACKROOM_BRIDGE_STATUS",
+        "BlackRoomBridgeDesks",
+        "ControlRow",
+        "DAY_LABELS",
+        "DeviceInstaller",
+        "Dot",
+        "ScheduleEditor",
+        "bridge",
+        "bridgeView",
+        "clips",
+        "clipsTone",
+        "clipsView",
+        "control",
+        "create",
+        "gb",
+        "macTone",
+        "qc",
+        "refresh",
+        "revoke",
+        "save",
+        "tone",
+        "when"
+      ],
+      "routes": []
+    },
+    {
       "path": "client/src/components/blackroom-ceo-chat/blackroom-ceo-chat-panel.tsx",
       "kind": "client-component",
       "imports": [
@@ -1662,6 +1548,44 @@
         "readJson",
         "send",
         "time"
+      ],
+      "routes": []
+    },
+    {
+      "path": "client/src/components/blackroom-office.tsx",
+      "kind": "client-component",
+      "imports": [
+        "@/components/agents-building/agents-building",
+        "@/components/blackroom-bridge-desks",
+        "@/lib/queryClient",
+        "@shared/blackroom-office",
+        "@tanstack/react-query",
+        "react",
+        "wouter"
+      ],
+      "exports": [
+        "BlackRoomOffice"
+      ],
+      "symbols": [
+        "BlackRoomOffice",
+        "bridge",
+        "bridgeQ",
+        "clips",
+        "control",
+        "coverage",
+        "desk",
+        "dialog",
+        "lastClip",
+        "live",
+        "networksQ",
+        "panel",
+        "probeIds",
+        "qc",
+        "refresh",
+        "station",
+        "statusOf",
+        "t",
+        "when"
       ],
       "routes": []
     },
@@ -2531,6 +2455,29 @@
       "routes": []
     },
     {
+      "path": "client/src/components/office-journal-panel.tsx",
+      "kind": "client-component",
+      "imports": [
+        "@/components/ui/button",
+        "@radix-ui/react-dialog",
+        "@shared/agent-journal",
+        "@tanstack/react-query",
+        "react"
+      ],
+      "exports": [
+        "OfficeJournalPanel"
+      ],
+      "symbols": [
+        "OfficeJournalPanel",
+        "data",
+        "dayLine",
+        "query",
+        "response",
+        "usd"
+      ],
+      "routes": []
+    },
+    {
       "path": "client/src/components/office-roster-panel.tsx",
       "kind": "client-component",
       "imports": [
@@ -2901,7 +2848,7 @@
         "react"
       ],
       "exports": [
-        "AlertDialog,\r\n  AlertDialogPortal,\r\n  AlertDialogOverlay,\r\n  AlertDialogTrigger,\r\n  AlertDialogContent,\r\n  AlertDialogHeader,\r\n  AlertDialogFooter,\r\n  AlertDialogTitle,\r\n  AlertDialogDescription,\r\n  AlertDialogAction,\r\n  AlertDialogCancel,\r\n"
+        "AlertDialog,\n  AlertDialogPortal,\n  AlertDialogOverlay,\n  AlertDialogTrigger,\n  AlertDialogContent,\n  AlertDialogHeader,\n  AlertDialogFooter,\n  AlertDialogTitle,\n  AlertDialogDescription,\n  AlertDialogAction,\n  AlertDialogCancel,\n"
       ],
       "symbols": [
         "AlertDialog",
@@ -2997,7 +2944,7 @@
         "react"
       ],
       "exports": [
-        "Breadcrumb,\r\n  BreadcrumbList,\r\n  BreadcrumbItem,\r\n  BreadcrumbLink,\r\n  BreadcrumbPage,\r\n  BreadcrumbSeparator,\r\n  BreadcrumbEllipsis,\r\n"
+        "Breadcrumb,\n  BreadcrumbList,\n  BreadcrumbItem,\n  BreadcrumbLink,\n  BreadcrumbPage,\n  BreadcrumbSeparator,\n  BreadcrumbEllipsis,\n"
       ],
       "symbols": [
         "Breadcrumb",
@@ -3021,7 +2968,7 @@
         "class-variance-authority"
       ],
       "exports": [
-        "ButtonGroup,\r\n  ButtonGroupSeparator,\r\n  ButtonGroupText,\r\n  buttonGroupVariants,\r\n"
+        "ButtonGroup,\n  ButtonGroupSeparator,\n  ButtonGroupText,\n  buttonGroupVariants,\n"
       ],
       "symbols": [
         "ButtonGroup",
@@ -3104,7 +3051,7 @@
         "react"
       ],
       "exports": [
-        "type CarouselApi,\r\n  Carousel,\r\n  CarouselContent,\r\n  CarouselItem,\r\n  CarouselPrevious,\r\n  CarouselNext,\r\n"
+        "type CarouselApi,\n  Carousel,\n  CarouselContent,\n  CarouselItem,\n  CarouselPrevious,\n  CarouselNext,\n"
       ],
       "symbols": [
         "Carousel",
@@ -3138,7 +3085,7 @@
       ],
       "exports": [
         "ChartConfig",
-        "ChartContainer,\r\n  ChartTooltip,\r\n  ChartTooltipContent,\r\n  ChartLegend,\r\n  ChartLegendContent,\r\n  ChartStyle,\r\n"
+        "ChartContainer,\n  ChartTooltip,\n  ChartTooltipContent,\n  ChartLegend,\n  ChartLegendContent,\n  ChartStyle,\n"
       ],
       "symbols": [
         "ChartContainer",
@@ -3212,7 +3159,7 @@
         "react"
       ],
       "exports": [
-        "Command,\r\n  CommandDialog,\r\n  CommandInput,\r\n  CommandList,\r\n  CommandEmpty,\r\n  CommandGroup,\r\n  CommandItem,\r\n  CommandShortcut,\r\n  CommandSeparator,\r\n"
+        "Command,\n  CommandDialog,\n  CommandInput,\n  CommandList,\n  CommandEmpty,\n  CommandGroup,\n  CommandItem,\n  CommandShortcut,\n  CommandSeparator,\n"
       ],
       "symbols": [
         "Command",
@@ -3237,7 +3184,7 @@
         "react"
       ],
       "exports": [
-        "ContextMenu,\r\n  ContextMenuTrigger,\r\n  ContextMenuContent,\r\n  ContextMenuItem,\r\n  ContextMenuCheckboxItem,\r\n  ContextMenuRadioItem,\r\n  ContextMenuLabel,\r\n  ContextMenuSeparator,\r\n  ContextMenuShortcut,\r\n  ContextMenuGroup,\r\n  ContextMenuPortal,\r\n  ContextMenuSub,\r\n  ContextMenuSubContent,\r\n  ContextMenuSubTrigger,\r\n  ContextMenuRadioGroup,\r\n"
+        "ContextMenu,\n  ContextMenuTrigger,\n  ContextMenuContent,\n  ContextMenuItem,\n  ContextMenuCheckboxItem,\n  ContextMenuRadioItem,\n  ContextMenuLabel,\n  ContextMenuSeparator,\n  ContextMenuShortcut,\n  ContextMenuGroup,\n  ContextMenuPortal,\n  ContextMenuSub,\n  ContextMenuSubContent,\n  ContextMenuSubTrigger,\n  ContextMenuRadioGroup,\n"
       ],
       "symbols": [
         "ContextMenu",
@@ -3268,7 +3215,7 @@
         "react"
       ],
       "exports": [
-        "Dialog,\r\n  DialogPortal,\r\n  DialogOverlay,\r\n  DialogTrigger,\r\n  DialogClose,\r\n  DialogContent,\r\n  DialogHeader,\r\n  DialogFooter,\r\n  DialogTitle,\r\n  DialogDescription,\r\n"
+        "Dialog,\n  DialogPortal,\n  DialogOverlay,\n  DialogTrigger,\n  DialogClose,\n  DialogContent,\n  DialogHeader,\n  DialogFooter,\n  DialogTitle,\n  DialogDescription,\n"
       ],
       "symbols": [
         "Dialog",
@@ -3293,7 +3240,7 @@
         "vaul"
       ],
       "exports": [
-        "Drawer,\r\n  DrawerPortal,\r\n  DrawerOverlay,\r\n  DrawerTrigger,\r\n  DrawerClose,\r\n  DrawerContent,\r\n  DrawerHeader,\r\n  DrawerFooter,\r\n  DrawerTitle,\r\n  DrawerDescription,\r\n"
+        "Drawer,\n  DrawerPortal,\n  DrawerOverlay,\n  DrawerTrigger,\n  DrawerClose,\n  DrawerContent,\n  DrawerHeader,\n  DrawerFooter,\n  DrawerTitle,\n  DrawerDescription,\n"
       ],
       "symbols": [
         "Drawer",
@@ -3319,7 +3266,7 @@
         "react"
       ],
       "exports": [
-        "DropdownMenu,\r\n  DropdownMenuTrigger,\r\n  DropdownMenuContent,\r\n  DropdownMenuItem,\r\n  DropdownMenuCheckboxItem,\r\n  DropdownMenuRadioItem,\r\n  DropdownMenuLabel,\r\n  DropdownMenuSeparator,\r\n  DropdownMenuShortcut,\r\n  DropdownMenuGroup,\r\n  DropdownMenuPortal,\r\n  DropdownMenuSub,\r\n  DropdownMenuSubContent,\r\n  DropdownMenuSubTrigger,\r\n  DropdownMenuRadioGroup,\r\n"
+        "DropdownMenu,\n  DropdownMenuTrigger,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuCheckboxItem,\n  DropdownMenuRadioItem,\n  DropdownMenuLabel,\n  DropdownMenuSeparator,\n  DropdownMenuShortcut,\n  DropdownMenuGroup,\n  DropdownMenuPortal,\n  DropdownMenuSub,\n  DropdownMenuSubContent,\n  DropdownMenuSubTrigger,\n  DropdownMenuRadioGroup,\n"
       ],
       "symbols": [
         "DropdownMenu",
@@ -3348,7 +3295,7 @@
         "class-variance-authority"
       ],
       "exports": [
-        "Empty,\r\n  EmptyHeader,\r\n  EmptyTitle,\r\n  EmptyDescription,\r\n  EmptyContent,\r\n  EmptyMedia,\r\n"
+        "Empty,\n  EmptyHeader,\n  EmptyTitle,\n  EmptyDescription,\n  EmptyContent,\n  EmptyMedia,\n"
       ],
       "symbols": [
         "Empty",
@@ -3372,7 +3319,7 @@
         "react"
       ],
       "exports": [
-        "Field,\r\n  FieldLabel,\r\n  FieldDescription,\r\n  FieldError,\r\n  FieldGroup,\r\n  FieldLegend,\r\n  FieldSeparator,\r\n  FieldSet,\r\n  FieldContent,\r\n  FieldTitle,\r\n"
+        "Field,\n  FieldLabel,\n  FieldDescription,\n  FieldError,\n  FieldGroup,\n  FieldLegend,\n  FieldSeparator,\n  FieldSet,\n  FieldContent,\n  FieldTitle,\n"
       ],
       "symbols": [
         "Field",
@@ -3402,7 +3349,7 @@
         "react-hook-form"
       ],
       "exports": [
-        "useFormField,\r\n  Form,\r\n  FormItem,\r\n  FormLabel,\r\n  FormControl,\r\n  FormDescription,\r\n  FormMessage,\r\n  FormField,\r\n"
+        "useFormField,\n  Form,\n  FormItem,\n  FormLabel,\n  FormControl,\n  FormDescription,\n  FormMessage,\n  FormField,\n"
       ],
       "symbols": [
         "Form",
@@ -3454,7 +3401,7 @@
         "react"
       ],
       "exports": [
-        "InputGroup,\r\n  InputGroupAddon,\r\n  InputGroupButton,\r\n  InputGroupText,\r\n  InputGroupInput,\r\n  InputGroupTextarea,\r\n"
+        "InputGroup,\n  InputGroupAddon,\n  InputGroupButton,\n  InputGroupText,\n  InputGroupInput,\n  InputGroupTextarea,\n"
       ],
       "symbols": [
         "InputGroup",
@@ -3515,7 +3462,7 @@
         "react"
       ],
       "exports": [
-        "Item,\r\n  ItemMedia,\r\n  ItemContent,\r\n  ItemActions,\r\n  ItemGroup,\r\n  ItemSeparator,\r\n  ItemTitle,\r\n  ItemDescription,\r\n  ItemHeader,\r\n  ItemFooter,\r\n"
+        "Item,\n  ItemMedia,\n  ItemContent,\n  ItemActions,\n  ItemGroup,\n  ItemSeparator,\n  ItemTitle,\n  ItemDescription,\n  ItemHeader,\n  ItemFooter,\n"
       ],
       "symbols": [
         "Comp",
@@ -3577,7 +3524,7 @@
         "react"
       ],
       "exports": [
-        "Menubar,\r\n  MenubarMenu,\r\n  MenubarTrigger,\r\n  MenubarContent,\r\n  MenubarItem,\r\n  MenubarSeparator,\r\n  MenubarLabel,\r\n  MenubarCheckboxItem,\r\n  MenubarRadioGroup,\r\n  MenubarRadioItem,\r\n  MenubarPortal,\r\n  MenubarSubContent,\r\n  MenubarSubTrigger,\r\n  MenubarGroup,\r\n  MenubarSub,\r\n  MenubarShortcut,\r\n"
+        "Menubar,\n  MenubarMenu,\n  MenubarTrigger,\n  MenubarContent,\n  MenubarItem,\n  MenubarSeparator,\n  MenubarLabel,\n  MenubarCheckboxItem,\n  MenubarRadioGroup,\n  MenubarRadioItem,\n  MenubarPortal,\n  MenubarSubContent,\n  MenubarSubTrigger,\n  MenubarGroup,\n  MenubarSub,\n  MenubarShortcut,\n"
       ],
       "symbols": [
         "Menubar",
@@ -3610,7 +3557,7 @@
         "react"
       ],
       "exports": [
-        "navigationMenuTriggerStyle,\r\n  NavigationMenu,\r\n  NavigationMenuList,\r\n  NavigationMenuItem,\r\n  NavigationMenuContent,\r\n  NavigationMenuTrigger,\r\n  NavigationMenuLink,\r\n  NavigationMenuIndicator,\r\n  NavigationMenuViewport,\r\n"
+        "navigationMenuTriggerStyle,\n  NavigationMenu,\n  NavigationMenuList,\n  NavigationMenuItem,\n  NavigationMenuContent,\n  NavigationMenuTrigger,\n  NavigationMenuLink,\n  NavigationMenuIndicator,\n  NavigationMenuViewport,\n"
       ],
       "symbols": [
         "NavigationMenu",
@@ -3635,7 +3582,7 @@
         "react"
       ],
       "exports": [
-        "Pagination,\r\n  PaginationContent,\r\n  PaginationLink,\r\n  PaginationItem,\r\n  PaginationPrevious,\r\n  PaginationNext,\r\n  PaginationEllipsis,\r\n"
+        "Pagination,\n  PaginationContent,\n  PaginationLink,\n  PaginationItem,\n  PaginationPrevious,\n  PaginationNext,\n  PaginationEllipsis,\n"
       ],
       "symbols": [
         "Pagination",
@@ -3747,7 +3694,7 @@
         "react"
       ],
       "exports": [
-        "Select,\r\n  SelectGroup,\r\n  SelectValue,\r\n  SelectTrigger,\r\n  SelectContent,\r\n  SelectLabel,\r\n  SelectItem,\r\n  SelectSeparator,\r\n  SelectScrollUpButton,\r\n  SelectScrollDownButton,\r\n"
+        "Select,\n  SelectGroup,\n  SelectValue,\n  SelectTrigger,\n  SelectContent,\n  SelectLabel,\n  SelectItem,\n  SelectSeparator,\n  SelectScrollUpButton,\n  SelectScrollDownButton,\n"
       ],
       "symbols": [
         "Select",
@@ -3790,7 +3737,7 @@
         "react"
       ],
       "exports": [
-        "Sheet,\r\n  SheetPortal,\r\n  SheetOverlay,\r\n  SheetTrigger,\r\n  SheetClose,\r\n  SheetContent,\r\n  SheetHeader,\r\n  SheetFooter,\r\n  SheetTitle,\r\n  SheetDescription,\r\n"
+        "Sheet,\n  SheetPortal,\n  SheetOverlay,\n  SheetTrigger,\n  SheetClose,\n  SheetContent,\n  SheetHeader,\n  SheetFooter,\n  SheetTitle,\n  SheetDescription,\n"
       ],
       "symbols": [
         "Sheet",
@@ -3826,7 +3773,7 @@
         "react"
       ],
       "exports": [
-        "Sidebar,\r\n  SidebarContent,\r\n  SidebarFooter,\r\n  SidebarGroup,\r\n  SidebarGroupAction,\r\n  SidebarGroupContent,\r\n  SidebarGroupLabel,\r\n  SidebarHeader,\r\n  SidebarInput,\r\n  SidebarInset,\r\n  SidebarMenu,\r\n  SidebarMenuAction,\r\n  SidebarMenuBadge,\r\n  SidebarMenuButton,\r\n  SidebarMenuItem,\r\n  SidebarMenuSkeleton,\r\n  SidebarMenuSub,\r\n  SidebarMenuSubButton,\r\n  SidebarMenuSubItem,\r\n  SidebarProvider,\r\n  SidebarRail,\r\n  SidebarSeparator,\r\n  SidebarTrigger,\r\n  useSidebar,\r\n"
+        "Sidebar,\n  SidebarContent,\n  SidebarFooter,\n  SidebarGroup,\n  SidebarGroupAction,\n  SidebarGroupContent,\n  SidebarGroupLabel,\n  SidebarHeader,\n  SidebarInput,\n  SidebarInset,\n  SidebarMenu,\n  SidebarMenuAction,\n  SidebarMenuBadge,\n  SidebarMenuButton,\n  SidebarMenuItem,\n  SidebarMenuSkeleton,\n  SidebarMenuSub,\n  SidebarMenuSubButton,\n  SidebarMenuSubItem,\n  SidebarProvider,\n  SidebarRail,\n  SidebarSeparator,\n  SidebarTrigger,\n  useSidebar,\n"
       ],
       "symbols": [
         "Comp",
@@ -3962,7 +3909,7 @@
         "react"
       ],
       "exports": [
-        "Table,\r\n  TableHeader,\r\n  TableBody,\r\n  TableFooter,\r\n  TableHead,\r\n  TableRow,\r\n  TableCell,\r\n  TableCaption,\r\n"
+        "Table,\n  TableHeader,\n  TableBody,\n  TableFooter,\n  TableHead,\n  TableRow,\n  TableCell,\n  TableCaption,\n"
       ],
       "symbols": [
         "Table",
@@ -4021,7 +3968,7 @@
         "react"
       ],
       "exports": [
-        "type ToastProps,\r\n  type ToastActionElement,\r\n  ToastProvider,\r\n  ToastViewport,\r\n  Toast,\r\n  ToastTitle,\r\n  ToastDescription,\r\n  ToastClose,\r\n  ToastAction,\r\n"
+        "type ToastProps,\n  type ToastActionElement,\n  ToastProvider,\n  ToastViewport,\n  Toast,\n  ToastTitle,\n  ToastDescription,\n  ToastClose,\n  ToastAction,\n"
       ],
       "symbols": [
         "Toast",
@@ -4655,7 +4602,6 @@
         "selectReplaced",
         "source",
         "state",
-        "status",
         "successor",
         "target",
         "texts",
@@ -5104,6 +5050,8 @@
         "@/components/agent-vitality-roster",
         "@/components/agents-world-office/agents-office-world",
         "@/components/agents-world-office/office-central-panel",
+        "@/components/blackroom-bridge-desks",
+        "@/components/blackroom-office",
         "@/components/clippers-office-area",
         "@/components/company-office/company-office",
         "@/components/kong-invitations-panel",
@@ -5111,6 +5059,7 @@
         "@/components/kong-operations-panel",
         "@/components/kong-repair-dialog",
         "@/components/office-connections-panel",
+        "@/components/office-journal-panel",
         "@/components/office-roster-panel",
         "@/components/office-verification-panel",
         "@/components/software-factory-panel",
@@ -5206,6 +5155,7 @@
         "moveAgentToRoom",
         "observer",
         "officeMapRef",
+        "openBlackRoomOffice",
         "openContactChat",
         "openHref",
         "openKongOffice",
@@ -7807,80 +7757,219 @@
       "kind": "script",
       "imports": [
         "../server/blackroom-deterministic-editor",
+        "../server/social-hub/blackroom-ingest",
         "../server/social-hub/metricool-calendar",
         "node:child_process",
-        "node:fs",
         "node:fs/promises",
         "node:os",
         "node:path",
-        "node:stream",
-        "node:stream/promises",
         "node:util"
       ],
       "exports": [
+        "BridgeDriveFile",
+        "CHUNK_BYTES",
+        "CLIP_DONE_STATUSES",
+        "CLIP_MAX_BYTES",
+        "CLOUD_VIDEO_BITRATE",
         "COOLDOWN_DAYS",
         "ClipRecord",
+        "ClipsControl",
         "CloudState",
         "DURATIONS",
-        "SET_SPACING_DAYS",
+        "PublishPlan",
+        "RunTally",
+        "SET_WINDOW_DAYS",
         "SLOT_HOURS",
         "SetRecord",
+        "SetSource",
+        "TrashDecision",
+        "UPLOAD_CHUNK_BYTES",
         "addDays",
+        "adoptOrphanPosts",
+        "backoffMs",
+        "chunkRanges",
+        "clipNetworks",
         "clipsOnDay",
+        "cloudRenderArgs",
+        "describeBadReply",
         "djsOnCooldown",
+        "driveErrorReason",
+        "httpInputArgs",
+        "isDownloadQuotaError",
+        "isPublishDay",
+        "isRetryableDrive",
+        "macBridgeActive",
+        "macBridgeSets",
+        "networkUseOnDay",
+        "parseSetDj",
         "pickDrops",
-        "planSetDays"
+        "pickSetSource",
+        "planSetDays",
+        "publishPlan",
+        "redactBearer",
+        "rollToPublishDay",
+        "runOutcome",
+        "trashDecision",
+        "trashProcessedEnabled",
+        "withHttpInput",
+        "youtubeDj",
+        "ytKey"
       ],
       "symbols": [
         "AGENT",
         "BASE",
+        "CHUNK_BYTES",
         "CLIPS_PER_SET",
+        "CLIP_DONE_STATUSES",
+        "CLIP_MAX_BYTES",
+        "CLOUD_VIDEO_BITRATE",
         "COOLDOWN_DAYS",
+        "Candidate",
         "DAYS_AHEAD",
         "DRY",
         "DURATIONS",
         "MAX_SETS_PER_RUN",
         "PER_DAY",
-        "SET_SPACING_DAYS",
+        "SET_WINDOW_DAYS",
         "SLOT_HOURS",
         "TOKEN",
+        "TRASH",
         "TZ",
+        "UPLOAD_CHUNK_BYTES",
+        "YoutubeIngestError",
         "addDays",
+        "adoptOrphanPosts",
+        "adopted",
+        "agentCopies",
         "api",
+        "auth",
+        "b64",
+        "backoffMs",
         "before",
+        "body",
+        "buf",
         "byId",
+        "bytes",
+        "caps",
+        "chunkRanges",
+        "clipNetworks",
         "clipsOnDay",
+        "cloudRenderArgs",
+        "connected",
+        "ct",
+        "d",
         "day",
         "dayMs",
         "days",
+        "describeBadReply",
         "dir",
         "dj",
+        "djOf",
         "djsOnCooldown",
-        "done",
+        "downloadSet",
+        "downloadYoutubeSet",
+        "driveErrorReason",
+        "driveKnown",
+        "driveSets",
+        "drop",
         "dur",
         "duration",
+        "e",
         "energy",
-        "fb",
-        "fresh",
+        "execRun",
+        "extra",
+        "f",
+        "fh",
+        "file",
+        "fmt",
+        "free",
+        "fromMac",
+        "fromMacIds",
+        "hint",
+        "httpInputArgs",
+        "i",
+        "isDownloadQuotaError",
+        "isPublishDay",
+        "isRetryableDrive",
         "json",
+        "known",
+        "line",
+        "listChannelVideos",
+        "listFormatsSummary",
+        "listRes",
+        "loc",
+        "macActive",
+        "macBridgeActive",
+        "macBridgeSets",
+        "macSel",
+        "macTitle",
         "main",
+        "manual",
+        "maxSets",
+        "meta",
+        "method",
+        "msg",
+        "n",
+        "netLine",
+        "networkUseOnDay",
+        "networks",
+        "note",
+        "off",
         "offsets",
+        "on",
         "out",
+        "outcome",
+        "parseSetDj",
+        "parts",
+        "perDay",
         "pick",
         "pickDrops",
+        "pickSetSource",
+        "plan",
         "planSetDays",
         "post",
         "processSet",
         "publishAt",
+        "publishPlan",
         "r",
+        "reason",
+        "rec",
+        "redactBearer",
+        "rollToPublishDay",
         "run",
+        "runOutcome",
         "saveState",
+        "sc",
+        "seconds",
+        "sel",
+        "setSource",
+        "setUrl",
+        "size",
+        "sleep",
         "slot",
         "src",
+        "stale",
         "t",
+        "targets",
+        "text",
+        "times",
         "todayEt",
         "total",
-        "up"
+        "trashDecision",
+        "trashProcessedEnabled",
+        "up",
+        "uploadSetToDrive",
+        "videos",
+        "wait",
+        "weekday",
+        "where",
+        "why",
+        "withHttpInput",
+        "words",
+        "youtubeDj",
+        "ytDlpAuthArgs",
+        "ytDlpError",
+        "ytKey"
       ],
       "routes": []
     },
@@ -8239,6 +8328,101 @@
         "verifyOnly",
         "waitForChildExit",
         "writeJson"
+      ],
+      "routes": []
+    },
+    {
+      "path": "script/blackroom-mac-bridge.mjs",
+      "kind": "script",
+      "imports": [
+        "node:child_process",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url"
+      ],
+      "exports": [
+        "BROWSERS",
+        "CHANNEL_ID",
+        "HEARTBEAT_MS",
+        "MIN_SET_SECONDS",
+        "UPLOAD_CHUNK",
+        "VERSION",
+        "YT_ID",
+        "chunks",
+        "classifyFailure",
+        "cookieArgs",
+        "downloadArgs",
+        "driveName",
+        "feedUrls",
+        "metaArgs",
+        "parseFeed",
+        "pickQueue",
+        "redact",
+        "resumeOffset",
+        "watchUrl"
+      ],
+      "symbols": [
+        "BROWSERS",
+        "CHANNEL_ID",
+        "COMMON",
+        "DIR",
+        "DL",
+        "HEARTBEAT_MS",
+        "MIN_SET_SECONDS",
+        "Paused",
+        "STATE",
+        "UPLOAD_CHUNK",
+        "VERSION",
+        "YT_ID",
+        "b",
+        "buf",
+        "ch",
+        "chunks",
+        "classifyFailure",
+        "cookieArgs",
+        "data",
+        "done",
+        "downloadArgs",
+        "driveName",
+        "e",
+        "feedUrls",
+        "fh",
+        "file",
+        "heartbeat",
+        "hub",
+        "id",
+        "j",
+        "job",
+        "listChannel",
+        "log",
+        "main",
+        "meta",
+        "metaArgs",
+        "next",
+        "off",
+        "out",
+        "parseFeed",
+        "partBytes",
+        "pickQueue",
+        "q",
+        "r",
+        "reason",
+        "redact",
+        "resumeOffset",
+        "runJob",
+        "runYtDlp",
+        "s",
+        "saveState",
+        "shutdown",
+        "skipVideo",
+        "sleep",
+        "stopChild",
+        "t",
+        "text",
+        "tick",
+        "watchUrl",
+        "xmlText"
       ],
       "routes": []
     },
@@ -11844,6 +12028,7 @@
       "path": "script/clippers-portfolio-metricool.mjs",
       "kind": "script",
       "imports": [
+        "../shared/clippers-fair-queue.mjs",
         "../shared/clippers-metricool-writer.mjs",
         "node:crypto"
       ],
@@ -11854,6 +12039,7 @@
         "LEGACY_ACCOUNT_ALIASES",
         "SCALED_DAILY_LIMIT",
         "TIME_ZONE",
+        "analyticsTimestamp",
         "canonicalAccount",
         "canonicalDestinationKey",
         "confirmedNonPublishingDraft",
@@ -11884,8 +12070,10 @@
         "accountEvidence",
         "active",
         "analytics",
+        "analyticsFallback",
         "analyticsPost",
         "analyticsPublicationTime",
+        "analyticsTimestamp",
         "asDraft",
         "at",
         "body",
@@ -11909,6 +12097,7 @@
         "destination",
         "destinationKey",
         "destinationSettings",
+        "direct",
         "disclosure",
         "draft",
         "draftHours",
@@ -11920,6 +12109,7 @@
         "exact",
         "exactPost",
         "facebookOwnerActionReason",
+        "fair",
         "field",
         "findDestination",
         "first",
@@ -11929,10 +12119,12 @@
         "hash",
         "head",
         "headers",
+        "hits",
         "hourClash",
         "hours",
         "id",
         "identity",
+        "int",
         "key",
         "legacy",
         "limit",
@@ -11950,9 +12142,12 @@
         "metric",
         "metrics",
         "metricsFrom",
+        "miss",
+        "ms",
         "native",
         "networkOptions",
         "networks",
+        "norm",
         "old",
         "others",
         "owned",
@@ -11965,6 +12160,7 @@
         "provider",
         "providerAt",
         "providerHealthFromRows",
+        "providerId",
         "providerMedia",
         "providerObservedAt",
         "providerTimestamp",
@@ -11972,7 +12168,9 @@
         "publishedAt",
         "quotaRows",
         "raw",
+        "rawRate",
         "reason",
+        "reasons",
         "refused",
         "reported",
         "reportedAt",
@@ -11984,6 +12182,7 @@
         "schedule",
         "scheduledTime",
         "schedulerId",
+        "slot",
         "status",
         "statusOf",
         "target",
@@ -11992,12 +12191,14 @@
         "tiktokTitle",
         "to",
         "url",
+        "v",
         "value",
         "valueForDestination",
         "verifiedMedia",
         "views",
         "wallClock",
         "when",
+        "why",
         "withOffset"
       ],
       "routes": []
@@ -13274,6 +13475,7 @@
       "imports": [
         "../shared/clippers-account-lanes.mjs",
         "../shared/clippers-auto-approval.mjs",
+        "../shared/clippers-fair-queue.mjs",
         "../shared/clippers-media-ledger.mjs",
         "../shared/clippers-priority-creators.mjs",
         "../shared/clippers-source-authorization.mjs",
@@ -13315,6 +13517,7 @@
         "mediaEntriesOf ",
         "nextHold",
         "nextSlot",
+        "observeBrandPosts",
         "overrideApplies",
         "parseSlots",
         "postItem",
@@ -13333,6 +13536,7 @@
         "HOLD_OWNER_ACTION",
         "HOLD_OWNER_NOTE",
         "HOUR",
+        "LATE_OBSERVATION_MAX_HOURS",
         "MAX_POSTS",
         "PRE_WRITE_ERRORS",
         "TRANSIENT_LANE_MISS",
@@ -13343,6 +13547,8 @@
         "activePost",
         "age",
         "ageHours",
+        "analyticsMemo",
+        "analyticsOnce",
         "api",
         "approvalState",
         "args",
@@ -13359,8 +13565,10 @@
         "beforeRenderState",
         "best",
         "blocked",
+        "brand",
         "broadcasterLanguage",
         "broadcasterLanguages",
+        "byDestination",
         "byLane",
         "bytes",
         "c",
@@ -13400,6 +13608,7 @@
         "detection",
         "dir",
         "discardPre",
+        "dk",
         "drop",
         "dropClaim",
         "dropped",
@@ -13419,6 +13628,7 @@
         "funnelSummary",
         "gate",
         "grant",
+        "groups",
         "growthOnly",
         "headers",
         "health",
@@ -13427,6 +13637,7 @@
         "heldByLane",
         "heldMediaBindingMatches",
         "heldPick",
+        "hit",
         "holdAuto",
         "hours",
         "id",
@@ -13436,6 +13647,7 @@
         "isHeld",
         "iso",
         "item",
+        "k",
         "keep",
         "keepUrls",
         "key",
@@ -13462,12 +13674,15 @@
         "minIntervalMs",
         "mine",
         "minute",
+        "missed",
+        "near",
         "needsLanguage",
         "nextDay",
         "nextHold",
         "nextSlot",
         "ns",
         "oa",
+        "observeBrandPosts",
         "office",
         "options",
         "ordinary",
@@ -13521,6 +13736,8 @@
         "scheduledAt",
         "seen",
         "segment",
+        "series",
+        "seriesPerformanceFromKeys",
         "setClip",
         "sha",
         "slotConfig",
@@ -13535,6 +13752,7 @@
         "store",
         "storedEvidence",
         "target",
+        "texts",
         "title",
         "today",
         "tried",
@@ -13544,6 +13762,7 @@
         "unique",
         "unrequested",
         "update",
+        "urlId",
         "usedToday",
         "valid",
         "verifyPublicMedia",
@@ -14979,6 +15198,37 @@
       "routes": []
     },
     {
+      "path": "script/dropshipping-hot-products.ts",
+      "kind": "script",
+      "imports": [
+        "../server/database-url",
+        "../server/dropshipping-ceo",
+        "../server/dropshipping-hot-products",
+        "../shared/ai-model-policy",
+        "node:fs",
+        "pg"
+      ],
+      "exports": [],
+      "symbols": [
+        "c",
+        "db",
+        "docs",
+        "engine",
+        "j",
+        "key",
+        "model",
+        "now",
+        "owner",
+        "pool",
+        "r",
+        "res",
+        "result",
+        "seed",
+        "summarize"
+      ],
+      "routes": []
+    },
+    {
       "path": "script/ensure-radio-tiktok-drive-folder.ts",
       "kind": "script",
       "imports": [
@@ -15111,6 +15361,8 @@
       ],
       "exports": [
         "NEWS_EXECUTION_ID",
+        "ORPHAN_JOBS_MODE",
+        "ORPHAN_POLICY",
         "RESOLUTION_POLICY",
         "ResolutionReceipt",
         "ResolutionStep",
@@ -15119,23 +15371,31 @@
         "holdNeedles",
         "parseResolveArgs",
         "planAllApiUnknown",
+        "planOrphanJobs",
         "planUnknownResolution",
         "runUnknownResolution"
       ],
       "symbols": [
         "NEWS_EXECUTION_ID",
+        "ORPHAN_JOBS_MODE",
+        "ORPHAN_POLICY",
         "Plan",
         "RESOLUTION_POLICY",
+        "ResolutionPolicy",
         "all",
         "amounts",
         "anyUnknownSeen",
         "apiRows",
+        "apiUnknown",
         "base",
         "children",
         "describePlan",
         "digest",
         "done",
         "evidence",
+        "ext",
+        "externalOpen",
+        "found",
         "fullAmount",
         "holdNeedles",
         "identifier",
@@ -15146,10 +15406,15 @@
         "micro",
         "needles",
         "open",
+        "orphanJobs",
+        "orphans",
         "parseResolveArgs",
         "planAllApiUnknown",
+        "planOrphanJobs",
         "planUnknownResolution",
         "planned",
+        "raw",
+        "referenced",
         "resolutions",
         "resolved",
         "resolvedBefore",
@@ -15324,6 +15589,162 @@
         "upgradeReviewedInstallation",
         "upgrading",
         "xml"
+      ],
+      "routes": []
+    },
+    {
+      "path": "script/kong-cloud-budget.test.mjs",
+      "kind": "script",
+      "imports": [
+        "esbuild",
+        "node:assert/strict",
+        "node:module",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "env",
+        "fixture",
+        "grant",
+        "input",
+        "mod",
+        "now",
+        "out",
+        "pricing",
+        "transport"
+      ],
+      "routes": []
+    },
+    {
+      "path": "script/kong-cloud-maker.mjs",
+      "kind": "script",
+      "imports": [
+        "./kong-repair-subscription-worker.mjs",
+        "node:crypto"
+      ],
+      "exports": [
+        "checkedPatch",
+        "runKongCloudOnce"
+      ],
+      "symbols": [
+        "actors",
+        "base",
+        "body",
+        "branch",
+        "bytes",
+        "checkedPatch",
+        "claim",
+        "content",
+        "data",
+        "digest",
+        "excerpt",
+        "fail",
+        "fields",
+        "key",
+        "lines",
+        "marker",
+        "message",
+        "modulePath",
+        "obj",
+        "offset",
+        "original",
+        "patch",
+        "pin",
+        "prompt",
+        "publish",
+        "raw",
+        "readFile",
+        "receipt",
+        "ref",
+        "runKongCloudOnce",
+        "scan",
+        "scope",
+        "secret",
+        "sensitive",
+        "sha",
+        "single",
+        "sourcePath",
+        "src",
+        "start",
+        "testPath",
+        "tree",
+        "trusted",
+        "unsafe",
+        "verify"
+      ],
+      "routes": []
+    },
+    {
+      "path": "script/kong-cloud-worker.ts",
+      "kind": "script",
+      "imports": [
+        "./kong-cloud-maker.mjs",
+        "esbuild",
+        "node:url"
+      ],
+      "exports": [
+        "failingFrame",
+        "failureCode",
+        "syntax"
+      ],
+      "symbols": [
+        "details",
+        "failingFrame",
+        "failureCode",
+        "frame",
+        "knownFailures",
+        "loader",
+        "localFrames",
+        "main",
+        "result",
+        "review",
+        "syntax"
+      ],
+      "routes": []
+    },
+    {
+      "path": "script/kong-invitations-ui-fixture.mjs",
+      "kind": "script",
+      "imports": [
+        "../server/kong-invitation-receipts.ts",
+        "../shared/agent-council.ts",
+        "./client/src/components/kong-invitations-panel",
+        "@tanstack/react-query",
+        "esbuild",
+        "express",
+        "node:fs/promises",
+        "node:path",
+        "react",
+        "react-dom/client"
+      ],
+      "exports": [],
+      "symbols": [
+        "app",
+        "at",
+        "client",
+        "css",
+        "receipt",
+        "root",
+        "server",
+        "url"
+      ],
+      "routes": [
+        "/",
+        "/api/agent-council/state",
+        "/api/agents-office/kong-invitations",
+        "/fixture.js",
+        "/fixture/mismatch"
+      ]
+    },
+    {
+      "path": "script/kong-release-owner-check.ts",
+      "kind": "script",
+      "imports": [
+        "../server/kong-release-owner"
+      ],
+      "exports": [],
+      "symbols": [
+        "diagnostic"
       ],
       "routes": []
     },
@@ -15562,6 +15983,44 @@
         "validationWorkspace",
         "workspace",
         "writePrivate"
+      ],
+      "routes": []
+    },
+    {
+      "path": "script/kong-video-brief.mjs",
+      "kind": "script",
+      "imports": [
+        "../shared/kong-video-brief.mjs",
+        "./social-analytics/provider.mjs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "exports": [
+        "collectKongAnalytics",
+        "publishDecision",
+        "runKongVideoBrief"
+      ],
+      "symbols": [
+        "args",
+        "brief",
+        "code",
+        "collectKongAnalytics",
+        "decision",
+        "dryRun",
+        "fromDate",
+        "held",
+        "main",
+        "markdown",
+        "out",
+        "outIndex",
+        "posts",
+        "publishDecision",
+        "report",
+        "resolved",
+        "rows",
+        "runKongVideoBrief",
+        "toDate"
       ],
       "routes": []
     },
@@ -16186,6 +16645,7 @@
         "monthUtc",
         "parseOwner",
         "shapeCapabilityTraining",
+        "shapeCeoRemedy",
         "shapeCompanyOrders",
         "shapeCouncil",
         "shapeCreditPacer",
@@ -16208,6 +16668,8 @@
         "POLICY_STATUSES",
         "PROVENANCE_KINDS",
         "PROVENANCE_STATUSES",
+        "REMEDY_ACTIONS",
+        "REMEDY_CAUSES",
         "ROLE_RE",
         "RUN_STATUSES",
         "allowed",
@@ -16220,6 +16682,7 @@
         "count",
         "countByStatus",
         "date",
+        "digest",
         "entries",
         "enumCode",
         "execution",
@@ -16249,6 +16712,7 @@
         "rows",
         "runs",
         "shapeCapabilityTraining",
+        "shapeCeoRemedy",
         "shapeCompanyOrders",
         "shapeCouncil",
         "shapeCreditPacer",
@@ -17333,14 +17797,19 @@
         "node:url",
         "node:util"
       ],
-      "exports": [],
+      "exports": [
+        "CandidateChange",
+        "officeUiCandidatePathAllowed",
+        "officeUiCandidateScopeValid",
+        "parseRawDiff"
+      ],
       "symbols": [
         "BROWSER",
         "NODE",
+        "OFFICE_UI_CANDIDATE_SCOPE",
         "base",
         "built",
         "bundle",
-        "changed",
         "code",
         "container",
         "diagnostic",
@@ -17348,8 +17817,15 @@
         "e",
         "exec",
         "harness",
+        "m",
         "main",
+        "mode",
         "name",
+        "officeUiCandidatePathAllowed",
+        "officeUiCandidateScopeValid",
+        "parseRawDiff",
+        "parts",
+        "raw",
         "staticManifest",
         "stderr",
         "temp"
@@ -18425,6 +18901,7 @@
         "./kong-company",
         "./kong-invitation-receipts",
         "./office-capability-training",
+        "./office-ceo-remedy",
         "./office-desk-work",
         "./office-internal-work",
         "./office-kong",
@@ -18436,6 +18913,7 @@
         "@shared/agent-company",
         "@shared/agent-council",
         "@shared/agent-integrations",
+        "@shared/agent-journal",
         "@shared/agent-live-status",
         "@shared/agent-self-improvement",
         "@shared/agent-vitality",
@@ -18443,6 +18921,7 @@
         "@shared/blackroom-academy",
         "@shared/blackroom-team",
         "@shared/kong-supervisor",
+        "@shared/skill-auto-apply",
         "node:crypto",
         "node:fs/promises",
         "node:path"
@@ -18649,6 +19128,7 @@
         "runScoutOnce",
         "runner",
         "safe",
+        "samples",
         "schedule",
         "scheduleKongCatchUp",
         "schema",
@@ -18656,6 +19136,7 @@
         "setAgentCouncilUser",
         "settleReviewEvaluations",
         "settled",
+        "settledFailures",
         "slowReads",
         "specialist",
         "specialistNames",
@@ -26170,6 +26651,8 @@
         "dropshippingSocialPostBatchSchema",
         "dropshippingSocialPublishSchema",
         "dropshippingSupplierReviewSchema",
+        "evaluateDropshippingProductResearch",
+        "evaluateDropshippingSupplier",
         "getDropshippingCeoSnapshot",
         "getDropshippingExecutionSetup",
         "getDropshippingLaunchReadiness",
@@ -26216,7 +26699,8 @@
         "setDropshippingSocialAnalysesPathForTests",
         "setDropshippingSocialMetricsPathForTests",
         "setDropshippingSocialPostsPathForTests",
-        "setDropshippingSuppliersPathForTests"
+        "setDropshippingSuppliersPathForTests",
+        "upsertDropshippingHotProductResearch"
       ],
       "symbols": [
         "DAILY_SPEND_CAP_USD",
@@ -26284,6 +26768,7 @@
         "approvedSpendWouldOverrunCash",
         "approvedToRiskUsd",
         "asksLargeCampaign",
+        "at",
         "averageOrderValueUsd",
         "batch",
         "before",
@@ -26421,6 +26906,9 @@
         "estimatedOrdersNeeded",
         "estimatedProfitUsd",
         "estimatedUnitCostUsd",
+        "evaluateDropshippingProductResearch",
+        "evaluateDropshippingSupplier",
+        "evaluated",
         "evidenceScore",
         "exceedsActiveBudget",
         "exceedsBudget",
@@ -26495,6 +26983,8 @@
         "items",
         "json",
         "kept",
+        "keptProducts",
+        "keptSuppliers",
         "landedCostUsd",
         "largeCampaignBlockedReason",
         "largeCampaignReady",
@@ -26626,11 +27116,14 @@
         "prepareDropshippingApprovalOutboxMigration",
         "prepareDropshippingFulfillment",
         "prepareDropshippingLaunchPackApprovalQueue",
+        "previous",
+        "previousSupplier",
         "priceGapVsCompetitorUsd",
         "product",
         "productApprovals",
         "productCreateInput",
         "productEconomicsPersistedSchema",
+        "productIds",
         "productName",
         "productScorecardPersistedSchema",
         "productSignalKey",
@@ -26692,6 +27185,7 @@
         "response",
         "result",
         "retargetBudgetUsd",
+        "retire",
         "revenueGapUsd",
         "reviewDropshippingSupplier",
         "riskFlags",
@@ -26780,7 +27274,9 @@
         "subagentReviews",
         "summarizeLedger",
         "summary",
+        "supplier",
         "supplierConfig",
+        "supplierIds",
         "supplierMissing",
         "supplierRequiredEnv",
         "supplierResult",
@@ -26805,6 +27301,7 @@
         "totals",
         "trimmed",
         "unfulfilledOrders",
+        "upsertDropshippingHotProductResearch",
         "userErrors",
         "valid",
         "value",
@@ -26819,6 +27316,132 @@
         "winningHook",
         "winningPlatform",
         "writeJsonArray"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/dropshipping-hot-products-seed.json",
+      "kind": "server",
+      "imports": [],
+      "exports": [],
+      "symbols": [],
+      "routes": []
+    },
+    {
+      "path": "server/dropshipping-hot-products.ts",
+      "kind": "server",
+      "imports": [
+        "./office-role-snapshots",
+        "./office-source-documents",
+        "node:crypto"
+      ],
+      "exports": [
+        "AFFILIATE_FEE_RATE",
+        "HotCandidate",
+        "HotRun",
+        "HotSource",
+        "HotSourceId",
+        "HotState",
+        "Marker",
+        "PLATFORM_FEE_RATE",
+        "SOURCE_URLS",
+        "STATE_RUNS_KEPT",
+        "TOP_N",
+        "TopEntry",
+        "candidatesFromSeed",
+        "deliveryFlags",
+        "emptyHotState",
+        "engineInputs",
+        "fetchSources",
+        "hotProductsJournalLines",
+        "hotStateOwnerKey",
+        "keywords",
+        "matchSignals",
+        "netMargin",
+        "parseHotState",
+        "parseSource",
+        "persistHotDocuments",
+        "rankTop",
+        "readHotState",
+        "runHotProductsLoop",
+        "scoreCandidate",
+        "writeHotState"
+      ],
+      "symbols": [
+        "AFFILIATE_FEE_RATE",
+        "FetchLike",
+        "Kind",
+        "PLATFORM_FEE_RATE",
+        "RISK",
+        "STATE_RUNS_KEPT",
+        "STOP",
+        "TOP_N",
+        "at",
+        "byKey",
+        "candidates",
+        "candidatesFromSeed",
+        "count",
+        "ctrl",
+        "d",
+        "day",
+        "decode",
+        "deliveryFlags",
+        "document",
+        "dropped",
+        "emptyHotState",
+        "engine",
+        "engineInputs",
+        "existing",
+        "feesUsd",
+        "fetchSources",
+        "first",
+        "fresh",
+        "holidayDelivery",
+        "hotProductsJournalLines",
+        "hotStateOwnerKey",
+        "item",
+        "items",
+        "json",
+        "keep",
+        "keywords",
+        "landedCostUsd",
+        "lines",
+        "m",
+        "margin",
+        "matchSignals",
+        "mine",
+        "msg",
+        "n",
+        "netMargin",
+        "netMarginPct",
+        "netProfitUsd",
+        "off",
+        "parseHotState",
+        "parseSource",
+        "persistHotDocuments",
+        "prev",
+        "previous",
+        "r",
+        "rank",
+        "rankTop",
+        "readHotState",
+        "retireKeys",
+        "risk",
+        "round",
+        "rowKind",
+        "run",
+        "runHotProductsLoop",
+        "score",
+        "scoreCandidate",
+        "scored",
+        "slug",
+        "sources",
+        "supplierName",
+        "trend",
+        "usWarehouse",
+        "v",
+        "words",
+        "writeHotState"
       ],
       "routes": []
     },
@@ -27481,6 +28104,7 @@
         "express"
       ],
       "exports": [
+        "DEFAULT_GOOGLE_DRIVE_SCOPES",
         "createGoogleDriveAuthorizationUrl",
         "exchangeGoogleDriveAuthorizationCode",
         "getGoogleDriveOAuthClient",
@@ -27919,6 +28543,58 @@
         "value",
         "view",
         "who"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/kong-cloud-budget.ts",
+      "kind": "server",
+      "imports": [
+        "./agent-council-store",
+        "./factory-api-cache-usage",
+        "./factory-api-invocation",
+        "./factory-api-sdk",
+        "./factory-api-token-cost",
+        "./shared-openai-credit-execution",
+        "./shared-openai-credit-ledger",
+        "./shared-openai-credit-runtime",
+        "./shared-openai-credit-store",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "exports": [
+        "generateKongPatch",
+        "kongCloudBudgetReady"
+      ],
+      "symbols": [
+        "Input",
+        "actualMicroUsd",
+        "body",
+        "content",
+        "data",
+        "endpoint",
+        "env",
+        "expires",
+        "generateKongPatch",
+        "guarded",
+        "invoke",
+        "key",
+        "kongCloudBudgetReady",
+        "ledger",
+        "limit",
+        "maximumMicroUsd",
+        "messages",
+        "ms",
+        "path",
+        "price",
+        "raw",
+        "result",
+        "runtime",
+        "signal",
+        "store",
+        "usage",
+        "value",
+        "view"
       ],
       "routes": []
     },
@@ -28637,6 +29313,39 @@
       "routes": []
     },
     {
+      "path": "server/kong-release-owner.ts",
+      "kind": "server",
+      "imports": [
+        "./agent-council-store",
+        "./user-context",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "exports": [
+        "checkKongReleaseOwner",
+        "verifyLegacyReleaseOwner"
+      ],
+      "symbols": [
+        "OwnerCheck",
+        "Proof",
+        "account",
+        "budget",
+        "checkKongReleaseOwner",
+        "client",
+        "deny",
+        "env",
+        "file",
+        "office",
+        "operator",
+        "pool",
+        "project",
+        "proof",
+        "row",
+        "verifyLegacyReleaseOwner"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/kong-repair-bridge.ts",
       "kind": "server",
       "imports": [
@@ -28849,6 +29558,72 @@
       "routes": []
     },
     {
+      "path": "server/kong-repair-release.ts",
+      "kind": "server",
+      "imports": [
+        "./kong-repair-bridge",
+        "node:crypto"
+      ],
+      "exports": [
+        "ReleaseDecision",
+        "classifyKongChange",
+        "evaluateKongRelease",
+        "readKongReleaseDecision",
+        "recordKongRelease",
+        "runKongReleaseWorker"
+      ],
+      "symbols": [
+        "Change",
+        "Delivery",
+        "Evidence",
+        "Notice",
+        "Saved",
+        "added",
+        "authorized",
+        "before",
+        "branch",
+        "bridge",
+        "byActor",
+        "candidates",
+        "classifyKongChange",
+        "config",
+        "decision",
+        "decisions",
+        "digest",
+        "evaluateKongRelease",
+        "github",
+        "head",
+        "id",
+        "lines",
+        "linked",
+        "message",
+        "names",
+        "namespace",
+        "owner",
+        "ownerDelivery",
+        "p",
+        "pr",
+        "prNumber",
+        "push",
+        "qaReviewer",
+        "raw",
+        "readKongReleaseDecision",
+        "recordKongRelease",
+        "repo",
+        "review",
+        "runKongReleaseWorker",
+        "same",
+        "sha",
+        "source",
+        "start",
+        "store",
+        "test",
+        "text",
+        "token"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/kong-repair-routes.ts",
       "kind": "server",
       "imports": [
@@ -28903,7 +29678,8 @@
       "exports": [
         "getKongRepairBridge",
         "readKongRepairGithubReadiness",
-        "readKongRepairMakerHealth"
+        "readKongRepairMakerHealth",
+        "readProof"
       ],
       "symbols": [
         "actors",
@@ -29121,7 +29897,7 @@
       "exports": [
         "createLocalAuthUser",
         "hasLocalAuthSession",
-        "hashPassword,\r\n  isLocalAuthEnabled,\r\n  isLocalAuthRegistrationAllowed,\r\n  normalizeUsername,\r\n  sanitizeAuthUser,\r\n  verifyPassword,\r\n",
+        "hashPassword,\n  isLocalAuthEnabled,\n  isLocalAuthRegistrationAllowed,\n  normalizeUsername,\n  sanitizeAuthUser,\n  verifyPassword,\n",
         "localAuthAccountSchema",
         "localAuthRateLimit",
         "registerLocalAuthRoutes",
@@ -30154,6 +30930,28 @@
       "routes": []
     },
     {
+      "path": "server/office-academy-reconciliation.ts",
+      "kind": "server",
+      "imports": [
+        "../shared/agent-company",
+        "./shared-openai-credit-ledger",
+        "node:crypto"
+      ],
+      "exports": [
+        "settledReviewerFailures"
+      ],
+      "symbols": [
+        "blocked",
+        "key",
+        "matches",
+        "receipts",
+        "rows",
+        "settled",
+        "settledReviewerFailures"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/office-academy-runner.ts",
       "kind": "server",
       "imports": [
@@ -30187,9 +30985,11 @@
         "incumbentCost",
         "incumbentDurationMs",
         "incumbentGrade",
+        "isMeteredProvider",
         "jobs",
         "metadata",
         "now",
+        "provider",
         "recorded",
         "reserveAcademyReview",
         "run",
@@ -30565,6 +31365,102 @@
         "state",
         "validateCareerReconciliationMarker",
         "validateOriginal"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/office-ceo-remedy.ts",
+      "kind": "server",
+      "imports": [
+        "../shared/agent-company",
+        "node:crypto"
+      ],
+      "exports": [
+        "CEO_REMEDY_COUNCIL_STALE_MS",
+        "CEO_REMEDY_MAX_OPEN_ORDERS",
+        "CEO_REMEDY_MAX_ORDERS_PER_DAY",
+        "CEO_REMEDY_STALE_ESCALATE_MS",
+        "CeoRemedyState",
+        "CouncilSummary",
+        "KongAgentSummary",
+        "RemedyAction",
+        "RemedyCause",
+        "RemedyCouncil",
+        "RemedyIssue",
+        "RemedyItem",
+        "RoleSummary",
+        "ceoRemedyView",
+        "classifyCouncil",
+        "classifyKong",
+        "classifyRole",
+        "councilRunning",
+        "createCeoRemedyRunner",
+        "digestText",
+        "emptyCeoRemedy",
+        "markDigestSent",
+        "parseCeoRemedy",
+        "planCeoRemedy",
+        "queueDailyDigest",
+        "remedyOrderText",
+        "summarizeRoleWork"
+      ],
+      "symbols": [
+        "CEO_REMEDY_COUNCIL_STALE_MS",
+        "CEO_REMEDY_MAX_OPEN_ORDERS",
+        "CEO_REMEDY_MAX_ORDERS_PER_DAY",
+        "CEO_REMEDY_STALE_ESCALATE_MS",
+        "CONFIG",
+        "INFORMATIONAL",
+        "MAX_ITEMS",
+        "MISSING",
+        "STALE",
+        "at",
+        "auto",
+        "base",
+        "blocker",
+        "box",
+        "ceoRemedyView",
+        "classifyCouncil",
+        "classifyKong",
+        "classifyRole",
+        "codes",
+        "councilRunning",
+        "createCeoRemedyRunner",
+        "day",
+        "digest",
+        "digestText",
+        "emptyCeoRemedy",
+        "existing",
+        "failed",
+        "hash",
+        "id",
+        "iso",
+        "jobs",
+        "latest",
+        "lines",
+        "live",
+        "markDigestSent",
+        "now",
+        "openRemedy",
+        "ordersToday",
+        "parseCeoRemedy",
+        "pending",
+        "planCeoRemedy",
+        "previous",
+        "prior",
+        "queueDailyDigest",
+        "remedyOrderText",
+        "resolved",
+        "result",
+        "robertLine",
+        "s",
+        "since",
+        "state",
+        "summarizeRoleWork",
+        "tick",
+        "today",
+        "v",
+        "was"
       ],
       "routes": []
     },
@@ -31775,6 +32671,7 @@
         "add",
         "auditGithubRole",
         "auditSavedRole",
+        "auditStripeRole",
         "data",
         "failingConclusions",
         "finish",
@@ -31785,7 +32682,8 @@
         "read",
         "readable",
         "rows",
-        "scopes"
+        "scopes",
+        "stripeLimits"
       ],
       "routes": []
     },
@@ -31893,13 +32791,21 @@
         "PendingOfficeRole",
         "RoleSnapshot",
         "SQL_AUDIT_ROLES",
+        "STRIPE_AUDIT_ROLES",
+        "STRIPE_BLOCK_CODES",
+        "STRIPE_WINDOW_DAYS",
         "SnapshotRole",
         "SqlAuditRole",
+        "StripeAuditRole",
+        "StripeBlockCode",
+        "StripeSnapshotScope",
         "auditRows",
         "githubRecordId",
         "readRoleSnapshot",
         "revenueDurableOwnerKey",
         "sourceDigest",
+        "stripeRecordId",
+        "stripeRows",
         "validateRoleSnapshot"
       ],
       "symbols": [
@@ -31908,6 +32814,9 @@
         "GITHUB_MAX_REPOSITORIES",
         "PENDING_OFFICE_ROLES",
         "SQL_AUDIT_ROLES",
+        "STRIPE_AUDIT_ROLES",
+        "STRIPE_BLOCK_CODES",
+        "STRIPE_WINDOW_DAYS",
         "auditRows",
         "body",
         "canonical",
@@ -31921,19 +32830,25 @@
         "githubState",
         "identity",
         "isGithubRole",
+        "minor",
         "normalize",
         "permission",
         "queryOwner",
         "readRoleSnapshot",
         "result",
         "revenueDurableOwnerKey",
+        "role",
         "rows",
         "s",
         "scope",
         "snapshot",
         "sourceDigest",
+        "stripeRecordId",
+        "stripeRows",
+        "stripeScope",
         "timestamp",
-        "validateRoleSnapshot"
+        "validateRoleSnapshot",
+        "validateStripeSnapshot"
       ],
       "routes": []
     },
@@ -31974,6 +32889,7 @@
         "remaining",
         "retained",
         "start",
+        "stripeMode",
         "ttl",
         "webMode"
       ],
@@ -32053,11 +32969,14 @@
         "origin",
         "owner",
         "pending",
+        "pool",
         "registerOfficeRoutes",
         "report",
         "result",
+        "roster",
         "run",
         "runtime",
+        "state",
         "userId",
         "workerDisabled"
       ],
@@ -32065,6 +32984,7 @@
         "/api/agents-office/cities",
         "/api/agents-office/connections",
         "/api/agents-office/contact-action",
+        "/api/agents-office/journal",
         "/api/agents-office/kong-snapshot",
         "/api/agents-office/roster-status",
         "/api/agents-office/runs",
@@ -32572,6 +33492,69 @@
       "routes": []
     },
     {
+      "path": "server/office-stripe-role-source.ts",
+      "kind": "server",
+      "imports": [
+        "./office-role-snapshots"
+      ],
+      "exports": [
+        "STRIPE_READONLY_KEY_ENV",
+        "STRIPE_READ_DEADLINE_MS",
+        "STRIPE_REQUEST_TIMEOUT_MS",
+        "classifyStripeBusiness",
+        "readStripeRoleSnapshot"
+      ],
+      "symbols": [
+        "API",
+        "Fetch",
+        "MAX_BODY_CHARS",
+        "MAX_PAGES",
+        "PAYOUT_STATUS",
+        "RESTRICTED",
+        "STRIPE_READONLY_KEY_ENV",
+        "STRIPE_READ_DEADLINE_MS",
+        "STRIPE_REQUEST_TIMEOUT_MS",
+        "StripeReadBlock",
+        "amount",
+        "bal",
+        "balance",
+        "body",
+        "bt",
+        "business",
+        "classifyStripeBusiness",
+        "createClient",
+        "ctl",
+        "cur",
+        "currency",
+        "fee",
+        "g",
+        "get",
+        "groups",
+        "headers",
+        "int",
+        "invalid",
+        "key",
+        "last",
+        "list",
+        "md",
+        "nonNegInt",
+        "now",
+        "out",
+        "pay",
+        "readControl",
+        "readRevenue",
+        "readStripeRoleSnapshot",
+        "remaining",
+        "rows",
+        "since",
+        "status",
+        "texts",
+        "timer",
+        "url"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/office-training-receipts.ts",
       "kind": "server",
       "imports": [
@@ -32828,10 +33811,12 @@
         "capabilityModule",
         "capabilityTick",
         "capabilityTrainer",
+        "ceoRemedy",
         "checkProtocol",
         "council",
         "current",
         "editorialWork",
+        "ev",
         "execution",
         "executionBase",
         "internal",
@@ -34114,7 +35099,7 @@
         "./utils"
       ],
       "exports": [
-        "batchProcess,\r\n  batchProcessWithSSE,\r\n  isRateLimitError,\r\n  type BatchOptions,\r\n"
+        "batchProcess,\n  batchProcessWithSSE,\n  isRateLimitError,\n  type BatchOptions,\n"
       ],
       "symbols": [],
       "routes": []
@@ -35390,15 +36375,16 @@
         "zod"
       ],
       "exports": [
-        "loadSharedCreditRuntime"
+        "loadSharedCreditRuntime",
+        "sharedCreditConfigSchema"
       ],
       "symbols": [
         "config",
-        "configSchema",
         "ledger",
         "loadSharedCreditRuntime",
         "path",
-        "raw"
+        "raw",
+        "sharedCreditConfigSchema"
       ],
       "routes": []
     },
@@ -35646,6 +36632,223 @@
       "routes": []
     },
     {
+      "path": "server/social-hub/blackroom-bridge.ts",
+      "kind": "server",
+      "imports": [
+        "./blackroom-ingest",
+        "./drive-sets",
+        "express",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "exports": [
+        "BRIDGE_STATE_KEY",
+        "BRIDGE_TZ",
+        "BridgeDeps",
+        "BridgeDevice",
+        "BridgeHeartbeat",
+        "BridgePhase",
+        "BridgeState",
+        "CLIPS_STATE_KEY",
+        "ClipSchedule",
+        "DEFAULT_SCHEDULE",
+        "ONLINE_WINDOW_MS",
+        "ProcessedVideo",
+        "SKIP_REASONS",
+        "TOKEN_PREFIX",
+        "bridgeView",
+        "emptyBridgeState",
+        "findDevice",
+        "hashToken",
+        "installCommand",
+        "isOnline",
+        "newDeviceToken",
+        "normalizeBridgeState",
+        "processedIds",
+        "publicBase",
+        "registerBlackRoomBridgeRoutes",
+        "renderInstaller",
+        "sanitizeHeartbeat",
+        "uninstallCommand",
+        "validateSchedule"
+      ],
+      "symbols": [
+        "BRIDGE_STATE_KEY",
+        "BRIDGE_TZ",
+        "CLIPS_STATE_KEY",
+        "ONLINE_WINDOW_MS",
+        "SKIP_REASONS",
+        "TOKEN_PREFIX",
+        "agent",
+        "at",
+        "base",
+        "bridgeView",
+        "c",
+        "clean",
+        "current",
+        "d",
+        "days",
+        "device",
+        "devices",
+        "driveId",
+        "emptyBridgeState",
+        "env",
+        "fail",
+        "findDevice",
+        "got",
+        "hashToken",
+        "hb",
+        "host",
+        "id",
+        "ids",
+        "installCommand",
+        "isOnline",
+        "lastClipSet",
+        "live",
+        "local",
+        "mutate",
+        "name",
+        "newDeviceToken",
+        "next",
+        "normalizeBridgeState",
+        "out",
+        "owner",
+        "perDay",
+        "phase",
+        "processedIds",
+        "publicBase",
+        "queue",
+        "readClips",
+        "readState",
+        "registerBlackRoomBridgeRoutes",
+        "renderInstaller",
+        "s",
+        "sanitizeHeartbeat",
+        "schedule",
+        "scriptDir",
+        "sets",
+        "skipped",
+        "status",
+        "times",
+        "title",
+        "token",
+        "tpl",
+        "uninstallCommand",
+        "upcoming",
+        "validateSchedule",
+        "want",
+        "writeState"
+      ],
+      "routes": [
+        "/api/blackroom-bridge/control",
+        "/api/blackroom-bridge/devices",
+        "/api/blackroom-bridge/devices/:id/revoke",
+        "/api/blackroom-bridge/install-command",
+        "/api/blackroom-bridge/schedule",
+        "/api/blackroom-bridge/status",
+        "/blackroom-bridge-agent/done",
+        "/blackroom-bridge-agent/heartbeat",
+        "/blackroom-bridge-agent/upload-session",
+        "/blackroom-bridge/install.sh",
+        "/blackroom-bridge/worker.mjs"
+      ]
+    },
+    {
+      "path": "server/social-hub/blackroom-ingest.ts",
+      "kind": "server",
+      "imports": [
+        "../../shared/social-hub"
+      ],
+      "exports": [
+        "BLACKROOM_YT_CHANNEL_ID",
+        "BLACKROOM_YT_HANDLE",
+        "CLIP_NETWORKS",
+        "ClipNetwork",
+        "DEFAULT_NETWORK_CAPS",
+        "HubAccount",
+        "KnownDriveSet",
+        "MIN_SET_SECONDS",
+        "SAME_SET_WINDOW_DAYS",
+        "YTDLP_FORMAT_SELECTOR",
+        "YT_VIDEO_ID",
+        "YoutubeFeedVideo",
+        "YoutubeLedgerEntry",
+        "YoutubeReason",
+        "blackRoomAccounts",
+        "blackRoomFeedUrls",
+        "classifyYtDlpFailure",
+        "clipCaption",
+        "clipTargets",
+        "isOwnChannelVideo",
+        "isRunnerBlock",
+        "missingNetworks",
+        "networkCaps",
+        "parseYoutubeFeed",
+        "redactYtDlpOutput",
+        "selectYoutubeCandidates",
+        "shortsTitle",
+        "stopsYoutubeForRun",
+        "youtubeWatchUrl",
+        "ytDlpDownloadArgs",
+        "ytDlpFormatSummary",
+        "ytDlpListFormatsArgs",
+        "ytDlpMetaArgs"
+      ],
+      "symbols": [
+        "BLACKROOM_YT_CHANNEL_ID",
+        "BLACKROOM_YT_HANDLE",
+        "CLIP_NETWORKS",
+        "KNOWN_BLACKROOM_IDS",
+        "MIN_SET_SECONDS",
+        "SAME_SET_WINDOW_DAYS",
+        "YTDLP_COMMON",
+        "YTDLP_FORMAT_SELECTOR",
+        "YT_VIDEO_ID",
+        "acc",
+        "audio",
+        "blackRoomAccounts",
+        "blackRoomFeedUrls",
+        "channel",
+        "classifyYtDlpFailure",
+        "clip",
+        "clipCaption",
+        "clipTargets",
+        "dj",
+        "e",
+        "formats",
+        "full",
+        "has",
+        "hit",
+        "id",
+        "isBlackRoomAccount",
+        "isOwnChannelVideo",
+        "isRunnerBlock",
+        "max",
+        "missingNetworks",
+        "networkCaps",
+        "out",
+        "parseYoutubeFeed",
+        "raw",
+        "redactYtDlpOutput",
+        "ref",
+        "sameAsDrive",
+        "selectYoutubeCandidates",
+        "shortsTitle",
+        "stopsYoutubeForRun",
+        "t",
+        "v",
+        "video",
+        "xmlText",
+        "youtubeWatchUrl",
+        "ytDlpDownloadArgs",
+        "ytDlpFormatSummary",
+        "ytDlpListFormatsArgs",
+        "ytDlpMetaArgs"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/social-hub/drive-sets.ts",
       "kind": "server",
       "imports": [
@@ -35654,25 +36857,90 @@
         "express"
       ],
       "exports": [
+        "AGENT_UPLOAD_PROP",
         "DEFAULT_SETS_FOLDER_ID",
+        "DRIVE_SCOPE_REAUTH_HINT",
+        "DirectSetAccess",
+        "DriveScopeInsufficientError",
+        "DriveSetsError",
+        "MAC_BRIDGE_SOURCE",
+        "NotAgentUploadError",
+        "SOURCE_PROP",
         "SetVideo",
+        "UPLOAD_MAX_BYTES",
+        "UploadSession",
+        "agentUploadMetadata",
+        "classifyDriveSetsError",
+        "createSetUploadSession",
+        "directSetAccess",
+        "driveAccountEmail",
+        "driveMediaUrl",
+        "hasDriveReadScope",
+        "isAgentUpload",
         "listSetVideos",
+        "parseByteRange",
         "setsFolderId",
         "streamSetVideo",
-        "trashSetVideo"
+        "toSetVideo",
+        "trashSetVideo",
+        "withStreamErrorBody"
       ],
       "symbols": [
+        "AGENT_UPLOAD_PROP",
         "DEFAULT_SETS_FOLDER_ID",
+        "DRIVE_SCOPE_REAUTH_HINT",
+        "DriveScopeInsufficientError",
         "ID",
+        "MAC_BRIDGE_SOURCE",
+        "NotAgentUploadError",
+        "READ_SCOPES",
+        "SHORTCUT_MIME",
+        "SOURCE_PROP",
+        "UPLOAD_MAX_BYTES",
+        "YT_ID",
+        "agentUploadMetadata",
         "assertInFolder",
+        "auth",
+        "body",
+        "classifyDriveSetsError",
+        "clean",
+        "createSetUploadSession",
+        "data",
+        "directSetAccess",
         "drive",
+        "driveAccountEmail",
+        "driveMediaUrl",
+        "exp",
+        "grantedScopes",
+        "hasDriveReadScope",
+        "info",
+        "isAgentUpload",
+        "isVideo",
         "listSetVideos",
         "m",
         "meta",
+        "metadata",
+        "msg",
+        "parseByteRange",
+        "pub",
         "r",
+        "range",
+        "reason",
+        "sc",
+        "scopes",
         "setsFolderId",
+        "size",
+        "status",
         "streamSetVideo",
-        "trashSetVideo"
+        "text",
+        "toSetVideo",
+        "trashSetVideo",
+        "uploadUrl",
+        "upstream",
+        "upstreamCode",
+        "upstreamDesc",
+        "url",
+        "withStreamErrorBody"
       ],
       "routes": []
     },
@@ -35760,17 +37028,22 @@
       "exports": [
         "OAUTH_APPS",
         "StoredToken",
+        "YOUTUBE_CALLBACK_PATH",
         "buildAuthUrl",
         "completeOAuth",
         "loadTokens",
         "oauthConfigured",
         "oauthCredentialStore",
+        "oauthMissing",
+        "oauthRedirectUri",
         "removeToken",
         "tokenStoreStatus",
-        "upsertTokens"
+        "upsertTokens",
+        "youtubeChannelLabel"
       ],
       "symbols": [
         "OAuthApp",
+        "YOUTUBE_CALLBACK_PATH",
         "app",
         "appId",
         "appSecret",
@@ -35783,7 +37056,9 @@
         "enc",
         "exchange",
         "expiry",
+        "firstEnv",
         "fresh",
+        "handle",
         "id",
         "ig",
         "info",
@@ -35795,12 +37070,16 @@
         "now",
         "oauthConfigured",
         "oauthCredentialStore",
+        "oauthMissing",
+        "oauthRedirectUri",
         "openId",
+        "origin",
         "p",
         "params",
         "pending",
+        "publicOrigin",
         "raw",
-        "redirectUri",
+        "redirect",
         "refreshIfNeeded",
         "removeToken",
         "res",
@@ -35809,12 +37088,14 @@
         "secret",
         "state",
         "t",
+        "title",
         "tok",
         "token",
         "tokenStoreStatus",
         "unseal",
         "upsertTokens",
-        "userToken"
+        "userToken",
+        "youtubeChannelLabel"
       ],
       "routes": []
     },
@@ -35868,6 +37149,8 @@
         "SocialCredentialStore",
         "SocialProvider",
         "SocialPublishError",
+        "YOUTUBE_DAILY_UPLOAD_CAP",
+        "YoutubePublishError",
         "envCredentialStore",
         "facebookProvider",
         "instagramProvider",
@@ -35877,12 +37160,17 @@
         "threadsProvider",
         "tiktokProvider",
         "xProvider",
-        "youtubeProvider"
+        "youtubeErrorCode",
+        "youtubeProvider",
+        "youtubeShortsMeta"
       ],
       "symbols": [
         "GRAPH",
+        "NON_RETRYABLE_YT",
         "SocialPublishError",
         "THREADS",
+        "YOUTUBE_DAILY_UPLOAD_CAP",
+        "YoutubePublishError",
         "accountList",
         "attached",
         "base",
@@ -35891,12 +37179,13 @@
         "c",
         "call",
         "captionFor",
-        "done",
+        "code",
         "edge",
         "envCredentialStore",
         "errors",
         "form",
         "headers",
+        "hint",
         "id",
         "init",
         "key",
@@ -35907,25 +37196,30 @@
         "media",
         "mediaParams",
         "message",
-        "meta",
         "metaContainerPublish",
         "msg",
         "p",
         "pollUntil",
         "privacy",
         "published",
+        "put",
         "res",
         "retryable",
         "row",
         "s",
         "seen",
         "sr",
+        "tag",
         "text",
         "textKey",
         "title",
         "token",
+        "type",
         "wait",
-        "waitReady"
+        "waitReady",
+        "youtubeErrorCode",
+        "youtubeFail",
+        "youtubeShortsMeta"
       ],
       "routes": []
     },
@@ -35935,6 +37229,7 @@
       "imports": [
         "../social-publishing/provider",
         "../user-context",
+        "./blackroom-bridge",
         "./drive-sets",
         "./media",
         "./oauth",
@@ -35974,12 +37269,14 @@
         "loadedState",
         "media",
         "name",
+        "oauthCallback",
         "out",
         "post",
         "queueAgentSocialPost",
         "registerSocialHubRoutes",
         "row",
         "rows",
+        "sets",
         "socialHubReady",
         "startSocialHubScheduler",
         "stateKey",
@@ -36002,10 +37299,13 @@
         "/api/social-hub/posts/:id/cancel",
         "/api/social-hub/posts/:id/publish-now",
         "/api/social-hub/posts/:id/reschedule",
+        "/api/social-hub/youtube/redirect-uri",
         "/social-hub-agent/accounts",
         "/social-hub-agent/drive/sets",
         "/social-hub-agent/drive/sets/:id",
+        "/social-hub-agent/drive/sets/:id/direct",
         "/social-hub-agent/drive/sets/:id/trash",
+        "/social-hub-agent/drive/sets/upload-session",
         "/social-hub-agent/media",
         "/social-hub-agent/media/cleanup",
         "/social-hub-agent/metrics",
@@ -36042,6 +37342,7 @@
         "byRobert",
         "cred",
         "d",
+        "day",
         "due",
         "fileSocialHubStore",
         "k",
@@ -36327,7 +37628,8 @@
         "loadAnthropicOfficeRuntime",
         "officeAnthropicFallbackEnabled",
         "officeAnthropicMonthlyBudgetMicroUsd",
-        "readAnthropicFactoryReservation"
+        "readAnthropicFactoryReservation",
+        "readAnthropicOfficeReservations"
       ],
       "symbols": [
         "ANTHROPIC_FACTORY_ACCOUNT_SCOPE",
@@ -36362,6 +37664,7 @@
         "priorMonthsSpend",
         "raw",
         "readAnthropicFactoryReservation",
+        "readAnthropicOfficeReservations",
         "sameMonth",
         "start",
         "usd"
@@ -36705,6 +38008,7 @@
         "perDayRaw",
         "preflightFactoryOperator",
         "price",
+        "prior",
         "privateFile",
         "project",
         "queued",
@@ -37072,10 +38376,12 @@
         "companyOrderJob",
         "companyOrderRootKey",
         "createCompanyOrderDiscovery",
+        "isOutOfScopeKongText",
         "summarizeOwnerOrderAdmission"
       ],
       "symbols": [
         "ASISTENTE_REPOSITORY",
+        "OWN_SURFACE_TEXT",
         "admitted",
         "baseSha",
         "classifyCompanyOrderAdmission",
@@ -37087,7 +38393,9 @@
         "current",
         "digest",
         "engineering",
+        "hasActiveEngineering",
         "inspected",
+        "isOutOfScopeKongText",
         "open",
         "order",
         "revision",
@@ -37778,12 +39086,14 @@
         "node:path"
       ],
       "exports": [
+        "EXACT_EDITS_SCHEMA",
         "createOpenAiFactoryPatchGenerator",
         "estimateFactoryInputTokens",
         "factoryRequestAnchors",
         "shrinkFactorySourceContext"
       ],
       "symbols": [
+        "EXACT_EDITS_SCHEMA",
         "EXACT_INSTRUCTIONS",
         "EXCERPT_NOTE",
         "ModelFile",
@@ -38002,7 +39312,11 @@
         "./software-factory-store"
       ],
       "exports": [
+        "FACTORY_KONG_LABEL_SCOPE_FIX_AT",
+        "FACTORY_NO_SAFE_SCOPE_RETRY_MAX_CENTS",
+        "FACTORY_OFFICE_LIB_SCOPE_WINDOW",
         "FACTORY_ORDER_MAX_RETRIES",
+        "FACTORY_SCOPE_BUILD_RETRY_MAX_CENTS",
         "FACTORY_SELECTION_FIX_MERGED_AT",
         "RetryOptions",
         "companyOrderRetryAttempt",
@@ -38013,10 +39327,15 @@
       ],
       "symbols": [
         "CREDIT",
+        "FACTORY_KONG_LABEL_SCOPE_FIX_AT",
+        "FACTORY_NO_SAFE_SCOPE_RETRY_MAX_CENTS",
+        "FACTORY_OFFICE_LIB_SCOPE_WINDOW",
         "FACTORY_ORDER_MAX_RETRIES",
+        "FACTORY_SCOPE_BUILD_RETRY_MAX_CENTS",
         "FACTORY_SELECTION_FIX_MERGED_AT",
         "INFRA",
         "INPUT_SIZE",
+        "OWNER_SETTLED_ORPHAN",
         "RESERVATION",
         "SELECTION",
         "SELECTION_REUSE",
@@ -38025,6 +39344,8 @@
         "companyOrderRetryAttempt",
         "companyOrderRetryOf",
         "isInfrastructureStop",
+        "isPreFixNoSafeScope",
+        "isPreFixOfficeScopeBuild",
         "isProviderCreditStop",
         "isZeroCostInfrastructureChain",
         "latest",
@@ -40234,6 +41555,65 @@
       "routes": []
     },
     {
+      "path": "shared/agent-journal.ts",
+      "kind": "shared",
+      "imports": [
+        "./agent-company",
+        "./agent-self-improvement"
+      ],
+      "exports": [
+        "AgentJournalView",
+        "JournalAgent",
+        "JournalCompanySummary",
+        "JournalDay",
+        "JournalInput",
+        "JournalTrend",
+        "buildAgentJournal",
+        "journalTrend",
+        "pacerCostsByDay",
+        "stampPointsDaily"
+      ],
+      "symbols": [
+        "Obj",
+        "at",
+        "buildAgentJournal",
+        "career",
+        "costs",
+        "dayOf",
+        "dayStats",
+        "didToday",
+        "done",
+        "eff",
+        "effTrend",
+        "exec",
+        "ids",
+        "isObj",
+        "jobsOf",
+        "journalTrend",
+        "list",
+        "micro",
+        "mine",
+        "ownedTypes",
+        "pace",
+        "paceDay",
+        "pacerCostsByDay",
+        "points",
+        "pointsToday",
+        "pointsYesterday",
+        "safeInt",
+        "samples",
+        "skills",
+        "spentFor",
+        "stampPointsDaily",
+        "stamps",
+        "t",
+        "tStart",
+        "today",
+        "types"
+      ],
+      "routes": []
+    },
+    {
       "path": "shared/agent-live-status.ts",
       "kind": "shared",
       "imports": [
@@ -40889,6 +42269,51 @@
       "routes": []
     },
     {
+      "path": "shared/blackroom-office.ts",
+      "kind": "shared",
+      "imports": [
+        "./blackroom-team"
+      ],
+      "exports": [
+        "BLACKROOM_CLIP_NETWORKS",
+        "BLACKROOM_CLOUD_CLIPS_CRON_UTC",
+        "BLACKROOM_MODAL_CONTENT_CLASS",
+        "BLACKROOM_MODAL_OVERLAY_CLASS",
+        "BLACKROOM_OFFICE_DESKS",
+        "BLACKROOM_PRIVATE_VIDEOS_HINT",
+        "BlackRoomAgentControlInput",
+        "BlackRoomAgentControlView",
+        "BlackRoomOfficeDesk",
+        "BlackRoomOfficeDeskKind",
+        "blackRoomAgentControl",
+        "blackRoomNetworkCoverage",
+        "nextBlackRoomCloudClipsRun"
+      ],
+      "symbols": [
+        "BLACKROOM_CLIP_NETWORKS",
+        "BLACKROOM_CLOUD_CLIPS_CRON_UTC",
+        "BLACKROOM_MODAL_CONTENT_CLASS",
+        "BLACKROOM_MODAL_OVERLAY_CLASS",
+        "BLACKROOM_PRIVATE_VIDEOS_HINT",
+        "action",
+        "base",
+        "blackRoomAgentControl",
+        "blackRoomNetworkCoverage",
+        "chip",
+        "connected",
+        "d",
+        "isBridge",
+        "label",
+        "list",
+        "missing",
+        "nextBlackRoomCloudClipsRun",
+        "privateError",
+        "privateHint",
+        "waiting"
+      ],
+      "routes": []
+    },
+    {
       "path": "shared/blackroom-team.ts",
       "kind": "shared",
       "imports": [],
@@ -41346,6 +42771,48 @@
         "matchDerivativeBaseline",
         "seen",
         "validateDerivativeBaseline"
+      ],
+      "routes": []
+    },
+    {
+      "path": "shared/clippers-fair-queue.mjs",
+      "kind": "shared",
+      "imports": [],
+      "exports": [
+        "SERIES_DAILY_SHARE",
+        "STREAMER_SERIES",
+        "fairSlotDecision",
+        "planFairDay",
+        "seriesDailyQuota",
+        "seriesKeyOf",
+        "seriesPerformance"
+      ],
+      "symbols": [
+        "SERIES_DAILY_SHARE",
+        "STREAMER_SERIES",
+        "bySeries",
+        "counts",
+        "fairSlotDecision",
+        "groups",
+        "head",
+        "k",
+        "marker",
+        "monopolizedBy",
+        "norm",
+        "order",
+        "othersPresent",
+        "out",
+        "picked",
+        "planFairDay",
+        "prefix",
+        "queue",
+        "quota",
+        "s",
+        "seriesDailyQuota",
+        "seriesKeyOf",
+        "seriesPerformance",
+        "t",
+        "used"
       ],
       "routes": []
     },
@@ -41963,9 +43430,12 @@
         "KONG_METRICS_AGENT",
         "KONG_VIDEOS_AGENT",
         "KongCard",
+        "KongObservedAnalytics",
+        "KongObservedPost",
         "KongOperationsState",
         "KongOpsError",
         "LEASE_TTL_MS",
+        "OBSERVED_MAX_AGE_MS",
         "PostMetricsRow",
         "Publication",
         "PublicationResult",
@@ -41985,6 +43455,7 @@
         "planPublication",
         "reconcileByUuid",
         "recordAttempt",
+        "recordObservedAnalytics",
         "releaseLease",
         "uuidOf",
         "verifyCard"
@@ -42001,14 +43472,17 @@
         "MAX_EVENTS",
         "MAX_INBOX",
         "MAX_LEDGER",
+        "MAX_OBSERVED",
         "MAX_REJECTED",
         "METRICS_MAX_AGE_MS",
         "METRIC_FIELDS",
         "NOT_A_PHONE",
+        "OBSERVED_MAX_AGE_MS",
         "RECONCILE_GRACE_MS",
         "ambiguous",
         "assertHolder",
         "at",
+        "b",
         "brief",
         "briefId",
         "card",
@@ -42019,6 +43493,7 @@
         "cleaned",
         "confirmed",
         "containsPhone",
+        "count",
         "counts",
         "current",
         "deliverCards",
@@ -42051,6 +43526,7 @@
         "observedTime",
         "other",
         "parseKongOperations",
+        "parseObserved",
         "parsed",
         "patch",
         "personalDataIn",
@@ -42061,6 +43537,7 @@
         "published",
         "reconcileByUuid",
         "recordAttempt",
+        "recordObservedAnalytics",
         "releaseLease",
         "renewing",
         "resolved",
@@ -42068,6 +43545,7 @@
         "room",
         "row",
         "seen",
+        "shortOrNull",
         "shortText",
         "text",
         "time",
@@ -42080,6 +43558,7 @@
         "verifiedAt",
         "verifyCard",
         "version",
+        "views",
         "waiting",
         "withPublication"
       ],
@@ -42104,6 +43583,86 @@
         "parseLegacyKongSupervision",
         "records",
         "validAt"
+      ],
+      "routes": []
+    },
+    {
+      "path": "shared/kong-video-brief.mjs",
+      "kind": "shared",
+      "imports": [],
+      "exports": [
+        "BRIEF_WINDOW_DAYS",
+        "KONG_ANALYTICS_BRANDS",
+        "KONG_TIKTOK_ACCOUNT",
+        "MAX_OBSERVED_POSTS",
+        "MIN_GROUP_SAMPLES",
+        "briefSummary",
+        "buildKongVideoBrief",
+        "formatOf",
+        "hookOf",
+        "languageOf",
+        "lengthBucket",
+        "measuredPosts",
+        "nextIdeas",
+        "renderKongVideoBriefMarkdown",
+        "safeText"
+      ],
+      "symbols": [
+        "BRIEF_WINDOW_DAYS",
+        "FORMAT_LABEL",
+        "KONG_ANALYTICS_BRANDS",
+        "KONG_TIKTOK_ACCOUNT",
+        "MAX_OBSERVED_POSTS",
+        "MIN_GROUP_SAMPLES",
+        "TZ",
+        "best",
+        "briefSummary",
+        "buildKongVideoBrief",
+        "byFormat",
+        "byHour",
+        "byId",
+        "byLanguage",
+        "byLength",
+        "clean",
+        "d",
+        "en",
+        "engagement",
+        "es",
+        "fmt",
+        "formatOf",
+        "g",
+        "groupBy",
+        "held",
+        "hookOf",
+        "id",
+        "ideas",
+        "int",
+        "lang",
+        "languageOf",
+        "len",
+        "lengthBucket",
+        "line",
+        "lines",
+        "m",
+        "measuredPosts",
+        "median",
+        "nextIdeas",
+        "nyParts",
+        "parts",
+        "post",
+        "prev",
+        "published",
+        "r",
+        "rec",
+        "renderKongVideoBriefMarkdown",
+        "row",
+        "s",
+        "safeText",
+        "t",
+        "table",
+        "top",
+        "views",
+        "when"
       ],
       "routes": []
     },
@@ -42764,6 +44323,64 @@
       "routes": []
     },
     {
+      "path": "shared/skill-auto-apply.ts",
+      "kind": "shared",
+      "imports": [
+        "./agent-company",
+        "./agent-council",
+        "./agent-self-improvement"
+      ],
+      "exports": [
+        "AUTO_APPLY_MAX_LABEL",
+        "AUTO_APPLY_MAX_PER_ROUND",
+        "AutoApplyRecord",
+        "AutoApplyResult",
+        "ROLLBACK_AFTER_MS",
+        "ROLLBACK_DROP_POINTS",
+        "ROLLBACK_MIN_SAMPLES",
+        "SKILL_ORDER_PREFIX",
+        "autoApplySkillImprovements",
+        "isLowRiskProposal",
+        "skillImprovementCounts"
+      ],
+      "symbols": [
+        "AUTO_APPLY_MAX_LABEL",
+        "AUTO_APPLY_MAX_PER_ROUND",
+        "BASELINE_MS",
+        "Proposal",
+        "ROLLBACK_AFTER_MS",
+        "ROLLBACK_DROP_POINTS",
+        "ROLLBACK_MIN_SAMPLES",
+        "SKILL_ORDER_PREFIX",
+        "UNAPPLIED",
+        "after",
+        "at",
+        "autoApplySkillImprovements",
+        "base",
+        "career",
+        "careers",
+        "cur",
+        "files",
+        "isLowRiskProposal",
+        "iso",
+        "keep",
+        "list",
+        "m",
+        "ms",
+        "newest",
+        "ps",
+        "rate",
+        "rec",
+        "recentOrder",
+        "result",
+        "risky",
+        "skillId",
+        "skillImprovementCounts",
+        "text"
+      ],
+      "routes": []
+    },
+    {
       "path": "shared/social-hub-accounts.ts",
       "kind": "shared",
       "imports": [
@@ -43373,6 +44990,44 @@
       "routes": []
     },
     {
+      "path": "tests/agent-journal.test.ts",
+      "kind": "test",
+      "imports": [
+        "../shared/agent-council",
+        "../shared/agent-journal",
+        "../shared/skill-auto-apply",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "NOW",
+        "after",
+        "again",
+        "applied",
+        "b",
+        "base",
+        "before",
+        "bo",
+        "career",
+        "code",
+        "d",
+        "h",
+        "job",
+        "later",
+        "lessonProposal",
+        "news",
+        "one",
+        "pacer",
+        "r",
+        "scout",
+        "state",
+        "view",
+        "withSkill"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/agent-live-status.test.ts",
       "kind": "test",
       "imports": [
@@ -43501,6 +45156,7 @@
         "../shared/agent-vitality",
         "../shared/clippers-office-agents",
         "../shared/factory-office-agents",
+        "../shared/kong-invitation-agent",
         "node:assert/strict",
         "node:test"
       ],
@@ -43612,9 +45268,9 @@
         "auth",
         "avatars",
         "blocked",
-        "category",
         "centralAgents",
         "cities",
+        "cityCategories",
         "cityMarkers",
         "company",
         "concrete",
@@ -43644,6 +45300,7 @@
         "pendingVisual",
         "previous",
         "protectedRoutes",
+        "routeCount",
         "runtime",
         "scoredDirector",
         "selectedAgents",
@@ -44270,17 +45927,44 @@
       "kind": "test",
       "imports": [
         "../script/blackroom-cloud-clips",
+        "../server/social-hub/blackroom-ingest",
+        "../shared/social-hub",
         "node:assert/strict",
         "node:test"
       ],
       "exports": [],
       "symbols": [
+        "ACCOUNTS",
+        "a",
+        "args",
+        "body",
+        "caps",
+        "connected",
+        "d",
         "days",
+        "dl",
         "drops",
+        "entry",
+        "err",
+        "h",
+        "html",
+        "ledger",
+        "long",
+        "meta",
+        "moved",
+        "msg",
+        "partial",
+        "posts",
+        "quota",
+        "r",
+        "red",
         "s",
         "samples",
         "sorted",
-        "st"
+        "st",
+        "targets",
+        "videos",
+        "xml"
       ],
       "routes": []
     },
@@ -44695,6 +46379,57 @@
       "routes": []
     },
     {
+      "path": "tests/blackroom-mac-bridge.test.ts",
+      "kind": "test",
+      "imports": [
+        "../script/blackroom-cloud-clips",
+        "../script/blackroom-mac-bridge.mjs",
+        "../server/social-hub/blackroom-bridge",
+        "../server/social-hub/drive-sets",
+        "express",
+        "node:assert/strict",
+        "node:fs/promises",
+        "node:net",
+        "node:path",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "ID",
+        "app",
+        "args",
+        "base",
+        "call",
+        "created",
+        "d",
+        "files",
+        "h",
+        "hb",
+        "id",
+        "js",
+        "kv",
+        "meta",
+        "now",
+        "out",
+        "paused",
+        "plan",
+        "r",
+        "s",
+        "sched",
+        "server",
+        "sh",
+        "srv",
+        "st",
+        "text",
+        "tok",
+        "token",
+        "up",
+        "v",
+        "xml"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/blackroom-manual-exploration.test.ts",
       "kind": "test",
       "imports": [
@@ -44898,6 +46633,34 @@
         "now",
         "result",
         "state"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/blackroom-office.test.ts",
+      "kind": "test",
+      "imports": [
+        "../shared/blackroom-office",
+        "../shared/blackroom-team",
+        "node:assert/strict",
+        "node:fs",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "busy",
+        "cov",
+        "desks",
+        "idle",
+        "ids",
+        "office",
+        "page",
+        "paused",
+        "priv",
+        "running",
+        "scene",
+        "world",
+        "yml"
       ],
       "routes": []
     },
@@ -46363,10 +48126,13 @@
         "legacyState",
         "liveShape",
         "lookalike",
+        "make",
         "manifests",
         "media",
         "now",
         "observed",
+        "one",
+        "other",
         "overlap",
         "persisted",
         "post",
@@ -46394,6 +48160,7 @@
         "stateFile",
         "target",
         "token",
+        "two",
         "u",
         "unrendered",
         "url",
@@ -46643,6 +48410,27 @@
         "state",
         "store",
         "tiktokRow"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/clippers-fair-queue.test.mjs",
+      "kind": "test",
+      "imports": [
+        "../shared/clippers-fair-queue.mjs",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "candidates",
+        "d",
+        "metricool",
+        "mixed",
+        "r",
+        "report",
+        "rows",
+        "sdo"
       ],
       "routes": []
     },
@@ -47391,6 +49179,25 @@
         "row",
         "slots",
         "workspaceRoot"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/clippers-metricool-compact-dates.test.mjs",
+      "kind": "test",
+      "imports": [
+        "../script/clippers-portfolio-metricool.mjs",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "body",
+        "fetcher",
+        "m",
+        "r",
+        "rows",
+        "u"
       ],
       "routes": []
     },
@@ -48860,6 +50667,7 @@
         "legacy",
         "line",
         "m",
+        "m2",
         "m3",
         "media",
         "memoryStore",
@@ -50067,6 +51875,46 @@
       "routes": []
     },
     {
+      "path": "tests/dropshipping-hot-products.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/dropshipping-ceo",
+        "../server/dropshipping-hot-products",
+        "../server/office-source-documents",
+        "../shared/agent-journal",
+        "node:assert/strict",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "NOW",
+        "again",
+        "cands",
+        "db",
+        "dir",
+        "engine",
+        "extra",
+        "first",
+        "journal",
+        "lines",
+        "m",
+        "none",
+        "out",
+        "owner",
+        "prev",
+        "products",
+        "r",
+        "res",
+        "second",
+        "seed",
+        "sources"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/env-loader-core.test.ts",
       "kind": "test",
       "imports": [
@@ -50267,6 +52115,7 @@
         "before",
         "budget",
         "dry",
+        "e",
         "ev",
         "exposure",
         "f",
@@ -50274,6 +52123,8 @@
         "fakeShared",
         "grant",
         "job",
+        "jobId",
+        "jobs",
         "l",
         "ledger",
         "now",
@@ -50282,12 +52133,14 @@
         "plan",
         "r",
         "read",
+        "reservedBefore",
         "row",
         "run",
         "s",
         "sha",
         "shared",
         "sharedState",
+        "snapshot",
         "status",
         "store",
         "u",
@@ -50874,11 +52727,43 @@
       "routes": []
     },
     {
+      "path": "tests/kong-cloud-maker.test.mjs",
+      "kind": "test",
+      "imports": [
+        "../script/kong-cloud-maker.mjs",
+        "../script/kong-cloud-worker.ts",
+        "../script/kong-repair-subscription-worker.mjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "before",
+        "fixture",
+        "github",
+        "hash",
+        "issue",
+        "key",
+        "log",
+        "missing",
+        "opaque",
+        "opts",
+        "owner",
+        "patch",
+        "raw",
+        "refs",
+        "x"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/kong-company-routes.test.ts",
       "kind": "test",
       "imports": [
         "../server/agent-council",
         "../server/agent-council-routes",
+        "../shared/agent-company",
         "../shared/agent-council",
         "express",
         "node:assert/strict",
@@ -50889,6 +52774,7 @@
         "address",
         "app",
         "base",
+        "configuredOwner",
         "council",
         "created",
         "member",
@@ -51007,7 +52893,9 @@
       "kind": "test",
       "imports": [
         "../client/src/lib/kong-office-wing",
+        "../server/kong-company",
         "../server/kong-invitation-receipts",
+        "../server/office-kong",
         "../shared/agent-chat-directory",
         "../shared/agent-council",
         "../shared/agent-vitality",
@@ -51017,6 +52905,7 @@
       ],
       "exports": [],
       "symbols": [
+        "advanced",
         "after",
         "before",
         "desk",
@@ -51424,6 +53313,7 @@
         "b",
         "bad",
         "base",
+        "brief",
         "briefId",
         "briefOf",
         "changed",
@@ -51437,12 +53327,14 @@
         "late",
         "later",
         "leaks",
+        "leaky",
         "measuredFixture",
         "metricRow",
         "now",
         "out",
         "outcomes",
         "parsed",
+        "post",
         "posts",
         "promoBrief",
         "promoter",
@@ -51463,6 +53355,23 @@
         "venueBrief",
         "view",
         "withInbox"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/kong-release-owner.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/kong-release-owner",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "approved",
+        "fingerprint",
+        "offline",
+        "owner"
       ],
       "routes": []
     },
@@ -51551,6 +53460,33 @@
         "settle",
         "source",
         "stop",
+        "store"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/kong-repair-release.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/kong-repair-release.ts",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "c",
+        "candidate",
+        "changes",
+        "council",
+        "d",
+        "decision",
+        "dispatch",
+        "files",
+        "head",
+        "now",
+        "result",
+        "run",
+        "saved",
         "store"
       ],
       "routes": []
@@ -51756,6 +53692,37 @@
         "parsed",
         "retired",
         "server"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/kong-video-brief.test.mjs",
+      "kind": "test",
+      "imports": [
+        "../script/kong-video-brief.mjs",
+        "../shared/kong-video-brief.mjs",
+        "node:assert/strict",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "NOW",
+        "brief",
+        "day",
+        "dir",
+        "dry",
+        "live",
+        "md",
+        "observed",
+        "ops",
+        "posts",
+        "r",
+        "registry",
+        "rows",
+        "seen"
       ],
       "routes": []
     },
@@ -52280,6 +54247,30 @@
       "routes": []
     },
     {
+      "path": "tests/office-academy-reconciliation.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/office-academy-reconciliation",
+        "../server/office-academy-runner",
+        "../server/shared-openai-credit-ledger",
+        "../shared/agent-company",
+        "node:assert/strict",
+        "node:crypto",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "blocked",
+        "cleared",
+        "course",
+        "first",
+        "next",
+        "nextDay",
+        "now"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/office-academy-runner.test.ts",
       "kind": "test",
       "imports": [
@@ -52293,6 +54284,7 @@
       "symbols": [
         "NOW",
         "artifacts",
+        "assessment",
         "completed",
         "correctText",
         "expired",
@@ -52302,12 +54294,14 @@
         "next",
         "output",
         "reserved",
+        "restored",
         "result",
         "run",
         "runner",
         "setup",
         "state",
-        "tampered"
+        "tampered",
+        "updated"
       ],
       "routes": []
     },
@@ -52594,6 +54588,41 @@
       "routes": []
     },
     {
+      "path": "tests/office-ceo-remedy.test.ts",
+      "kind": "test",
+      "imports": [
+        "../script/office-status-shape",
+        "../server/office-ceo-remedy",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "NOW",
+        "a",
+        "again",
+        "blocked",
+        "c",
+        "cleared",
+        "company",
+        "council",
+        "failing",
+        "first",
+        "later",
+        "nextDay",
+        "nextDayNoChange",
+        "out",
+        "r",
+        "roles",
+        "runner",
+        "s",
+        "sameDay",
+        "sent",
+        "text"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/office-city-agents.test.ts",
       "kind": "test",
       "imports": [
@@ -52864,6 +54893,7 @@
         "../shared/agent-council",
         "../shared/agent-self-improvement",
         "../shared/blackroom-team",
+        "../shared/kong-invitation-agent",
         "node:assert/strict",
         "node:fs",
         "node:test"
@@ -54055,6 +56085,30 @@
       "routes": []
     },
     {
+      "path": "tests/office-stripe-role-source.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/office-role-audits",
+        "../server/office-role-snapshots",
+        "../server/office-stripe-role-source",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "NOW",
+        "audit",
+        "charge",
+        "json",
+        "kong",
+        "m",
+        "mock",
+        "snap",
+        "text"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/office-training-receipts.test.ts",
       "kind": "test",
       "imports": [
@@ -55139,6 +57193,7 @@
       "path": "tests/social-hub.test.ts",
       "kind": "test",
       "imports": [
+        "../server/social-hub/drive-sets",
         "../server/social-hub/providers",
         "../server/social-hub/scheduler",
         "@shared/social-hub",
@@ -55148,25 +57203,40 @@
       "exports": [],
       "symbols": [
         "a",
+        "agent",
         "at",
         "backend",
+        "bad",
         "base",
+        "body",
+        "c",
         "call",
         "creds",
+        "day",
+        "e",
         "f",
+        "g",
         "hub",
+        "last",
+        "manual",
+        "meta",
         "now",
         "ok",
         "out",
         "p",
         "part",
         "persisted",
+        "prev",
         "r",
         "row",
         "rows",
         "saved",
+        "size",
+        "st2",
+        "state",
         "store",
-        "url"
+        "url",
+        "yt"
       ],
       "routes": []
     },
@@ -55506,6 +57576,7 @@
         "blocked",
         "broken",
         "built",
+        "changed",
         "claudeCredits",
         "claudeLedger",
         "composition",
@@ -55820,10 +57891,13 @@
         "discover",
         "first",
         "make",
+        "o",
         "project",
         "result",
+        "roles",
         "selected",
-        "summary"
+        "summary",
+        "text"
       ],
       "routes": []
     },
@@ -56285,6 +58359,23 @@
       "routes": []
     },
     {
+      "path": "tests/software-factory-office-ui-scope.test.ts",
+      "kind": "test",
+      "imports": [
+        "../script/software-factory-office-ui-acceptance",
+        "../script/software-factory-ui-static.mjs",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "f",
+        "m",
+        "raw"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/software-factory-once.test.ts",
       "kind": "test",
       "imports": [
@@ -56526,10 +58617,12 @@
         "later",
         "now",
         "obs",
+        "ok",
         "order",
         "out",
         "owner",
         "paid",
+        "pre",
         "project",
         "quota",
         "r0",
@@ -57569,6 +59662,7 @@
     "tests/agent-council-store.test.ts",
     "tests/agent-council.test.ts",
     "tests/agent-efficiency.test.ts",
+    "tests/agent-journal.test.ts",
     "tests/agent-live-status.test.ts",
     "tests/agent-outcome-learning.test.ts",
     "tests/agent-vitality.test.ts",
@@ -57600,10 +59694,12 @@
     "tests/blackroom-links.test.ts",
     "tests/blackroom-local-evidence.test.ts",
     "tests/blackroom-local-worker.test.ts",
+    "tests/blackroom-mac-bridge.test.ts",
     "tests/blackroom-manual-exploration.test.ts",
     "tests/blackroom-manual-observations.test.ts",
     "tests/blackroom-metricool-bridge.test.ts",
     "tests/blackroom-office-operations.test.ts",
+    "tests/blackroom-office.test.ts",
     "tests/blackroom-remote-control.test.ts",
     "tests/blackroom-team-blackroom-analytics.test.ts",
     "tests/blackroom-team-blackroom-ceo.test.ts",
@@ -57666,6 +59762,7 @@
     "tests/developer-autopilot.test.ts",
     "tests/developer-health-inventory.test.ts",
     "tests/dropshipping-ceo.test.ts",
+    "tests/dropshipping-hot-products.test.ts",
     "tests/env-loader-core.test.ts",
     "tests/factory-api-authority-cli.test.ts",
     "tests/factory-api-cache-write-coverage.test.ts",
@@ -57697,8 +59794,10 @@
     "tests/kong-office-wing.test.ts",
     "tests/kong-operations-routes.test.ts",
     "tests/kong-operations.test.ts",
+    "tests/kong-release-owner.test.ts",
     "tests/kong-repair-bridge.test.ts",
     "tests/kong-repair-pull.test.ts",
+    "tests/kong-repair-release.test.ts",
     "tests/kong-same-rules.test.ts",
     "tests/legacy-publication-containment.test.ts",
     "tests/legal-compliance-agent.test.ts",
@@ -57717,6 +59816,7 @@
     "tests/metricool-tracking.test.ts",
     "tests/office-academy-benchmarks.test.ts",
     "tests/office-academy-promotion.test.ts",
+    "tests/office-academy-reconciliation.test.ts",
     "tests/office-academy-runner.test.ts",
     "tests/office-business-routes.test.ts",
     "tests/office-business-work.test.ts",
@@ -57724,6 +59824,7 @@
     "tests/office-capability-training.test.ts",
     "tests/office-career-reconciliation.test.ts",
     "tests/office-central-panel.test.ts",
+    "tests/office-ceo-remedy.test.ts",
     "tests/office-city-agents.test.ts",
     "tests/office-claude.test.ts",
     "tests/office-cloud-runtime.test.ts",
@@ -57764,6 +59865,7 @@
     "tests/office-shared-credits.test.ts",
     "tests/office-source-documents.test.ts",
     "tests/office-status.test.ts",
+    "tests/office-stripe-role-source.test.ts",
     "tests/office-token-budget.test.ts",
     "tests/office-training-receipts.test.ts",
     "tests/office-verification.test.ts",
@@ -57830,6 +59932,7 @@
     "tests/software-factory-office-review.test.ts",
     "tests/software-factory-office-ui-artifact.test.ts",
     "tests/software-factory-office-ui-evidence.test.ts",
+    "tests/software-factory-office-ui-scope.test.ts",
     "tests/software-factory-once.test.ts",
     "tests/software-factory-openai-builder.test.ts",
     "tests/software-factory-openai-count.test.ts",
