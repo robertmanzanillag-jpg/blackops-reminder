@@ -55,6 +55,14 @@ independent verification; absence leaves closure unconfirmed, never fabricated.
 
 ## Activation and evidence
 
+The GitHub Actions cloud worker reads the BlackOps repository secret
+`KONG_FACTORY_GITHUB_TOKEN`. Scope this credential to
+`robertmanzanillag-jpg/kong-nightlife` with Contents, Pull requests and Issues
+write access (the worker posts receipts on source issues), Checks read access,
+and repository metadata read access. Configure `FACTORY_OWNER_ID` with the
+real BlackOps owner for release reviews. The existing shared OpenAI credit
+ledger and API key remain the source of the repair budget.
+
 Only after PRs, independent review and QA:
 
 - KONG: `KONG_REPAIR_BRIDGE_ENABLED=true` and the existing report-task worker
