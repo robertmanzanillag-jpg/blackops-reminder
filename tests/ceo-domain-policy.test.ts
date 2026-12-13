@@ -72,6 +72,8 @@ test("owner focus pause holds API and direct commercial work while maintenance s
     const project = { id: "asistente", repo: ASISTENTE_REPOSITORY } as FactoryProject;
     assert.doesNotThrow(() => assertCeoOrderActive(maintenance));
     assert.doesNotThrow(() => companyOrderJob(maintenance, project, 1));
+    const factoryScoutOrder: CompanyOrder = { ...maintenance, id: "factory-scout-order", text: "Fábrica de software: inspecciona esta solicitud", assignees: [{ agentId: "factory-scout", status: "bloqueada", note: "" }] };
+    assert.doesNotThrow(() => companyOrderJob(factoryScoutOrder, project, 1));
     for (const text of ["Crear una página nueva para analíticas de Clippers", "Crear una página nueva para la academia", "create new cache layer for KONG website"]) {
       assert.doesNotThrow(() => assertCeoOrderActive({ ...maintenance, text }));
     }

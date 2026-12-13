@@ -1,11 +1,10 @@
 import { readdir, lstat, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const MAX = 32 * 1024 * 1024;
 export const OFFICE_UI_STATIC_EXCLUSIONS = ['AppleDouble metadata filenames starting with ._'];
-export const OFFICE_UI_HARNESS_FILES = ['script/software-factory-office-ui-acceptance.ts', 'script/software-factory-office-ui-fixture.mjs', 'script/software-factory-office-ui-oracle.mjs', 'script/software-factory-ui-console.mjs', 'script/software-factory-ui-static.mjs', 'script/software-factory-role-acceptance.ts', 'server/software-factory-role-acceptance.ts', 'server/software-factory-role-deadline.ts', 'server/office-role-snapshots.ts'];
+export const OFFICE_UI_HARNESS_FILES = ['script/software-factory-office-ui-acceptance.ts', 'script/software-factory-office-ui-fixture.mjs', 'script/software-factory-office-ui-oracle.mjs', 'script/software-factory-ui-console.mjs', 'script/software-factory-ui-static.mjs', 'script/software-factory-ui-static-export.mjs', 'script/software-factory-role-acceptance.ts', 'server/software-factory-role-acceptance.ts', 'server/software-factory-role-deadline.ts', 'server/office-role-snapshots.ts'];
 export function validateStaticBundle(value) {
     if (!value || value.version !== 1 || !Array.isArray(value.files) || !value.files.length || value.files.length > 2000)
         throw Error('UI_STATIC_INVALID');
@@ -58,9 +57,4 @@ export async function materializeStaticBundle(bundle, root) {
         await writeFile(target, Buffer.from(file.content, 'base64'), { flag: 'wx', mode: 0o400 });
     }
     return manifest;
-}
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-    if (process.argv[2] !== 'export' || process.argv[3] !== '/build-output')
-        throw Error('UI_STATIC_COMMAND_INVALID');
-    process.stdout.write(JSON.stringify(await collectStaticBundle('/build-output')));
 }

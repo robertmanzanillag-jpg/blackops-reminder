@@ -31,6 +31,7 @@
     "test:local-auth-cli": "node --import tsx --test tests/local-auth-cli.test.ts",
     "test:session": "node --import tsx --test tests/session-config.test.ts",
     "test:db-config": "node --import tsx --test tests/db-config.test.ts",
+    "test:software-factory-replit-worker": "node --import tsx --test tests/software-factory-replit-worker.test.ts",
     "test:env-loader": "node --import tsx --test tests/env-loader-core.test.ts",
     "test:rate-limit": "node --import tsx --test tests/rate-limit.test.ts",
     "test:ownership": "node --import tsx --test tests/ceo-ownership.test.ts",

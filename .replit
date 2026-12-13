@@ -37,6 +37,18 @@ author = "agent"
 task = "workflow.run"
 args = "Start application"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "factory-ceo-report-check"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "factory-ceo-report-tests"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "factory-ceo-report-build"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -45,6 +57,39 @@ author = "agent"
 task = "shell.exec"
 args = "npm run dev"
 waitForPort = 5000
+
+[[workflows.workflow]]
+name = "factory-ceo-report-check"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run check"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "factory-ceo-report-tests"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=\"$(command -v chromium)\" node --import tsx --test tests/software-factory-panel.test.mjs tests/software-factory-routes.test.ts tests/software-factory-ceo-report.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "factory-ceo-report-build"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run build"
+
+[workflows.workflow.metadata]
+isValidation = true
 
 [agent]
 mockupState = "FULLSTACK"
@@ -55,6 +100,15 @@ expertMode = true
 
 [userenv.shared]
 DEFAULT_USER_ID = "mock-user-123"
+
+[userenv.production]
+OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION = "2"
+OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION = "10"
+OFFICE_SHARED_CREDIT_PRICING_MODEL = "gpt-6.1-sol"
+OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL = "2026-12-31T00:00:00Z"
+OFFICE_SHARED_CREDIT_SCOPE = "openai-2026-11-19"
+OPENAI_SHARED_CREDITS_REQUIRED = "true"
+SOFTWARE_FACTORY_STORAGE_BACKEND = "postgres"
 
 [postMerge]
 path = "scripts/post-merge.sh"

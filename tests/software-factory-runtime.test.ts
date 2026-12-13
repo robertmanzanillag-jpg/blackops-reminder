@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createTrustedFactoryWorkerOptions, currentFactoryProductionDeployment, validateFactoryWorkerOptions, type TrustedFactoryStages } from "../server/software-factory-runtime";
-import { factoryJobKinds, type FactoryJob, type softwareFactoryStore } from "../server/software-factory-store";
+import { factoryCodeJobKinds, type FactoryJob, type softwareFactoryStore } from "../server/software-factory-store";
 const owner = "fixture-owner", key = createHash("sha256").update(owner).digest("hex");
 const context = { signal: new AbortController().signal, maxCostCents: 5 };
 
@@ -36,9 +36,9 @@ const job: FactoryJob = { id:"discovery", ownerKey:key, projectId:"pilot", kind:
 function fixture() {
   const calls: unknown[][] = [];
   const project = { id:"pilot",repo:"fixture/pilot",testCommand:"test",buildCommand:"build",rollbackCommand:"restore",stagingUrl:"https://stage.example",productionUrl:"https://app.example",healthUrl:"https://app.example/health",journeys:["home"],automaticRelease:false,providerSupportsRelease:true,providerSupportsRollback:true,rehearsalRunIds:[] };
-  const stages = Object.fromEntries(factoryJobKinds.map(kind => [kind, async () => { throw Error("unexpected " + kind); }])) as TrustedFactoryStages;
+  const stages = Object.fromEntries(factoryCodeJobKinds.map(kind => [kind, async () => { throw Error("unexpected " + kind); }])) as TrustedFactoryStages;
   stages.discover = async () => ({costCents:1,finding:{id:"bug",kind:"bug",regressionScenarioId:"home",request:"Fix home",baseSha:"a".repeat(40),artifactIds:["proof"]}});
-  const reservations = Object.fromEntries(factoryJobKinds.map(kind => [kind,5])) as Record<typeof factoryJobKinds[number],number>;
+  const reservations = Object.fromEntries(factoryCodeJobKinds.map(kind => [kind,5])) as Record<typeof factoryCodeJobKinds[number],number>;
   const store = {
     status:async (raw:string)=>{calls.push(["status",raw]);return {configured:true,paused:true,limitCents:10000,fixedCents:2000,spentCents:0,reservedCents:0};},
     projectByOwnerKey:async (...args:unknown[])=>{calls.push(["project",...args]);return project;},
@@ -65,7 +65,7 @@ test("runtime rejects foreign owners before consulting storage or providers",asy
  assert.deepEqual(f.calls,[]);
 });
 test("all stage callbacks and valid recovery reservations are mandatory at startup",async()=>{
- for(const kind of factoryJobKinds){for(const callback of [undefined,true]){const f=fixture(); (f.options.stages as any)[kind]=callback;await assert.rejects(createTrustedFactoryWorkerOptions(f.options),/STAGE_REQUIRED/);assert.deepEqual(f.calls,[]);}}
+  for(const kind of factoryCodeJobKinds){for(const callback of [undefined,true]){const f=fixture(); (f.options.stages as any)[kind]=callback;await assert.rejects(createTrustedFactoryWorkerOptions(f.options),/STAGE_REQUIRED/);assert.deepEqual(f.calls,[]);}}
  for(const value of [0,-1,1.5,NaN,10001]){const f=fixture();f.options.reservations.build=value;await assert.rejects(createTrustedFactoryWorkerOptions(f.options),/RESERVATION_INVALID/);}
  const f=fixture();f.options.reservations.deploy=9999;await assert.rejects(createTrustedFactoryWorkerOptions(f.options),/RECOVERY_RESERVATION_INVALID/);
 });
@@ -84,7 +84,7 @@ test("uninitialized or unverifiable budget blocks startup without assuming free 
 test("entrypoint validator rejects partial or noncallable adapters and missing release proof",async()=>{
  const runtime=await createTrustedFactoryWorkerOptions(fixture().options);
  assert.doesNotThrow(()=>validateFactoryWorkerOptions(runtime));
- for(const kind of factoryJobKinds) assert.throws(()=>validateFactoryWorkerOptions({...runtime,adapters:{...runtime.adapters,[kind]:{execute:true}}}),/STAGE_REQUIRED/);
+  for(const kind of factoryCodeJobKinds) assert.throws(()=>validateFactoryWorkerOptions({...runtime,adapters:{...runtime.adapters,[kind]:{execute:true}}}),/STAGE_REQUIRED/);
  assert.throws(()=>validateFactoryWorkerOptions({...runtime,releaseContext:undefined}),/TRUSTED_RELEASE_EVIDENCE/);
  for(const discoveryReservationCents of [undefined,0,-1,1.5,10001]) assert.throws(()=>validateFactoryWorkerOptions({...runtime,discoveryReservationCents}),/DISCOVERY_COST/);
  assert.throws(()=>validateFactoryWorkerOptions(null),/CONFIGURATION_REQUIRED/);
