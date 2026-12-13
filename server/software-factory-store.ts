@@ -4,16 +4,61 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { FactoryProject } from "./software-factory";
 import type { OfficeCloudPool, OfficeCloudClient } from "./office-cloud-store";
+import { factoryCeoReportOrderEvidenceRef, factoryCeoReportOrderRevision, factoryCeoReportReceiptSha256, factoryCeoReportResponseSha256, factoryCeoReportSettlementEvidenceId } from "./software-factory-ceo-report-evidence";
 
 export const factoryJobKinds = ["discover", "build", "simulate", "review", "deploy", "verify", "rollback", "evaluate", "ceo-report"] as const;
 export const factoryCodeJobKinds = factoryJobKinds.filter(kind => kind !== "ceo-report") as Exclude<(typeof factoryJobKinds)[number], "ceo-report">[];
 const inputSchema = z.object({ key: z.string().min(1).max(200), projectId: z.string().min(1).max(200), kind: z.enum(factoryJobKinds), headSha: z.string().regex(/^[a-f0-9]{40,64}$/).optional(), payload: z.record(z.unknown()).default({}), reservedCents: z.number().int().min(0).max(10000), recoveryCents:z.number().int().min(0).max(10000).default(0) }).strict().refine(x=>x.recoveryCents<=x.reservedCents,"Recovery reserve exceeds total");
 export type FactoryJobInput = z.input<typeof inputSchema>;
 export interface FactoryJob extends z.output<typeof inputSchema> { id: string; ownerKey: string; month: string; status: string; createdAt: string; completedAt?: string; workerId?: string; fence?: string; leaseExpiresAt?: string; result?: unknown }
-export interface FactoryOutcome { status: "completed" | "blocked" | "failed" | "unknown"; costCents: number; evidence?: unknown; report?: unknown; reason?: string }
+export interface FactoryCeoReportReceipt {
+  provider: "openai";
+  model: string;
+  accountScope: string;
+  grantId: string;
+  grantVerificationEvidenceId: string;
+  requestSha256: string;
+  settlementEvidenceId: string;
+  reservedMicroUsd: number;
+  actualMicroUsd: number;
+  settledAt: string;
+  inputTokens: number;
+  outputTokens: number;
+  costCents: number;
+}
+export interface FactoryCeoReport {
+  version: 1;
+  orderId: string;
+  orderRevision: string;
+  text: string;
+  model: string;
+  requestSha256: string;
+  responseSha256: string;
+  creditReservationKey: string;
+  receipt: FactoryCeoReportReceipt;
+  receiptSha256: string;
+  orderEvidenceRef: string;
+}
+export interface FactoryOutcome { status: "completed" | "blocked" | "failed" | "unknown"; costCents: number; evidence?: unknown; report?: FactoryCeoReport; reason?: string }
 const ownerKey = (owner: string) => { if (!owner.trim()) throw new Error("FACTORY_OWNER_REQUIRED"); return createHash("sha256").update(owner).digest("hex"); };
 const monthNow = () => new Date().toISOString().slice(0, 7);
 const decode = (row: Record<string, unknown>): FactoryJob => ({ ...inputSchema.parse(row.input), id: String(row.id), ownerKey: String(row.owner_key), month: String(row.month), status: String(row.status), createdAt: new Date(row.created_at as string).toISOString(), completedAt: row.completed_at ? new Date(row.completed_at as string).toISOString() : undefined, workerId: row.worker_id as string | undefined, fence: row.fence as string | undefined, leaseExpiresAt: row.lease_expires_at ? new Date(row.lease_expires_at as string).toISOString() : undefined, result: row.result });
+const reportReceiptSchema = z.object({
+  provider:z.literal("openai"),model:z.string().min(1).max(200),accountScope:z.string().min(1).max(200),
+  grantId:z.string().min(1).max(200),grantVerificationEvidenceId:z.string().min(1).max(200),
+  requestSha256:z.string().regex(/^[a-f0-9]{64}$/),settlementEvidenceId:z.string().min(1).max(200),
+  reservedMicroUsd:z.number().int().positive().safe(),actualMicroUsd:z.number().int().nonnegative().safe(),
+  settledAt:z.string().datetime(),inputTokens:z.number().int().nonnegative().safe(),outputTokens:z.number().int().nonnegative().safe(),
+  costCents:z.number().int().nonnegative().safe(),
+}).strict();
+const ceoReportSchema=z.object({
+  version:z.literal(1),orderId:z.string().min(1).max(200),orderRevision:z.string().regex(/^[a-f0-9]{64}$/),
+  text:z.string().trim().min(1).max(100000),model:z.string().min(1).max(200),
+  requestSha256:z.string().regex(/^[a-f0-9]{64}$/),responseSha256:z.string().regex(/^[a-f0-9]{64}$/),
+  creditReservationKey:z.string().min(1).max(200),receipt:reportReceiptSchema,
+  receiptSha256:z.string().regex(/^[a-f0-9]{64}$/),orderEvidenceRef:z.string().min(1).max(300),
+}).strict();
+export function parseFactoryCeoReport(raw: unknown): FactoryCeoReport { return ceoReportSchema.parse(raw); }
 /** Prepared migration; never applied by web requests or worker startup. */
 export function createSoftwareFactorySchemaSql() { return `
 CREATE TABLE IF NOT EXISTS software_factory_api_authority (owner_key text PRIMARY KEY, state jsonb NOT NULL);
@@ -62,9 +107,15 @@ export function createSoftwareFactoryStore(providedPool?: OfficeCloudPool) {
     await c.query("INSERT INTO software_factory_api_authority(owner_key,state) VALUES($1,$2::jsonb) ON CONFLICT(owner_key) DO UPDATE SET state=EXCLUDED.state",[key,JSON.stringify(parseFactoryApiState(state))]);
     return result;
   });
-  const enqueueWithinTransaction = async (c: OfficeCloudClient, owner: string, raw: FactoryJobInput) => {
+  const enqueueWithinTransaction = async (c: OfficeCloudClient, owner: string, raw: FactoryJobInput, allowCeoReport = false) => {
     const input=inputSchema.parse(raw); if(JSON.stringify(input).length>64000)throw new Error("FACTORY_INPUT_TOO_LARGE");
     const key=ownerKey(owner),hash=createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    if(input.kind==="ceo-report"&&!allowCeoReport)throw Error("FACTORY_CEO_REPORT_ADMISSION_REQUIRED");
+    const linkedOrderId=(input.payload as any)?.companyOrder?.orderId;
+    if(input.kind!=="ceo-report"&&linkedOrderId==="ord-mxltmmpt-yihs"){
+      const report=await c.query("SELECT 1 FROM software_factory_jobs WHERE owner_key=$1 AND job_key=$2 LIMIT 1",[key,`ceo-report:${linkedOrderId}`]);
+      if(report.rows.length)throw Error("FACTORY_CEO_REPORT_PRIOR_WORK");
+    }
     const previous=await c.query("SELECT * FROM software_factory_jobs WHERE owner_key=$1 AND job_key=$2",[key,input.key]);
     if(previous.rows[0]){if(previous.rows[0].request_hash!==hash)throw new Error("FACTORY_IDEMPOTENCY_CONFLICT");return decode(previous.rows[0]);}
     const month=monthNow(),now=new Date().toISOString(),api=await readApiState(c,key);
@@ -101,10 +152,11 @@ export function createSoftwareFactoryStore(providedPool?: OfficeCloudPool) {
       const state=council.rows[0]?.state as Record<string,any>|undefined;
       const order=Array.isArray(state?.company?.orders)?state!.company.orders.find((item:any)=>item?.id===orderId):undefined;
       if(!order||order.placedBy?.userId!==owner||order.placedBy?.role!=="owner"||order.scope==="kong")throw new Error("FACTORY_CEO_REPORT_OWNER_MISMATCH");
-      const revision=createHash("sha256").update(JSON.stringify([order.id,order.createdAt,order.text])).digest("hex");
+      if(typeof order.text!=="string"||!order.text.trim()||order.text.length>500||!Number.isFinite(Date.parse(order.createdAt)))throw new Error("FACTORY_CEO_REPORT_ORDER_INVALID");
+      const revision=factoryCeoReportOrderRevision(order.id,order.createdAt,order.text);
       const jobKey=`ceo-report:${orderId}`;
-      const existing=await c.query("SELECT * FROM software_factory_jobs WHERE owner_key=$1 AND (job_key=$2 OR input->'payload'->'companyOrder'->>'orderId'=$3) ORDER BY created_at LIMIT 100 FOR UPDATE",[key,jobKey,orderId]);
-      const priorReport=existing.rows.find(row=>(row.input as any)?.kind==="ceo-report"&&row.job_key===jobKey);
+      const priorReportResult=await c.query("SELECT * FROM software_factory_jobs WHERE owner_key=$1 AND job_key=$2 FOR UPDATE",[key,jobKey]);
+      const priorReport=priorReportResult.rows[0];
       if(priorReport){
         if((priorReport.input as any)?.payload?.companyOrder?.revision!==revision)throw new Error("FACTORY_CEO_REPORT_ORDER_CHANGED");
         if(order.doneAt){
@@ -114,11 +166,12 @@ export function createSoftwareFactoryStore(providedPool?: OfficeCloudPool) {
         return decode(priorReport);
       }
       if(order.doneAt)throw new Error("FACTORY_CEO_REPORT_ORDER_CLOSED");
-      if(existing.rows.length)throw new Error("FACTORY_CEO_REPORT_PRIOR_WORK");
+      const priorWork=await c.query("SELECT EXISTS(SELECT 1 FROM software_factory_jobs WHERE owner_key=$1 AND job_key<>$2 AND input->'payload'->'companyOrder'->>'orderId'=$3) AS exists",[key,jobKey,orderId]);
+      if(priorWork.rows[0]?.exists===true)throw new Error("FACTORY_CEO_REPORT_PRIOR_WORK");
       const controls=await c.query("SELECT c.paused,b.fixed_cents FROM software_factory_controls c JOIN software_factory_budget b USING(owner_key) WHERE c.owner_key=$1 AND b.month=$2 FOR UPDATE",[key,monthNow()]);
       if(!controls.rows[0]||controls.rows[0].paused!==false)throw new Error("FACTORY_CEO_REPORT_BUDGET_UNAVAILABLE");
       if(!await readApiState(c,key))throw new Error("FACTORY_API_AUTHORITY_UNAVAILABLE");
-      return enqueueWithinTransaction(c,owner,{key:jobKey,projectId:"ceo-report",kind:"ceo-report",reservedCents,payload:{companyOrder:{version:1,company:"main",orderId,revision}}});
+      return enqueueWithinTransaction(c,owner,{key:jobKey,projectId:"ceo-report",kind:"ceo-report",reservedCents,payload:{companyOrder:{version:1,company:"main",orderId,revision}}},true);
     }); },
     async saveProject(owner: string, config: FactoryProject) { const schema = z.object({ id:z.string().min(1).max(200), repo:z.string().regex(/^[\w.-]+\/[\w.-]+$/),testCommand:z.string().max(2000),buildCommand:z.string().max(2000),stagingUrl:z.string().max(2000),productionUrl:z.string().max(2000),healthUrl:z.string().max(2000),rollbackCommand:z.string().max(2000),journeys:z.array(z.string().max(200)).max(100),automaticRelease:z.boolean(),providerSupportsRelease:z.boolean(),providerSupportsRollback:z.boolean(),rehearsalRunIds:z.array(z.string()).max(100),rollbackVerifiedAt:z.string().optional() }).strict(); const safe = schema.parse(config);
       // Registration cannot manufacture provider capabilities or rehearsal evidence.
@@ -158,6 +211,7 @@ export function createSoftwareFactoryStore(providedPool?: OfficeCloudPool) {
     }); },
     async getCompletedJob(key: string, id: string): Promise<FactoryJob | undefined> { if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("FACTORY_INVALID_OWNER_KEY"); const result=await (await pool()).query("SELECT * FROM software_factory_jobs WHERE owner_key=$1 AND id=$2 AND status='completed'",[key,id]); return result.rows[0] ? decode(result.rows[0]) : undefined; },
     async getByKey(owner:string,key:string):Promise<FactoryJob|undefined>{if(!key||key.length>200)throw Error("FACTORY_INVALID_JOB_KEY");const result=await(await pool()).query("SELECT * FROM software_factory_jobs WHERE owner_key=$1 AND job_key=$2",[ownerKey(owner),key]);return result.rows[0]?decode(result.rows[0]):undefined;},
+    async expireJob(owner:string,key:string){if(!key||key.length>200)throw Error("FACTORY_INVALID_JOB_KEY");const result=await(await pool()).query("UPDATE software_factory_jobs SET status='unknown',result='{}'::jsonb WHERE owner_key=$1 AND job_key=$2 AND status='running' AND lease_expires_at<=CURRENT_TIMESTAMP RETURNING id",[ownerKey(owner),key]);return result.rows.length>0;},
     async projectByOwnerKey(key:string,id:string): Promise<FactoryProject | undefined> { if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("FACTORY_INVALID_OWNER_KEY"); const result=await (await pool()).query("SELECT config FROM software_factory_projects WHERE owner_key=$1 AND id=$2",[key,id]); return result.rows[0]?.config as FactoryProject | undefined; },
     async projects(owner: string): Promise<FactoryProject[]> { return (await (await pool()).query("SELECT config FROM software_factory_projects WHERE owner_key=$1 ORDER BY id",[ownerKey(owner)])).rows.map(r => r.config as FactoryProject); },
     async list(owner: string) { return (await (await pool()).query("SELECT * FROM software_factory_jobs WHERE owner_key=$1 ORDER BY created_at DESC LIMIT 100",[ownerKey(owner)])).rows.map(decode); },
@@ -190,6 +244,20 @@ export function createSoftwareFactoryStore(providedPool?: OfficeCloudPool) {
     async complete(job: FactoryJob, outcome: FactoryOutcome, next?: FactoryJobInput) { if (!Number.isSafeInteger(outcome.costCents) || outcome.costCents < 0 || !["completed","blocked","failed","unknown"].includes(outcome.status) || JSON.stringify(outcome).length > 200000) throw new Error("FACTORY_INVALID_OUTCOME"); return transaction(async c => {
       const result = await c.query("UPDATE software_factory_jobs SET status=$4,result=$5::jsonb,completed_at=CURRENT_TIMESTAMP WHERE id=$1 AND worker_id=$2 AND fence=$3 AND status='running' AND lease_expires_at>CURRENT_TIMESTAMP RETURNING *",[job.id,job.workerId,job.fence,outcome.status,JSON.stringify(outcome)]); if (!result.rows[0]) return false;
       const stored = decode(result.rows[0]);
+      if(stored.kind==="ceo-report"){
+        if(outcome.status==="completed"){
+          const report=ceoReportSchema.parse(outcome.report);
+          const source=(stored.payload as any)?.companyOrder;
+          const expectedSettlement=factoryCeoReportSettlementEvidenceId(stored.id,report.requestSha256);
+          const expectedEvidence=factoryCeoReportOrderEvidenceRef({orderId:report.orderId,jobId:stored.id,orderRevision:report.orderRevision,responseSha256:report.responseSha256,receiptSha256:report.receiptSha256});
+          if(!source||source.orderId!==report.orderId||source.revision!==report.orderRevision||report.creditReservationKey!==`ceo-report:${stored.id}`||
+            report.receipt.provider!=="openai"||report.receipt.model!==report.model||report.receipt.requestSha256!==report.requestSha256||
+            report.receipt.settlementEvidenceId!==expectedSettlement||report.receipt.reservedMicroUsd!==stored.reservedCents*10000||
+            report.receipt.actualMicroUsd!==outcome.costCents*10000||report.receipt.costCents!==outcome.costCents||
+            report.receiptSha256!==factoryCeoReportReceiptSha256(report.receipt)||report.responseSha256!==factoryCeoReportResponseSha256(report.text)||
+            report.orderEvidenceRef!==expectedEvidence||outcome.costCents>stored.reservedCents)throw new Error("FACTORY_CEO_REPORT_RESULT_INVALID");
+        }else if(outcome.report!==undefined)throw new Error("FACTORY_CEO_REPORT_RESULT_INVALID");
+      }
       const api=await readApiState(c,stored.ownerKey);if(api)assertFactoryApiParentSettlement(api,stored.id,outcome.status,outcome.costCents);
       const protectedTransfer=stored.kind==="deploy" && next?.kind==="verify" || stored.kind==="verify" && next?.kind==="rollback";
       if (outcome.status!=="unknown" && stored.recoveryCents>0 && outcome.costCents>stored.reservedCents-stored.recoveryCents) throw new Error("FACTORY_RECOVERY_ESCROW_OVERRUN");

@@ -13,6 +13,7 @@ import type { CompanyOrder } from "../shared/agent-company";
 import type {FactoryOfficeAdmission} from "./software-factory-office-connection";
 import type { OfficeRun } from "./office-runtime";
 import { linkFactoryOfficeReviews } from "./software-factory-office-review";
+import { createSoftwareFactoryCeoReportProcessor, type CeoReportResponse } from "./software-factory-ceo-report";
 
 function pipelineState(job: FactoryJob): FactoryPipelineState | undefined {
   const result = job.result as { evidence?: { pipelineState?: FactoryPipelineState } } | undefined;
@@ -48,6 +49,7 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
   readOfficeReviews?: (owner: string) => Promise<OfficeRun[]>;
   now?: () => Date;
   resolveCompanyAdmission?:()=>Promise<FactoryOfficeAdmission|undefined>;
+  ceoReport?: Pick<ReturnType<typeof createSoftwareFactoryCeoReportProcessor>, "read" | "run">;
   // Installed by the trusted runtime only after the same ledger, credit guard and
   // Asistente worker are connected. Never enabled by a browser request.
   companyAdmission?: { reservationCents: number; readMainOrder(owner: string, id: string): Promise<CompanyOrder | undefined>;
@@ -56,7 +58,28 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
     admitWithinCredits: typeof softwareFactoryStore.enqueue };
 } = {}) {
   const store = options.store ?? softwareFactoryStore;
+  const ceoReport = options.ceoReport ?? createSoftwareFactoryCeoReportProcessor();
   const now = options.now ?? (() => new Date());
+  const sendCeoReport = (res: Response, result: CeoReportResponse) => {
+    if (result.status === "pending" || result.status === "running") return res.status(202).json(result);
+    if (result.status === "unknown" || result.status === "blocked" || result.status === "failed") return res.status(409).json(result);
+    return res.json(result);
+  };
+  app.get("/api/software-factory/ceo-report", async (req, res) => {
+    const owner = requireOwner(req, res);
+    if (!owner) return;
+    try { return sendCeoReport(res, await ceoReport.read(owner)); }
+    catch { return res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE" }); }
+  });
+  app.post("/api/software-factory/ceo-report", async (req, res) => {
+    const owner = requireOwner(req, res);
+    if (!owner) return;
+    if (!officeSameOrigin(req)) return res.status(403).json({ error: "La solicitud debe salir de esta oficina." });
+    const input = z.object({}).strict().safeParse(req.body ?? {});
+    if (!input.success) return res.status(400).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_INPUT_INVALID" });
+    try { return sendCeoReport(res, await ceoReport.run(owner)); }
+    catch { return res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE" }); }
+  });
   app.post("/api/software-factory/company-orders", async (req, res) => {
     const owner = requireOwner(req, res);
     if (!owner) return;
