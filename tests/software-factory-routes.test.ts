@@ -32,6 +32,55 @@ test("company orders use owner-only guarded admission, never generic enqueue or 
   assert.doesNotMatch(await blocked.text(), /PRIVATE_CREDIT_GUARD/);
 });
 
+test("CEO report route is owner-only, same-origin, fixed-order, and returns the full verified report", async t => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { NODE_ENV: "test", DEFAULT_USER_ID: "factory-owner", SESSION_SECRET: "factory-fixture-secret", ALLOW_DEV_USER_FALLBACK: "true" });
+  t.after(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); });
+  const report = {
+    orderId: "ord-mxltmmpt-yihs", jobId: "fixture-report-job", status: "completed", orderClosed: true,
+    report: {
+      text: "Informe ejecutivo de prueba completo.", model: "fixture-model", responseSha256: "a".repeat(64),
+      receipt: { status: "settled", provider: "openai", model: "fixture-model", requestSha256: "b".repeat(64),
+        settlementEvidenceId: "fixture-settlement", reservedMicroUsd: 500_000, actualMicroUsd: 10_000,
+        settledAt: "2026-12-13T12:00:00.000Z", inputTokens: 100, outputTokens: 20, costCents: 1 },
+    },
+  };
+  let reads = 0, runs = 0;
+  const app = express(); app.use(express.json());
+  registerSoftwareFactoryRoutes(app, {
+    ceoReportProcessor: {
+      read: async owner => { reads++; assert.equal(owner, "factory-owner"); return report as any; },
+      run: async owner => { runs++; assert.equal(owner, "factory-owner"); return report as any; },
+    },
+  });
+  const server = app.listen(0, "127.0.0.1"); await new Promise<void>(resolve => server.once("listening", resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  process.env.PUBLIC_APP_URL = base;
+  const cookie = (id = "factory-owner") => `blackops.uid=${createSignedLocalAuthCookieValue(id)}`;
+  const read = (id?: string) => fetch(`${base}/api/software-factory/ceo-report`, { headers: id ? { cookie: cookie(id) } : {} });
+  assert.equal((await read()).status, 401);
+  assert.equal((await read("other")).status, 403);
+  assert.equal(reads, 0);
+  const response = await read("factory-owner");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal((await response.json()).report.text, report.report.text);
+  assert.equal(reads, 1);
+  const post = (body: unknown, origin = base) => fetch(`${base}/api/software-factory/ceo-report`, {
+    method: "POST",
+    headers: { cookie: cookie(), origin, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await post({}, "https://attacker.example")).status, 403);
+  assert.equal((await post({ orderId: "arbitrary-order" })).status, 400);
+  assert.equal(runs, 0);
+  const executed = await post({});
+  assert.equal(executed.status, 200);
+  assert.equal((await executed.json()).report.text, report.report.text);
+  assert.equal(runs, 1);
+});
+
 test("factory HTTP requires real owner and same origin; forbids policy/evidence injection", async t => {
   const saved = { ...process.env };
   Object.assign(process.env, { NODE_ENV: "test", DEFAULT_USER_ID: "factory-owner", SESSION_SECRET: "factory-fixture-secret", ALLOW_DEV_USER_FALLBACK: "true" });

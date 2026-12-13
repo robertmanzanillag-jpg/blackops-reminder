@@ -86,11 +86,11 @@ import {
   specialistIdFor,
   specialistTopicLabel,
   topicSlug,
-  type OrderEvidence,
   leaderboard,
   personalityFor,
   type CurriculumModule,
   type CompanyState,
+  type OrderEvidence,
   type AcademyJob,
   type AcademyAssessment,
   applyQualitySignals,
@@ -106,6 +106,7 @@ import { stampPointsDaily } from "@shared/agent-journal";
 import { applyOutcomeLessons, collectOutcomeSamples, type CostTrend, clippersAcademyLessons, deriveSelfImprovementProposals, learnClippersLessons, pipelineHolds, roleWorkVitalityEvidence, stampSelfImprovementCooldowns, streamerVitalityEvidence } from "@shared/agent-self-improvement";
 import type { BlackRoomTeamLessonRule } from "@shared/blackroom-team";
 import { blackRoomCurriculumModules } from "./office-role-blackroom-curricula";
+import { factoryCeoReportOrderEvidenceRef, factoryCeoReportOrderRevision } from "./software-factory-ceo-report-evidence";
 
 export type CouncilDeps = {
   academyReview?: (state: CompanyState, job: AcademyJob) => Promise<AcademyAssessment>;
@@ -890,6 +891,34 @@ export function createAgentCouncil(deps: CouncilDeps) {
     });
   }
 
+  async function finishFactoryReportOrder(orderId: string, owner: string, evidence: Extract<OrderEvidence, { source: "factory_report" }>) {
+    if (owner !== deps.userId() || orderId !== "ord-mxltmmpt-yihs") throw new OrderEvidenceError("FACTORY_CEO_REPORT_OWNER_MISMATCH");
+    if (!evidence || evidence.source !== "factory_report" || evidence.factoryReport?.version !== 1 ||
+      !/^factory_report:[A-Za-z0-9_-]{1,100}:[a-f0-9]{64}$/.test(evidence.ref) ||
+      !/^[A-Za-z0-9_-]{1,100}$/.test(evidence.factoryReport.jobId) ||
+      !/^[a-f0-9]{64}$/.test(evidence.factoryReport.orderRevision) ||
+      !/^[a-f0-9]{64}$/.test(evidence.factoryReport.responseSha256) ||
+      !/^[a-f0-9]{64}$/.test(evidence.factoryReport.receiptSha256) ||
+      evidence.ref !== factoryCeoReportOrderEvidenceRef({
+        orderId, jobId: evidence.factoryReport.jobId, orderRevision: evidence.factoryReport.orderRevision,
+        responseSha256: evidence.factoryReport.responseSha256, receiptSha256: evidence.factoryReport.receiptSha256,
+      })) throw new OrderEvidenceError("FACTORY_CEO_REPORT_EVIDENCE_INVALID");
+    return mutate(state => {
+      const order = state.company.orders.find(item => item.id === orderId && item.placedBy?.userId === owner &&
+        item.placedBy?.role === "owner" && !isKongOrder(item));
+      if (!order) throw new OrderEvidenceError("FACTORY_CEO_REPORT_OWNER_MISMATCH");
+      if (factoryCeoReportOrderRevision(order.id, order.createdAt, order.text) !== evidence.factoryReport.orderRevision) {
+        throw new OrderEvidenceError("FACTORY_CEO_REPORT_ORDER_CHANGED");
+      }
+      if (order.doneAt) {
+        if (order.evidence?.source === "factory_report" && order.evidence.ref === evidence.ref) return state;
+        throw new OrderEvidenceError("FACTORY_CEO_REPORT_ORDER_CLOSED");
+      }
+      if (evidenceAlreadyUsed(state.company, evidence.ref)) throw new OrderEvidenceError("FACTORY_CEO_REPORT_EVIDENCE_USED");
+      return { ...state, company: completeOrder(state.company, orderId, deps.now(), evidence) };
+    });
+  }
+
   async function runAcademyCycle() {
     if ((!deps.transactState && !deps.versioned) || !deps.academyReview) throw new Error("Academy requires durable storage and an enabled trusted review executor.");
     const { reserveAcademyReview, commitAcademyReview } = await import("./office-academy-runner");
@@ -1028,7 +1057,7 @@ export function createAgentCouncil(deps: CouncilDeps) {
     if (!deps.transactState && !deps.versioned) throw Error("INVITATION_DURABLE_STORE_REQUIRED");
     return mutate(state => applyKongInvitationReceipt(state, input, deps.now()));
   }
-  return { runCycle, runKongCatchUp, catchUpKongIfStale, runScout, runAcademyCycle, approveFromTrustCenter, view, load, placeOrder, placeChatOrder, finishOrder, readLegacyKongSupervision, updateOfficeExecution, updateBlackRoomAcademy, recordKongInvitationReceipt };
+  return { runCycle, runKongCatchUp, catchUpKongIfStale, runScout, runAcademyCycle, approveFromTrustCenter, view, load, placeOrder, placeChatOrder, finishOrder, finishFactoryReportOrder, readLegacyKongSupervision, updateOfficeExecution, updateBlackRoomAcademy, recordKongInvitationReceipt };
 }
 
 export function isAgentCouncilEnabled(env: NodeJS.ProcessEnv = process.env) {

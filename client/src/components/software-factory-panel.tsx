@@ -32,7 +32,73 @@ const readinessLabels: Record<string, string> = { project_repository_missing: "F
 const endpoint = "/api/software-factory";
 const money = (cents: number) => new Intl.NumberFormat("es", { style: "currency", currency: "USD" }).format(cents / 100);
 const stages: Record<string, string> = { discover: "Buscar mejoras", build: "Construir", simulate: "Simular usuarios", review: "Revisión independiente", deploy: "Publicar", verify: "Verificar publicación", rollback: "Recuperar versión", evaluate: "Evaluar aprendizaje" };
-const statuses: Record<string, string> = { pending: "En cola", running: "En ejecución", completed: "Completado", blocked: "Bloqueado", failed: "Falló", unknown: "Resultado sin confirmar" };
+const statuses: Record<string, string> = { not_started: "Sin iniciar", pending: "En cola", running: "En ejecución", completed: "Completado", blocked: "Bloqueado", failed: "Falló", unknown: "Resultado sin confirmar" };
+const exactUsd = (microUsd: number) => `$${(microUsd / 1_000_000).toFixed(6)}`;
+
+type CeoReportState = {
+  orderId: string;
+  status: "not_started" | "pending" | "running" | "unknown" | "blocked" | "failed" | "completed";
+  jobId?: string;
+  reasonCode?: string;
+  orderClosed?: boolean;
+  report?: { text: string; model: string; responseSha256: string; receiptSha256: string; receipt: {
+    provider: string; requestSha256: string; settlementEvidenceId: string;
+    reservedMicroUsd: number; actualMicroUsd: number; settledAt: string;
+    inputTokens: number; outputTokens: number; costCents: number;
+  } };
+};
+
+function CeoReportSection({ enabled }: { enabled: boolean }) {
+  const key = ["/api/software-factory/ceo-report"];
+  const client = useQueryClient();
+  const query = useQuery<CeoReportState>({
+    queryKey: key,
+    enabled,
+    staleTime: 0,
+    retry: false,
+    queryFn: async () => (await apiRequest("GET", key[0])).json(),
+  });
+  const run = useMutation({
+    mutationFn: async () => await (await apiRequest("POST", key[0], {})).json() as CeoReportState,
+    onSuccess: state => { client.setQueryData(key, state); },
+  });
+  const state = query.data;
+  const mayStart = state?.status === "not_started" || (state?.status === "blocked" && !state.jobId);
+  return <section aria-labelledby="factory-ceo-report" className="rounded-lg border p-4">
+    <h3 id="factory-ceo-report" className="font-semibold">Informe CEO</h3>
+    <p className="mt-1 text-sm text-muted-foreground">Solo el propietario puede solicitarlo. La acción usa créditos OpenAI existentes para una llamada; no ejecuta la orden ni publica cambios.</p>
+    {query.isPending && <p role="status" className="mt-2 text-sm">Comprobando informe y recibo…</p>}
+    {query.isError && <p role="alert" className="mt-2 text-sm">No se pudo comprobar el estado. Actualiza antes de volver a solicitarlo.</p>}
+    {state && <div className="mt-2 space-y-2 text-sm">
+      <p>Estado: <strong>{statuses[state.status] ?? state.status}</strong></p>
+      {state.reasonCode && <p className="break-all text-xs text-muted-foreground">Código: {state.reasonCode}</p>}
+      {state.status === "unknown" && <p role="alert">No repitas la llamada. El resultado requiere reconciliación manual.</p>}
+      {state.status === "completed" && state.report && <>
+        <p>{state.orderClosed ? "Orden cerrada con recibo verificado." : "Informe verificado; no se pudo confirmar el cierre de la orden."}</p>
+        <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+          <div><dt className="text-muted-foreground">Proveedor · modelo</dt><dd>{state.report.receipt.provider} · {state.report.model}</dd></div>
+          <div><dt className="text-muted-foreground">Coste liquidado</dt><dd>{money(state.report.receipt.costCents)}</dd></div>
+          <div><dt className="text-muted-foreground">Reserva · cargo exacto</dt><dd>{exactUsd(state.report.receipt.reservedMicroUsd)} · {exactUsd(state.report.receipt.actualMicroUsd)}</dd></div>
+          <div><dt className="text-muted-foreground">Tokens</dt><dd>{state.report.receipt.inputTokens} entrada · {state.report.receipt.outputTokens} salida</dd></div>
+          <div><dt className="text-muted-foreground">Liquidado</dt><dd><time dateTime={state.report.receipt.settledAt}>{new Date(state.report.receipt.settledAt).toLocaleString("es")}</time></dd></div>
+          <div className="col-span-2 sm:col-span-3"><dt className="text-muted-foreground">SHA-256 de respuesta</dt><dd className="break-all">{state.report.responseSha256}</dd></div>
+          <div className="col-span-2 sm:col-span-3"><dt className="text-muted-foreground">SHA-256 de solicitud</dt><dd className="break-all">{state.report.receipt.requestSha256}</dd></div>
+          <div className="col-span-2 sm:col-span-3"><dt className="text-muted-foreground">SHA-256 del recibo</dt><dd className="break-all">{state.report.receiptSha256}</dd></div>
+          <div className="col-span-2 sm:col-span-3"><dt className="text-muted-foreground">ID de liquidación</dt><dd className="break-all">{state.report.receipt.settlementEvidenceId}</dd></div>
+        </dl>
+        <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 text-sm">{state.report.text}</pre>
+      </>}
+    </div>}
+    {mayStart && <Button className="mt-3" disabled={run.isPending || query.isFetching} onClick={() => run.mutate()}>
+      {run.isPending ? "Solicitando informe…" : "Solicitar informe CEO"}
+    </Button>}
+    {(state?.status === "pending" || state?.status === "running") && <Button variant="outline" className="mt-3" disabled={query.isFetching} onClick={() => void query.refetch()}>
+      {query.isFetching ? "Actualizando…" : "Actualizar estado"}
+    </Button>}
+    {run.isError && <p role="alert" className="mt-2 text-sm">No se confirmó la respuesta. Actualiza el estado antes de cualquier otro intento.</p>}
+    {run.isSuccess && run.data?.status !== "completed" && <p role="status" className="mt-2 text-sm">La solicitud no completó el informe. Revisa el estado antes de repetirla.</p>}
+  </section>;
+}
 
 export function SoftwareFactoryPanel() {
   const [open, setOpen] = useState(false);
@@ -64,6 +130,7 @@ export function SoftwareFactoryPanel() {
       {query.isError && <div role="alert"><p>No se pudo comprobar la fábrica. La actividad anterior no confirma que siga trabajando.</p><Button variant="outline" onClick={() => void query.refetch()}>Reintentar</Button></div>}
       {mutation.isError && <p role="alert">No se confirmó el cambio. Actualiza el estado antes de reintentarlo.</p>}
       {open && <SoftwareFactoryAgentsBoard />}
+      {open && <CeoReportSection enabled={open} />}
       {data && <div className="space-y-5">
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">Estado comprobado el <time dateTime={data.checkedAt}>{new Date(data.checkedAt).toLocaleString("es")}</time>. No se actualiza automáticamente; esta información no confirma la actividad actual.</p>

@@ -13,6 +13,7 @@ import type { CompanyOrder } from "../shared/agent-company";
 import type {FactoryOfficeAdmission} from "./software-factory-office-connection";
 import type { OfficeRun } from "./office-runtime";
 import { linkFactoryOfficeReviews } from "./software-factory-office-review";
+import { createSoftwareFactoryCeoReportProcessor, type CeoReportResponse } from "./software-factory-ceo-report";
 
 function pipelineState(job: FactoryJob): FactoryPipelineState | undefined {
   const result = job.result as { evidence?: { pipelineState?: FactoryPipelineState } } | undefined;
@@ -33,6 +34,7 @@ function requireOwner(req: Request, res: Response): string | null {
 }
 
 const pauseSchema = z.object({ paused: z.boolean() }).strict();
+const ceoReportRequestSchema = z.object({}).strict();
 const projectSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   testCommand: z.string().trim().min(1).max(2000), buildCommand: z.string().trim().min(1).max(2000),
@@ -54,9 +56,31 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
     // Must atomically enforce the verified credit grant and expiry on the worker's
     // existing ledger. Generic monthly-budget enqueue is deliberately insufficient.
     admitWithinCredits: typeof softwareFactoryStore.enqueue };
+  ceoReportProcessor?: Pick<ReturnType<typeof createSoftwareFactoryCeoReportProcessor>, "read" | "run">;
 } = {}) {
   const store = options.store ?? softwareFactoryStore;
   const now = options.now ?? (() => new Date());
+  const ceoReport = options.ceoReportProcessor ?? createSoftwareFactoryCeoReportProcessor();
+  app.get("/api/software-factory/ceo-report", async (req, res) => {
+    const owner = requireOwner(req, res);
+    if (!owner) return;
+    try { res.json(await ceoReport.read(owner)); }
+    catch { res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE" }); }
+  });
+  app.post("/api/software-factory/ceo-report", async (req, res) => {
+    const owner = requireOwner(req, res);
+    if (!owner) return;
+    if (!officeSameOrigin(req)) return res.status(403).json({ error: "La solicitud debe salir de esta oficina." });
+    if (!ceoReportRequestSchema.safeParse(req.body ?? {}).success) {
+      return res.status(400).json({ error: "La solicitud del informe no admite parámetros personalizados." });
+    }
+    try {
+      const result: CeoReportResponse = await ceoReport.run(owner);
+      res.json(result);
+    } catch {
+      res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE" });
+    }
+  });
   app.post("/api/software-factory/company-orders", async (req, res) => {
     const owner = requireOwner(req, res);
     if (!owner) return;

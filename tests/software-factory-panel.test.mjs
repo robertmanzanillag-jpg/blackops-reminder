@@ -12,10 +12,13 @@ test('factory panel uses truthful loading/errors, budget reservation, pause, and
  t.after(() => rm(temp,{recursive:true,force:true}));
  await build({nodePaths:process.env.NODE_PATH?.split(path.delimiter),stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{QueryClientProvider}from'@tanstack/react-query';import{queryClient}from'./client/src/lib/queryClient';import{SoftwareFactoryPanel}from'./client/src/components/software-factory-panel';createRoot(document.getElementById('root')).render(<QueryClientProvider client={queryClient}><SoftwareFactoryPanel/></QueryClientProvider>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',platform:'browser',outfile:path.join(temp,'panel.js'),jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
  const app=express();app.use(express.json());
- let paused=true,configured=false,failed=false;const writes=[];const errors=[];
+  let paused=true,configured=false,failed=false;const writes=[];const errors=[];let reportRuns=0,reportReads=0;
  app.get('/',(_req,res)=>res.type('html').send('<html lang="es"><head><title>Factory isolated QA</title></head><body><div id="root"></div><script src="/panel.js"></script></body></html>'));
  app.get('/panel.js',(_req,res)=>res.sendFile(path.join(temp,'panel.js')));
  app.get('/api/software-factory',(_req,res)=>failed?res.status(503).json({error:'fixture unavailable'}):res.json({checkedAt:new Date().toISOString(),paused,readiness:'blocked',blockers:['No hay señal reciente del ejecutor de la fábrica.'],budget:{month:'2026-11',limitCents:10000,fixedCents:configured?2000:0,spentCents:0,reservedCents:0,remainingCents:configured?8000:10000,configured},metrics:{verifiedDeliveries:0,stagingVerifications:0,regressions:0,humanInterventions:null,rollbacks:0,blockedJobs:0,completedJobs:0,averageCompletedCostCents:null},proposalEvidenceStatus:"complete",reviewedProposals:[{orderId:"historical-order",orderRevision:"c".repeat(64),reviewJobId:"review",projectId:"project",prUrl:"https://github.com/example/repo/pull/1",baseSha:"a".repeat(40),headSha:"b".repeat(40),completedAt:"2026-11-07T01:00:00Z",scope:"reviewed_proposal",orderLink:"historical_unverified",published:false,careerCredit:false}],jobs:[],projects:[]}));
+  const completedReport={orderId:'ord-mxltmmpt-yihs',jobId:'fixture-report',status:'completed',orderClosed:true,report:{text:'Informe CEO completo de prueba.',model:'fixture-model',responseSha256:'a'.repeat(64),receipt:{status:'settled',provider:'openai',model:'fixture-model',requestSha256:'b'.repeat(64),settlementEvidenceId:'receipt-evidence',reservedMicroUsd:500000,actualMicroUsd:10000,settledAt:'2026-12-13T12:00:00.000Z',inputTokens:100,outputTokens:20,costCents:1}}};
+  app.get('/api/software-factory/ceo-report',(_req,res)=>{reportReads++;res.set('Cache-Control','no-store').json(completedReport.status==='completed'&&reportRuns?completedReport:{orderId:'ord-mxltmmpt-yihs',status:'not_started'});});
+  app.post('/api/software-factory/ceo-report',(req,res)=>{reportRuns++;if(Object.keys(req.body??{}).length)return res.status(400).json({status:'blocked'});res.set('Cache-Control','no-store').json(completedReport);});
  app.post('/api/software-factory/:action',(req,res)=>{writes.push({action:req.params.action,body:req.body});if(req.params.action==='pause')paused=req.body.paused;if(req.params.action==='budget')configured=true;res.json({ok:true});});
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
  const origin=`http://127.0.0.1:${server.address().port}`;
@@ -25,6 +28,13 @@ test('factory panel uses truthful loading/errors, budget reservation, pause, and
  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  await page.goto(origin);await page.getByRole('button',{name:'Fábrica de software',exact:true}).click();
  await page.getByRole('heading',{name:'Fábrica pausada'}).waitFor();
+  await page.getByRole('heading',{name:'Informe CEO'}).waitFor();
+  assert.equal(reportRuns,0);
+  await page.getByRole('button',{name:'Solicitar informe CEO'}).click();
+  await page.getByText('Informe CEO completo de prueba.',{exact:false}).waitFor();
+  assert.match(await page.getByRole('region',{name:'Informe CEO'}).innerText(),/Recibo|Coste liquidado|receipt/i);
+  assert.equal(reportRuns,1);
+  assert.ok(reportReads>=1);
  new TextDecoder('utf-8',{fatal:true}).decode(await readFile('client/src/components/software-factory-panel.tsx'));
  assert.ok(!(await page.locator('body').innerText()).includes('\uFFFD'));
  await page.getByText('Vínculo histórico; vigencia de la orden sin verificar.',{exact:true}).waitFor();

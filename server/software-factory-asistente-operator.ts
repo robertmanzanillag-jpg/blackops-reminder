@@ -579,3 +579,29 @@ export async function createFactoryOfficeAdmission({ owner, store }: {
 export async function preflightFactoryOperator({ store }: {
     store: Store;
 }) { const composition = await installed(store); const options = await composition.createFactoryWorkerOptions(); return { owner: composition.owner, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode }; }
+
+/** Read-only report limits from the existing operator policy. It deliberately
+ * does not initialize the code worker, read repository files, or call GitHub. */
+export async function loadFactoryCeoReportPolicy(owner: string, env: NodeJS.ProcessEnv = process.env) {
+    let raw: string;
+    if (env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON?.trim()) {
+        raw = env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON.trim();
+        if (Buffer.byteLength(raw) > 65_536) throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
+    } else {
+        raw = await privateFile(env.SOFTWARE_FACTORY_OPERATOR_CONFIG, 65_536);
+    }
+    let config: ReturnType<typeof validateAsistenteOperatorConfig>;
+    try {
+        config = validateAsistenteOperatorConfig(applyFactoryOperatorEnvOverride(JSON.parse(raw), env));
+    } catch {
+        throw Error("FACTORY_OPERATOR_CONFIGURATION_INVALID");
+    }
+    if (config.owner !== owner || env.SOFTWARE_FACTORY_OWNER_ID !== owner || env.DEFAULT_USER_ID !== owner) {
+        throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
+    }
+    return {
+        reservationCents: config.reservations.review,
+        maxInputTokens: config.maxInputTokens,
+        maxOutputTokens: Math.min(config.maxOutputTokens, 4096),
+    };
+}
