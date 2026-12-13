@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-13T22:25:02Z",
+  "generatedAt": "2026-12-13T22:48:14Z",
   "repoRoot": ".",
   "packageName": "rest-express",
   "scripts": {
@@ -127,20 +127,13 @@
     "test:social-hub": "node --import tsx --test tests/social-hub.test.ts"
   },
   "totals": {
-    "filesVisible": 1544,
-    "filesIndexed": 1415,
+    "filesVisible": 1545,
+    "filesIndexed": 1416,
     "imports": 5981,
-    "routes": 697,
-    "symbols": 33482
+    "routes": 698,
+    "symbols": 33497
   },
   "directories": {
-    "tests": {
-      "files": 431,
-      "indexed": 426,
-      "kinds": {
-        "test": 431
-      }
-    },
     ".": {
       "files": 33,
       "indexed": 18,
@@ -151,10 +144,10 @@
       }
     },
     ".agents/memory": {
-      "files": 6,
-      "indexed": 6,
+      "files": 7,
+      "indexed": 7,
       "kinds": {
-        "docs": 6
+        "docs": 7
       }
     },
     ".agents/skills": {
@@ -339,6 +332,13 @@
         "shared": 1
       }
     },
+    "tests": {
+      "files": 431,
+      "indexed": 426,
+      "kinds": {
+        "test": 431
+      }
+    },
     "tests/fixtures": {
       "files": 11,
       "indexed": 9,
@@ -370,6 +370,14 @@
     }
   },
   "files": [
+    {
+      "path": ".agents/memory/ceo-report-admission.md",
+      "kind": "docs",
+      "imports": [],
+      "exports": [],
+      "symbols": [],
+      "routes": []
+    },
     {
       "path": ".agents/memory/codeexecution-cwd.md",
       "kind": "docs",
@@ -2685,7 +2693,14 @@
         "SoftwareFactoryPanel"
       ],
       "symbols": [
+        "CeoReportView",
         "SoftwareFactoryPanel",
+        "canStartCeoReport",
+        "ceoReport",
+        "ceoReportEndpoint",
+        "ceoReportMutation",
+        "ceoReportQuery",
+        "ceoReportQueryKey",
         "client",
         "data",
         "endpoint",
@@ -2696,7 +2711,10 @@
         "officeReviewLabel",
         "projectFields",
         "query",
-        "registration"
+        "registration",
+        "requestCeoReport",
+        "response",
+        "result"
       ],
       "routes": []
     },
@@ -58938,8 +58956,10 @@
       "symbols": [
         "app",
         "browser",
+        "ceoReport",
         "origin",
         "page",
+        "reportNotStarted",
         "server",
         "temp",
         "values"
@@ -58948,6 +58968,7 @@
         "/",
         "/api/software-factory",
         "/api/software-factory/:action",
+        "/api/software-factory/ceo-report",
         "/panel.js"
       ]
     },
@@ -59277,7 +59298,9 @@
         "blocked",
         "cookie",
         "evidenceJob",
+        "executed",
         "failure",
+        "fullText",
         "headSha",
         "jobs",
         "metrics",
@@ -59286,6 +59309,7 @@
         "read",
         "ready",
         "response",
+        "result",
         "saved",
         "server",
         "stale",

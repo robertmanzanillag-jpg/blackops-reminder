@@ -1,6 +1,6 @@
 # Codebase Map
 
-Generated: 2026-12-13T22:25:02Z
+Generated: 2026-12-13T22:48:14Z
 Repo: `.`
 Package: `rest-express`
 
@@ -13,7 +13,7 @@ Package: `rest-express`
 ## Totals
 | Git-visible files | Indexed files | Imports | Routes | Symbols |
 | ---: | ---: | ---: | ---: | ---: |
-| 1544 | 1415 | 5981 | 697 | 33482 |
+| 1545 | 1416 | 5981 | 698 | 33497 |
 
 ## Entrypoints
 - `client/src/App.tsx`
@@ -41,8 +41,8 @@ Package: `rest-express`
 | `server/replit_integrations` | 9 | 9 | server:9 |
 | `tests/fixtures` | 11 | 9 | test:11 |
 | `script/office-api-budget-v6` | 10 | 8 | script:10 |
+| `.agents/memory` | 7 | 7 | docs:7 |
 | `script/release-gate` | 7 | 7 | script:7 |
-| `.agents/memory` | 6 | 6 | docs:6 |
 | `server/social-publishing` | 5 | 5 | server:5 |
 | `tests/helpers` | 4 | 4 | test:4 |
 | `script/office-api-budget-v7-integrity` | 3 | 3 | script:3 |
@@ -102,7 +102,7 @@ Package: `rest-express`
 - `tests/harness/agents-world-integrated.tsx`: `/agents-office`
 - `tests/kong-office-browser-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
 - `tests/kong-repair-status-panel.test.mjs`: `/`, `/api/agent-council/state`, `/api/auth/me`, `/api/kong-supervisor/state`, `/panel.js`
-- `tests/software-factory-panel.test.mjs`: `/`, `/api/software-factory`, `/api/software-factory/:action`, `/panel.js`
+- `tests/software-factory-panel.test.mjs`: `/`, `/api/software-factory`, `/api/software-factory/:action`, `/api/software-factory/ceo-report`, `/panel.js`
 - `tests/user-context.test.ts`: `/api/auth/login`, `/api/github/status`
 - `tests/workspace-access.test.ts`: `/api/agent-company/orders`, `/api/blackroom-team`, `/api/github/repos/:owner/:repo/file`, `/api/investments`, `/api/portfolio/summary`, `/api/radio/slots`, `/api/workspace/me`, `/api/x`, `/blackroom`, `/owner`
 

@@ -7,6 +7,70 @@ import type { SoftwareFactoryView, FactoryOfficeReviewLink } from "@shared/softw
 import { AgentVitalityRoster } from "@/components/agent-vitality-roster";
 import { SoftwareFactoryAgentsBoard } from "@/components/software-factory-agents-board";
 
+type CeoReportView = {
+  orderId: string;
+  status: "not_started" | "pending" | "running" | "unknown" | "blocked" | "failed" | "completed";
+  jobId?: string;
+  reasonCode?: string;
+  orderClosed?: boolean;
+  report?: {
+    text: string;
+    model: string;
+    responseSha256: string;
+    receipt: {
+      status: "settled";
+      provider: "openai";
+      model: string;
+      requestSha256: string;
+      settlementEvidenceId: string;
+      reservedMicroUsd: number;
+      actualMicroUsd: number;
+      settledAt: string;
+      inputTokens: number;
+      outputTokens: number;
+      costCents: number;
+    };
+  };
+};
+
+const ceoReportEndpoint = "/api/software-factory/ceo-report";
+const ceoReportQueryKey = [ceoReportEndpoint] as const;
+const ceoReportStatuses: Record<CeoReportView["status"], string> = {
+  not_started: "Informe todavía no iniciado",
+  pending: "Informe en cola",
+  running: "Informe en ejecución",
+  unknown: "Resultado sin confirmar",
+  blocked: "Informe bloqueado",
+  failed: "Informe fallido",
+  completed: "Informe completado y recibo verificado",
+};
+const microUsd = (value: number) => new Intl.NumberFormat("es", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 6,
+  maximumFractionDigits: 6,
+}).format(value / 1_000_000);
+
+async function requestCeoReport(method: "GET" | "POST"): Promise<CeoReportView> {
+  const response = await fetch(ceoReportEndpoint, {
+    method,
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+      ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(method === "POST" ? { body: "{}" } : {}),
+  });
+  const result = await response.json().catch(() => undefined);
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("Solo el propietario autenticado puede consultar o ejecutar este informe.");
+  }
+  if (!result || typeof result !== "object" || (!response.ok && response.status !== 409 && response.status !== 503)) {
+    throw new Error("No se confirmó el estado del informe. Actualiza antes de reintentar.");
+  }
+  return result as CeoReportView;
+}
+
 /** Read-only display of the office reviewer's verdict. Never implies merge or order completion. */
 function officeReviewLabel(review: FactoryOfficeReviewLink): string {
   const findings = review.findingsCount ?? 0;
@@ -34,13 +98,30 @@ const money = (cents: number) => new Intl.NumberFormat("es", { style: "currency"
 const stages: Record<string, string> = { discover: "Buscar mejoras", build: "Construir", simulate: "Simular usuarios", review: "Revisión independiente", deploy: "Publicar", verify: "Verificar publicación", rollback: "Recuperar versión", evaluate: "Evaluar aprendizaje" };
 const statuses: Record<string, string> = { pending: "En cola", running: "En ejecución", completed: "Completado", blocked: "Bloqueado", failed: "Falló", unknown: "Resultado sin confirmar" };
 
-export function SoftwareFactoryPanel() {
+export function SoftwareFactoryPanel({ isOwner }: { isOwner: boolean }) {
   const [open, setOpen] = useState(false);
   const [project, setProject] = useState<Record<string, string>>({});
   const [journeys, setJourneys] = useState("");
   const [fixed, setFixed] = useState("");
   const client = useQueryClient();
   const query = useQuery<SoftwareFactoryView>({ queryKey: [endpoint], enabled: open, staleTime: 0, refetchInterval: false, refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false });
+  const ceoReportQuery = useQuery<CeoReportView>({
+    queryKey: ceoReportQueryKey,
+    queryFn: () => requestCeoReport("GET"),
+    enabled: isOwner && open,
+    staleTime: 0,
+    refetchInterval: current => current.state.data && ["pending", "running"].includes(current.state.data.status) ? 1500 : false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+  const ceoReportMutation = useMutation({
+    mutationFn: () => requestCeoReport("POST"),
+    onSuccess: result => {
+      client.setQueryData(ceoReportQueryKey, result);
+      void client.invalidateQueries({ queryKey: ceoReportQueryKey });
+    },
+  });
   const mutation = useMutation({
     mutationFn: async (action: { path: "pause" | "budget"; body: { paused: boolean } | { fixedCents: number } }) => {
       await apiRequest("POST", `${endpoint}/${action.path}`, action.body);
@@ -52,6 +133,10 @@ export function SoftwareFactoryPanel() {
     onSuccess: () => { setProject({}); setJourneys(""); void client.invalidateQueries({ queryKey: [endpoint] }); },
   });
   const data = query.isError ? undefined : query.data;
+  const ceoReport = ceoReportQuery.data;
+  const canStartCeoReport = isOwner && Boolean(ceoReport && (
+    ceoReport.status === "not_started" || (ceoReport.status === "blocked" && !ceoReport.jobId)
+  ));
   const fixedCents = Math.round(Number(fixed) * 100);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button className="absolute bottom-3 left-3 z-[110] border border-cyan-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-software-factory">Fábrica de software</Button></DialogTrigger>
@@ -69,6 +154,53 @@ export function SoftwareFactoryPanel() {
           <p className="text-sm text-muted-foreground">Estado comprobado el <time dateTime={data.checkedAt}>{new Date(data.checkedAt).toLocaleString("es")}</time>. No se actualiza automáticamente; esta información no confirma la actividad actual.</p>
           <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{query.isFetching ? "Actualizando…" : "Actualizar estado"}</Button>
         </div>
+        {isOwner && <section aria-labelledby="ceo-report-heading" data-testid="ceo-report-section" className="space-y-3 rounded-lg border border-amber-200/20 bg-amber-950/10 p-4">
+          <div>
+            <h3 id="ceo-report-heading" className="font-semibold">Informe CEO · Orden existente</h3>
+            <p className="text-xs text-muted-foreground">Orden fija <code>ord-mxltmmpt-yihs</code>. No se aceptan otros IDs ni se crea otra orden. Ejecutar puede consumir el presupuesto configurado.</p>
+          </div>
+          {ceoReportQuery.isPending && <p role="status">Consultando el estado del informe…</p>}
+          {ceoReportQuery.isError && <p role="alert">{ceoReportQuery.error.message}</p>}
+          {ceoReport && <div className="space-y-2">
+            <p role="status">{ceoReportStatuses[ceoReport.status]}{ceoReport.orderClosed === true ? " · Orden cerrada" : ""}</p>
+            {ceoReport.reasonCode && <p className="text-xs text-muted-foreground">Código: <code>{ceoReport.reasonCode}</code></p>}
+            {ceoReport.report && <article className="space-y-3 rounded-md border border-white/10 bg-black/20 p-3">
+              <div>
+                <h4 className="font-medium">Informe completo</h4>
+                <p className="text-xs text-muted-foreground">Modelo: {ceoReport.report.model}</p>
+              </div>
+              <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-sm" data-testid="ceo-report-text">{ceoReport.report.text}</div>
+              <dl className="grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs sm:grid-cols-3">
+                <div><dt className="text-muted-foreground">Recibo</dt><dd>{ceoReport.report.receipt.status} · {ceoReport.report.receipt.provider}</dd></div>
+                <div><dt className="text-muted-foreground">Coste liquidado</dt><dd>{money(ceoReport.report.receipt.costCents)}</dd></div>
+                <div><dt className="text-muted-foreground">Importe exacto</dt><dd>{microUsd(ceoReport.report.receipt.actualMicroUsd)}</dd></div>
+                <div><dt className="text-muted-foreground">Reserva</dt><dd>{microUsd(ceoReport.report.receipt.reservedMicroUsd)}</dd></div>
+                <div><dt className="text-muted-foreground">Tokens de entrada</dt><dd>{ceoReport.report.receipt.inputTokens.toLocaleString("es")}</dd></div>
+                <div><dt className="text-muted-foreground">Tokens de salida</dt><dd>{ceoReport.report.receipt.outputTokens.toLocaleString("es")}</dd></div>
+                <div className="col-span-2 sm:col-span-1"><dt className="text-muted-foreground">Liquidado</dt><dd><time dateTime={ceoReport.report.receipt.settledAt}>{new Date(ceoReport.report.receipt.settledAt).toLocaleString("es")}</time></dd></div>
+                <div className="col-span-2 sm:col-span-3"><dt className="text-muted-foreground">Referencia de liquidación</dt><dd className="break-all"><code>{ceoReport.report.receipt.settlementEvidenceId}</code></dd></div>
+              </dl>
+            </article>}
+          </div>}
+          {ceoReportMutation.isError && <p role="alert">{ceoReportMutation.error.message}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={!canStartCeoReport || ceoReportQuery.isFetching || ceoReportMutation.isPending}
+              onClick={() => ceoReportMutation.mutate()}
+              data-testid="run-ceo-report"
+            >
+              {ceoReportMutation.isPending ? "Ejecutando informe…" : "Ejecutar informe de la orden"}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={ceoReportQuery.isFetching || ceoReportMutation.isPending}
+              onClick={() => void ceoReportQuery.refetch()}
+              data-testid="refresh-ceo-report"
+            >
+              {ceoReportQuery.isFetching ? "Consultando…" : "Consultar informe"}
+            </Button>
+          </div>
+        </section>}
         <section aria-labelledby="factory-state">
           <h3 id="factory-state" className="font-semibold">{data.paused ? "Fábrica pausada" : data.readiness === "available" ? "Ejecutor disponible" : "Necesita preparación"}</h3>
           <p className="text-sm text-muted-foreground">Pausar impide tomar nuevos trabajos; una operación ya iniciada puede terminar.</p>
