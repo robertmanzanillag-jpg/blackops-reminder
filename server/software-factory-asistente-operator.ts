@@ -476,8 +476,8 @@ async function privateFile(value: string | undefined, max: number) {
         throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
     return text;
 }
-async function installed(store: Store) {
-    const env = { ...process.env }, now = () => new Date();
+async function installed(store: Store, sourceEnv: NodeJS.ProcessEnv = process.env) {
+    const env = { ...sourceEnv }, now = () => new Date();
     const config = validateAsistenteOperatorConfig(applyFactoryOperatorEnvOverride(JSON.parse(await privateFile(env.SOFTWARE_FACTORY_OPERATOR_CONFIG, 65536)), env));
     if (env.SOFTWARE_FACTORY_OWNER_ID !== config.owner || env.DEFAULT_USER_ID !== config.owner)
         throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
@@ -567,9 +567,10 @@ async function installed(store: Store) {
             throw Error("FACTORY_OPERATOR_COUNCIL_MISSING"); const state = JSON.parse(raw); if (!Array.isArray(state.company?.orders))
             throw Error("FACTORY_OPERATOR_COUNCIL_INVALID"); return state.company.orders; } });
 }
-export async function createFactoryWorkerOptions({ store }: {
+export async function createFactoryWorkerOptions({ store, env = process.env }: {
     store: Store;
-}) { return (await installed(store)).createFactoryWorkerOptions(); }
+    env?: NodeJS.ProcessEnv;
+}) { return (await installed(store, env)).createFactoryWorkerOptions(); }
 export async function createFactoryOfficeAdmission({ owner, store }: {
     owner: string;
     store: Store;

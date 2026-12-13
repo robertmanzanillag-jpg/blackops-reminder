@@ -447,6 +447,23 @@ app.use((req, res, next) => {
       void startOfficeWebSourceExporter().catch(()=>log("Office source exporter unavailable; saved sources must not be treated as fresh.","scheduler"));
       startReminderScheduler();
       startHealthCheckScheduler();
+      if (process.env.NODE_ENV === "production" && process.env.SOFTWARE_FACTORY_REPLIT_WORKER_ENABLED === "true") {
+        void import("./software-factory-replit-worker").then(async factory => {
+          try {
+            const worker = await factory.startReplitFactoryWorker();
+            if (!worker.enabled) return;
+            log("Replit Factory worker started in review-only mode.", "software-factory");
+            httpServer.once("close", () => {
+              void factory.stopReplitFactoryWorker().catch(error =>
+                log(`Replit Factory worker shutdown failed (${factory.factoryWorkerErrorCode(error)}).`, "software-factory"));
+            });
+            void worker.done.catch(error =>
+              log(`Replit Factory worker stopped (${factory.factoryWorkerErrorCode(error)}).`, "software-factory"));
+          } catch (error) {
+            log(`Replit Factory worker did not start (${factory.factoryWorkerErrorCode(error)}).`, "software-factory");
+          }
+        }).catch(() => log("Replit Factory worker could not load (FACTORY_MODULE_LOAD_FAILED).", "software-factory"));
+      }
       // CEO alerts from the office self-heal ledger: only new failures and "resuelto" messages.
       void Promise.all([import("./ceo-alert-gate"), import("./user-context")]).then(([gate, users]) => {
         const started = gate.startCeoSelfHealAlertScheduler(() => users.getSystemUserId());

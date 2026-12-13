@@ -23,10 +23,12 @@ function wait(clock: FactoryLoopClock, ms: number, signal: AbortSignal) {
 /** Claims remain hourly while idle; process presence is maintained every 15s.
  * A heartbeat never certifies running work or release readiness. */
 export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSoftwareFactoryWorker>, options: {
-  signal: AbortSignal; clock?: FactoryLoopClock; onError?: (message: string) => void;
+  signal: AbortSignal; clock?: FactoryLoopClock; onError?: (message: string) => void; idlePollMs?: number;
 }): Promise<void> {
   const clock = options.clock ?? defaultClock;
   const report = options.onError ?? (() => {});
+  const idlePollMs = options.idlePollMs ?? FACTORY_IDLE_POLL_MS;
+  if (!Number.isSafeInteger(idlePollMs) || idlePollMs < 1 || idlePollMs > FACTORY_IDLE_POLL_MS) throw Error("FACTORY_IDLE_POLL_INVALID");
   const stop = () => worker.stop();
   options.signal.addEventListener("abort", stop, { once: true });
   try {
@@ -52,7 +54,7 @@ export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSof
           result = await worker.tick();
         } while (result.kind === "progressed" && !maintenanceFailed && !options.signal.aborted);
         if(!maintenanceFailed && result.kind!=="quarantined" && !options.signal.aborted)
-          await wait(clock,result.kind==="idle"?FACTORY_IDLE_POLL_MS:result.kind==="retry"?result.delayMs:1,AbortSignal.any([options.signal,maintenanceStop.signal]));
+          await wait(clock,result.kind==="idle"?idlePollMs:result.kind==="retry"?result.delayMs:1,AbortSignal.any([options.signal,maintenanceStop.signal]));
       } catch {
         worker.stop(); report("Factory cycle outcome unconfirmed; operator reconciliation required.");
         result = { kind: "quarantined" };
