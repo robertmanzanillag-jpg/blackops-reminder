@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T07:03:39-05:00",
+  "generatedAt": "2026-12-13T12:19:18Z",
   "repoRoot": ".",
   "packageName": "rest-express",
   "scripts": {
@@ -127,25 +127,18 @@
     "test:social-hub": "node --import tsx --test tests/social-hub.test.ts"
   },
   "totals": {
-    "filesVisible": 1539,
+    "filesVisible": 1540,
     "filesIndexed": 1411,
-    "imports": 5961,
+    "imports": 5960,
     "routes": 696,
     "symbols": 33348
   },
   "directories": {
-    "server": {
-      "files": 327,
-      "indexed": 320,
+    "script": {
+      "files": 181,
+      "indexed": 162,
       "kinds": {
-        "server": 327
-      }
-    },
-    "tests": {
-      "files": 430,
-      "indexed": 425,
-      "kinds": {
-        "test": 430
+        "script": 181
       }
     },
     ".": {
@@ -241,13 +234,6 @@
         "other": 70
       }
     },
-    "script": {
-      "files": 180,
-      "indexed": 162,
-      "kinds": {
-        "script": 180
-      }
-    },
     "script/office-api-budget-v6": {
       "files": 10,
       "indexed": 8,
@@ -288,6 +274,13 @@
       "indexed": 1,
       "kinds": {
         "script": 4
+      }
+    },
+    "server": {
+      "files": 327,
+      "indexed": 320,
+      "kinds": {
+        "server": 327
       }
     },
     "server/blackroom-team": {
@@ -337,6 +330,13 @@
       "indexed": 1,
       "kinds": {
         "shared": 1
+      }
+    },
+    "tests": {
+      "files": 430,
+      "indexed": 425,
+      "kinds": {
+        "test": 430
       }
     },
     "tests/fixtures": {
@@ -18129,8 +18129,7 @@
       "imports": [
         "node:crypto",
         "node:fs/promises",
-        "node:path",
-        "node:url"
+        "node:path"
       ],
       "exports": [
         "OFFICE_UI_HARNESS_FILES",

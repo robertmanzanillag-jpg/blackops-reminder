@@ -762,6 +762,7 @@ export function scheduleAcademyTraining(state: CompanyState, roles: Record<strin
 // generic words like "reporte" or "web" do not pull the Black Room specialists into other work.
 const BLACKROOM_CONTEXT = ["black room", "blackroom"];
 export const ROUTES: Array<{ words: string[]; agents: string[]; requires?: string[] }> = [
+  { words: ["fabrica de software", "software factory"], agents: ["factory-scout"] },
   { words: ["analitica", "analytics", "metrica", "estadistica", "reporte", "insight", "alcance"], agents: ["blackroom-analytics"], requires: BLACKROOM_CONTEXT },
   { words: ["competencia", "competidor", "rival"], agents: ["blackroom-competition"], requires: BLACKROOM_CONTEXT },
   { words: ["postea", "postear", "posteo", "publica", "metricool", "meta ", "programa el post", "programar post"], agents: ["blackroom-publisher"], requires: BLACKROOM_CONTEXT },
@@ -789,6 +790,11 @@ export const ROUTES: Array<{ words: string[]; agents: string[]; requires?: strin
 
 export function routeOrder(text: string, available: string[]): string[] {
   const normalized = ` ${text.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")} `;
+  if (normalized.includes(" fabrica de software ") || normalized.includes(" software factory ")) {
+    return available.includes("factory-scout")
+      ? ["factory-scout"]
+      : available.includes("assistant") ? ["assistant"] : available.slice(0, 1);
+  }
   const picked: string[] = [];
   for (const route of ROUTES) {
     if (route.requires && !route.requires.some((word) => normalized.includes(word))) continue;
@@ -808,7 +814,7 @@ export function routeOrder(text: string, available: string[]): string[] {
 }
 
 /** Agents the software factory accepts as an order's engineering owner (mirrors server/software-factory-company.ts). */
-export const ORDER_ENGINEERING_AGENT_IDS: readonly string[] = ["code", "github", "app-qa", "mechanic", "agent-factory", "claude-reviewer"];
+export const ORDER_ENGINEERING_AGENT_IDS: readonly string[] = ["code", "github", "app-qa", "mechanic", "agent-factory", "claude-reviewer", "factory-scout"];
 // Spanish + English words that describe a problem in an app or website. Whole words (plural ok), accents removed.
 const ENGINEERING_INTENT_WORDS = [
   "app", "apps", "aplicacion", "web", "website", "pagina", "sitio", "landing", "login", "inicio de sesion", "iniciar sesion", "sign in", "signin",

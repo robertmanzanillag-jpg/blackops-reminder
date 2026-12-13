@@ -8,7 +8,7 @@ import type { FactoryPipelineDependencies } from "./software-factory-pipeline";
 
 export const ASISTENTE_REPOSITORY = "robertmanzanillag-jpg/blackops-reminder";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const engineering = new Set(["code", "github", "app-qa", "mechanic", "mecanico", "agent-factory", "claude-reviewer"]);
+const engineering = new Set(["code", "github", "app-qa", "mechanic", "mecanico", "agent-factory", "claude-reviewer", "factory-scout"]);
 const hasActiveEngineering = (order: CompanyOrder) => order.assignees.some(a => engineering.has(a.agentId) && a.status !== "hecha");
 // Order text that names this repo's own office/factory surface (where KONG appears only as a status label).
 const OWN_SURFACE_TEXT = /\b(oficinas?|office|f[aá]brica|factory|blackops|panel de agentes|asistente)\b/i;

@@ -124,7 +124,11 @@ test("academy: reading modules alone never graduates or clears the training hold
 });
 
 test("CEO channel routes Robert's words to the right agents", () => {
-  const all = ["assistant", "blackroom-videos", "kong-videos", "clippers", "radio", "news", "legal", "app-qa", "code", "marketing-cmo", "revenue", "mechanic"];
+  const all = ["assistant", "blackroom-videos", "kong-videos", "clippers", "radio", "news", "legal", "app-qa", "code", "marketing-cmo", "revenue", "mechanic", "agent-factory", "factory-scout"];
+  assert.deepEqual(routeOrder("Envía esta solicitud a la Fábrica de software", all), ["factory-scout"]);
+  assert.deepEqual(routeOrder("Route this request to the Software Factory", all), ["factory-scout"]);
+  assert.deepEqual(routeOrder("Necesito una fábrica para almacenar herramientas", all), ["assistant"]);
+  assert.deepEqual(routeOrder("Fábrica de agentes", all), ["assistant"]);
   assert.deepEqual(routeOrder("Sube el video nuevo de Black Room", all), ["blackroom-videos", "radio", "clippers", "kong-videos"]);
   assert.deepEqual(routeOrder("revisa los terminos de Kong", all), ["kong-videos", "legal"]);
   assert.deepEqual(routeOrder("La app tiene un bug en el login", all), ["app-qa", "code"]);
@@ -391,8 +395,8 @@ test("stale-generation training cannot modify skills or graduate into the new ho
 });
 
 test("CEO channel: app/website problems always get an engineering assignee (Spanish and English)", () => {
-  const all = ["assistant", "blackroom-videos", "kong-videos", "clippers", "radio", "news", "legal", "app-qa", "code", "mechanic", "marketing-cmo", "revenue", "dropshipping", "automations", "github", "claude-reviewer", "agent-factory"];
-  const engineering = ["code", "github", "app-qa", "mechanic", "agent-factory", "claude-reviewer"];
+  const all = ["assistant", "blackroom-videos", "kong-videos", "clippers", "radio", "news", "legal", "app-qa", "code", "mechanic", "marketing-cmo", "revenue", "dropshipping", "automations", "github", "claude-reviewer", "agent-factory", "factory-scout"];
+  const engineering = ["code", "github", "app-qa", "mechanic", "agent-factory", "claude-reviewer", "factory-scout"];
   for (const text of [
     "La página web no carga en el celular",
     "El login de la aplicación da error",

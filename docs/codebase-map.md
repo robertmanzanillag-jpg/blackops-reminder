@@ -1,6 +1,6 @@
 # Codebase Map
 
-Generated: 2026-12-11T07:03:39-05:00
+Generated: 2026-12-13T12:19:18Z
 Repo: `.`
 Package: `rest-express`
 
@@ -13,7 +13,7 @@ Package: `rest-express`
 ## Totals
 | Git-visible files | Indexed files | Imports | Routes | Symbols |
 | ---: | ---: | ---: | ---: | ---: |
-| 1539 | 1411 | 5961 | 696 | 33348 |
+| 1540 | 1411 | 5960 | 696 | 33348 |
 
 ## Entrypoints
 - `client/src/App.tsx`
@@ -31,7 +31,7 @@ Package: `rest-express`
 | `tests` | 430 | 425 | test:430 |
 | `server` | 327 | 320 | server:327 |
 | `client/src` | 170 | 168 | client-component:58, ui-component:55, client-page:29, client-lib:21 |
-| `script` | 180 | 162 | script:180 |
+| `script` | 181 | 162 | script:181 |
 | `docs` | 96 | 93 | docs:96 |
 | `examples/clippers-motivation` | 71 | 71 | other:70, docs:1 |
 | `shared` | 67 | 60 | shared:67 |
