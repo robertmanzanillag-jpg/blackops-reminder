@@ -199,7 +199,7 @@ export type SelfHealOrderMarker = {
     factory?: Record<string, unknown>; preMerge?: Record<string, unknown>; postMerge?: Record<string, unknown> };
 };
 
-export type OrderEvidence = { ref: string; source: "automation_run"; summary: string; at: string };
+export type OrderEvidence = { ref: string; source: "automation_run" | "factory_report"; summary: string; at: string };
 
 export type CompanyState = {
   version: 1;
