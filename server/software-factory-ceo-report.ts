@@ -7,6 +7,7 @@ import {
   type FactoryCeoReportReceipt,
   type FactoryJob,
   type FactoryOutcome,
+  type softwareFactoryStore,
 } from "./software-factory-store";
 import type { createSharedOpenAiCreditLedger } from "./shared-openai-credit-ledger";
 import type { FactoryModelRoute } from "./software-factory-model-routes";
@@ -101,7 +102,8 @@ function validateReportForJob(job: FactoryJob, raw: unknown): FactoryCeoReport {
     report.receipt.requestSha256 !== report.requestSha256 ||
     report.receipt.settlementEvidenceId !== expectedReceiptEvidenceId(job.id, report.requestSha256) ||
     report.receipt.reservedMicroUsd !== job.reservedCents * 10_000 ||
-    report.receipt.actualMicroUsd !== costCents * 10_000 || report.receipt.costCents !== costCents ||
+    Math.ceil(report.receipt.actualMicroUsd / 10_000) !== costCents || report.receipt.costCents !== costCents ||
+    report.receipt.actualMicroUsd > report.receipt.reservedMicroUsd ||
     report.receiptSha256 !== factoryCeoReportReceiptSha256(report.receipt) ||
     report.responseSha256 !== factoryCeoReportResponseSha256(report.text) ||
     report.orderEvidenceRef !== expectedOrderRef || costCents > job.reservedCents) {
@@ -359,7 +361,7 @@ export function createSoftwareFactoryCeoReportProcessor(options: {
         if (call.provider !== "openai") throw Error("FACTORY_CEO_REPORT_PROVIDER_MISMATCH");
         if (call.result.status !== "completed") {
           const row = await runtime.ledger.settledReceipt(creditKey);
-          if (row.requestSha256 !== call.requestSha256 || row.actualMicroUsd !== call.result.costCents * 10_000) {
+          if (row.requestSha256 !== call.requestSha256 || Math.ceil(row.actualMicroUsd! / 10_000) !== call.result.costCents) {
             throw Error("FACTORY_CEO_REPORT_RECEIPT_MISMATCH");
           }
           const outcome: FactoryOutcome = {
@@ -375,7 +377,7 @@ export function createSoftwareFactoryCeoReportProcessor(options: {
         const row = await runtime.ledger.settledReceipt(creditKey);
         if (row.consumer !== "factory" || row.requestSha256 !== call.requestSha256 ||
           row.reservedMicroUsd !== claimed.reservedCents * 10_000 ||
-          row.actualMicroUsd !== call.result.costCents * 10_000 ||
+          Math.ceil(row.actualMicroUsd! / 10_000) !== call.result.costCents ||
           row.settlementEvidenceId !== expectedReceiptEvidenceId(claimed.id, call.requestSha256) ||
           !row.settledAt || call.result.costCents > claimed.reservedCents) throw Error("FACTORY_CEO_REPORT_RECEIPT_MISMATCH");
         const receipt: FactoryCeoReportReceipt = {

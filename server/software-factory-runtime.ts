@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { FACTORY_POLICY } from "./software-factory";
 import { createFactoryPipeline, type FactoryPipelineDependencies, type FactoryPipelineState } from "./software-factory-pipeline";
-import { factoryJobKinds, type FactoryJob } from "./software-factory-store";
+import { factoryCodeJobKinds, type FactoryJob } from "./software-factory-store";
 import { configuredSoftwareFactoryStore as softwareFactoryStore } from "./software-factory-store-provider";
 import type { FactoryAdapter, FactoryWorkerOptions } from "./software-factory-worker";
 
-export type TrustedFactoryStages = Required<Pick<FactoryPipelineDependencies, typeof factoryJobKinds[number]>>;
+export type TrustedFactoryStages = Required<Pick<FactoryPipelineDependencies, typeof factoryCodeJobKinds[number]>>;
 export interface FactoryRuntimeOptions {
   owner: string;
   stages: TrustedFactoryStages;
@@ -39,7 +39,7 @@ export async function createTrustedFactoryWorkerOptions(options: FactoryRuntimeO
   const scope = (key: string) => { if (key !== expectedKey) throw new Error("FACTORY_RUNTIME_OWNER_MISMATCH"); };
   const stages = { ...options.stages };
   const reservations = { ...options.reservations };
-  for (const kind of factoryJobKinds) {
+  for (const kind of factoryCodeJobKinds) {
     if (typeof stages[kind] !== "function") throw new Error(`FACTORY_STAGE_REQUIRED:${kind}`);
     if (!Number.isSafeInteger(reservations[kind]) || reservations[kind] < 1 || reservations[kind] > FACTORY_POLICY.monthlyLimitCents) throw new Error(`FACTORY_RESERVATION_INVALID:${kind}`);
   }
@@ -67,7 +67,7 @@ export async function createTrustedFactoryWorkerOptions(options: FactoryRuntimeO
   if (!pipeline.readiness().ready) throw new Error("FACTORY_PIPELINE_UNAVAILABLE");
   return {
     store, scheduleOwner: owner, discoveryReservationCents: reservations.discover, now: options.now,
-    adapters: Object.fromEntries(factoryJobKinds.map(kind => [kind, {
+    adapters: Object.fromEntries(factoryCodeJobKinds.map(kind => [kind, {
       execute: async (...[job, context]: Parameters<FactoryAdapter["execute"]>) => {
         scope(job.ownerKey);
         return pipeline.adapters![kind]!.execute(job, context);
@@ -118,7 +118,7 @@ export function validateFactoryWorkerOptions(config: unknown): asserts config is
   const adapters = value.adapters as Record<string, unknown>;
   const proposalOnly=value.releaseMode==="review-only";
   if(proposalOnly && value.discoveryMode!=="company-orders-only")throw Error("FACTORY_EXPLICIT_ORDERS_REQUIRED");
-  for (const kind of proposalOnly?["discover","build","simulate","review"]:factoryJobKinds) {
+  for (const kind of proposalOnly?["discover","build","simulate","review"]:factoryCodeJobKinds) {
     const adapter = adapters[kind];
     if (adapter === null || typeof adapter !== "object" || typeof (adapter as Record<string, unknown>).execute !== "function") throw new Error(`FACTORY_STAGE_REQUIRED:${kind}`);
   }

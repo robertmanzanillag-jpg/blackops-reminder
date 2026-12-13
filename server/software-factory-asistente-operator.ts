@@ -131,7 +131,7 @@ export type OperatorUiReader = (input: {
 }) => Promise<FactoryEvidence>;
 type Store = typeof configuredSoftwareFactoryStore;
 const newestFirst = (a: CompanyOrder, b: CompanyOrder) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id);
-type Credits = Awaited<ReturnType<typeof loadSharedCreditRuntime>>;
+type Credits = Pick<Awaited<ReturnType<typeof loadSharedCreditRuntime>>, "ledger" | "pricing">;
 /** Concrete PR-only composition. All external handles originate in the trusted
  * launcher. Admission is a no-provider hold, not a promise of whole-job funding. */
 export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig, deps: {

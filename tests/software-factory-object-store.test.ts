@@ -46,6 +46,11 @@ test("missing store never bootstraps implicitly and malformed configuration is r
  assert.throws(()=>createSoftwareFactoryObjectStore({transport:undefined as any,ledgerId:"factory",now:()=>new Date(),maxClockSkewMs:0}),/TRANSPORT_REQUIRED/);
  await Promise.all([store.initializeStore(),store.initializeStore()]);assert.equal((await store.status(owner)).configured,false);
 });
+test("CEO reports require PostgreSQL admission and cannot use the generic object-store queue",async()=>{
+ const f=await fixture();
+ await assert.rejects(f.store.admitCeoReport(owner,"ord-mxltmmpt-yihs",50),/FACTORY_CEO_REPORT_POSTGRES_REQUIRED/);
+ await assert.rejects(f.store.enqueue(owner,{key:"ceo-report:ord-mxltmmpt-yihs",projectId:"ceo-report",kind:"ceo-report",reservedCents:50}),/FACTORY_CEO_REPORT_ADMISSION_REQUIRED/);
+});
 test("concurrent budget admission and claims retain one global slot",async()=>{
  const f=await fixture();const admissions=await Promise.allSettled([f.store.enqueue(owner,input("one",6000)),f.store.enqueue(owner,input("two",6000))]);
  assert.equal(admissions.filter(r=>r.status==="fulfilled").length,1);assert.equal((await f.store.status(owner)).reservedCents,6000);

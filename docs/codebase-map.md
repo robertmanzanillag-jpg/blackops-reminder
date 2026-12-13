@@ -1,6 +1,6 @@
 # Codebase Map
 
-Generated: 2026-12-13T12:19:18Z
+Generated: 2026-12-13T22:25:02Z
 Repo: `.`
 Package: `rest-express`
 
@@ -13,7 +13,7 @@ Package: `rest-express`
 ## Totals
 | Git-visible files | Indexed files | Imports | Routes | Symbols |
 | ---: | ---: | ---: | ---: | ---: |
-| 1540 | 1411 | 5960 | 696 | 33348 |
+| 1544 | 1415 | 5981 | 697 | 33482 |
 
 ## Entrypoints
 - `client/src/App.tsx`
@@ -28,8 +28,8 @@ Package: `rest-express`
 ## Main Directories
 | Directory | Visible | Indexed | Main kinds |
 | --- | ---: | ---: | --- |
-| `tests` | 430 | 425 | test:430 |
-| `server` | 327 | 320 | server:327 |
+| `tests` | 431 | 426 | test:431 |
+| `server` | 329 | 322 | server:329 |
 | `client/src` | 170 | 168 | client-component:58, ui-component:55, client-page:29, client-lib:21 |
 | `script` | 181 | 162 | script:181 |
 | `docs` | 96 | 93 | docs:96 |
@@ -42,7 +42,7 @@ Package: `rest-express`
 | `tests/fixtures` | 11 | 9 | test:11 |
 | `script/office-api-budget-v6` | 10 | 8 | script:10 |
 | `script/release-gate` | 7 | 7 | script:7 |
-| `.agents/memory` | 5 | 5 | docs:5 |
+| `.agents/memory` | 6 | 6 | docs:6 |
 | `server/social-publishing` | 5 | 5 | server:5 |
 | `tests/helpers` | 4 | 4 | test:4 |
 | `script/office-api-budget-v7-integrity` | 3 | 3 | script:3 |
@@ -85,7 +85,7 @@ Package: `rest-express`
 - `server/social-hub/blackroom-bridge.ts`: `/api/blackroom-bridge/control`, `/api/blackroom-bridge/devices`, `/api/blackroom-bridge/devices/:id/revoke`, `/api/blackroom-bridge/install-command`, `/api/blackroom-bridge/schedule`, `/api/blackroom-bridge/status`, `/blackroom-bridge-agent/done`, `/blackroom-bridge-agent/heartbeat`, `/blackroom-bridge-agent/upload-session`, `/blackroom-bridge/install.sh`, `/blackroom-bridge/worker.mjs`
 - `server/social-hub/routes.ts`: `/api/social-hub/analytics`, `/api/social-hub/analytics/refresh`, `/api/social-hub/best-time`, `/api/social-hub/connections`, `/api/social-hub/connections/:network/:accountId/disconnect`, `/api/social-hub/media`, `/api/social-hub/metricool`, `/api/social-hub/networks`, `/api/social-hub/oauth/callback`, `/api/social-hub/oauth/start/:network`, `/api/social-hub/posts`, `/api/social-hub/posts/:id/approve`, `/api/social-hub/posts/:id/cancel`, `/api/social-hub/posts/:id/publish-now`, `/api/social-hub/posts/:id/reschedule`, `/api/social-hub/youtube/redirect-uri`, `/social-hub-agent/accounts`, `/social-hub-agent/drive/sets`, `/social-hub-agent/drive/sets/:id`, `/social-hub-agent/drive/sets/:id/direct`, `/social-hub-agent/drive/sets/:id/trash`, `/social-hub-agent/drive/sets/upload-session`, `/social-hub-agent/media`, `/social-hub-agent/media/cleanup`, `/social-hub-agent/metrics`, `/social-hub-agent/posts`, `/social-hub-agent/state/:key`, `/social-hub-media/:id`
 - `server/software-factory-agents-routes.ts`: `/api/software-factory/agents`
-- `server/software-factory-routes.ts`: `/api/software-factory`, `/api/software-factory/budget`, `/api/software-factory/company-orders`, `/api/software-factory/pause`, `/api/software-factory/projects`
+- `server/software-factory-routes.ts`: `/api/software-factory`, `/api/software-factory/budget`, `/api/software-factory/ceo-report`, `/api/software-factory/company-orders`, `/api/software-factory/pause`, `/api/software-factory/projects`
 - `server/telegram-routes.ts`: `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/go-live/evidence`, `/api/ceo/readiness`, `/api/telegram/configure`, `/api/telegram/disconnect`, `/api/telegram/health`, `/api/telegram/setup-webhook`, `/api/telegram/status`, `/api/telegram/test`, `/api/telegram/test-ceo-brief`, `/api/telegram/toggle`, `/api/telegram/webhook`, `/api/telegram/webhook-status`
 - `server/workspace-access.ts`: `/api/workspace/invitations`, `/api/workspace/invitations/:id`, `/api/workspace/invitations/accept`, `/api/workspace/invitations/preview`, `/api/workspace/me`, `/api/workspace/partners`, `/api/workspace/partners/:userId`
 - `tests/agents-office-local-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
@@ -371,6 +371,7 @@ Package: `rest-express`
 - `tests/software-factory-build-recovery.test.ts`
 - `tests/software-factory-build-runtime-block-reason.test.ts`
 - `tests/software-factory-builder.test.ts`
+- `tests/software-factory-ceo-report.test.ts`
 - `tests/software-factory-company-scheduler.test.ts`
 - `tests/software-factory-company.test.ts`
 - `tests/software-factory-db-cli.test.ts`

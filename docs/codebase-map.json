@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-13T12:19:18Z",
+  "generatedAt": "2026-12-13T22:25:02Z",
   "repoRoot": ".",
   "packageName": "rest-express",
   "scripts": {
@@ -127,18 +127,18 @@
     "test:social-hub": "node --import tsx --test tests/social-hub.test.ts"
   },
   "totals": {
-    "filesVisible": 1540,
-    "filesIndexed": 1411,
-    "imports": 5960,
-    "routes": 696,
-    "symbols": 33348
+    "filesVisible": 1544,
+    "filesIndexed": 1415,
+    "imports": 5981,
+    "routes": 697,
+    "symbols": 33482
   },
   "directories": {
-    "script": {
-      "files": 181,
-      "indexed": 162,
+    "tests": {
+      "files": 431,
+      "indexed": 426,
       "kinds": {
-        "script": 181
+        "test": 431
       }
     },
     ".": {
@@ -151,10 +151,10 @@
       }
     },
     ".agents/memory": {
-      "files": 5,
-      "indexed": 5,
+      "files": 6,
+      "indexed": 6,
       "kinds": {
-        "docs": 5
+        "docs": 6
       }
     },
     ".agents/skills": {
@@ -234,6 +234,13 @@
         "other": 70
       }
     },
+    "script": {
+      "files": 181,
+      "indexed": 162,
+      "kinds": {
+        "script": 181
+      }
+    },
     "script/office-api-budget-v6": {
       "files": 10,
       "indexed": 8,
@@ -277,10 +284,10 @@
       }
     },
     "server": {
-      "files": 327,
-      "indexed": 320,
+      "files": 329,
+      "indexed": 322,
       "kinds": {
-        "server": 327
+        "server": 329
       }
     },
     "server/blackroom-team": {
@@ -332,13 +339,6 @@
         "shared": 1
       }
     },
-    "tests": {
-      "files": 430,
-      "indexed": 425,
-      "kinds": {
-        "test": 430
-      }
-    },
     "tests/fixtures": {
       "files": 11,
       "indexed": 9,
@@ -370,6 +370,14 @@
     }
   },
   "files": [
+    {
+      "path": ".agents/memory/codeexecution-cwd.md",
+      "kind": "docs",
+      "imports": [],
+      "exports": [],
+      "symbols": [],
+      "routes": []
+    },
     {
       "path": ".agents/memory/drive-oauth-autoscale.md",
       "kind": "docs",
@@ -18909,6 +18917,7 @@
         "./office-role-blackroom-curricula",
         "./office-role-work",
         "./office-self-heal",
+        "./software-factory-ceo-report-evidence",
         "./user-context",
         "@shared/agent-company",
         "@shared/agent-council",
@@ -19036,6 +19045,7 @@
         "file",
         "fileWriteQueues",
         "findings",
+        "finishFactoryReportOrder",
         "finishOrder",
         "flags",
         "forAgentId",
@@ -19083,6 +19093,7 @@
         "online",
         "open",
         "operation",
+        "order",
         "outcomeCostTrends",
         "pack",
         "parseDurableCouncilState",
@@ -19112,6 +19123,7 @@
         "remoteQueue",
         "repairs",
         "replaceFileAtomic",
+        "report",
         "reserved",
         "response",
         "result",
@@ -36376,16 +36388,27 @@
         "zod"
       ],
       "exports": [
+        "loadSharedCreditLedgerForReportReceipt",
         "loadSharedCreditRuntime",
+        "loadSharedCreditRuntimeForFactoryReport",
         "sharedCreditConfigSchema"
       ],
       "symbols": [
+        "closable",
         "config",
+        "configured",
+        "createLedger",
         "ledger",
+        "loadSharedCreditLedgerForReportReceipt",
         "loadSharedCreditRuntime",
+        "loadSharedCreditRuntimeForFactoryReport",
         "path",
+        "pool",
         "raw",
-        "sharedCreditConfigSchema"
+        "rows",
+        "sharedCreditConfigSchema",
+        "store",
+        "verified"
       ],
       "routes": []
     },
@@ -37932,6 +37955,7 @@
         "createAsistenteOperatorComposition",
         "createFactoryOfficeAdmission",
         "createFactoryWorkerOptions",
+        "loadFactoryCeoReportPolicy",
         "preflightFactoryOperator",
         "resolveFactoryModelCredits",
         "validateAsistenteOperatorConfig"
@@ -37987,6 +38011,7 @@
         "jobs",
         "key",
         "list",
+        "loadFactoryCeoReportPolicy",
         "loaded",
         "logSchedule",
         "matches",
@@ -38245,6 +38270,127 @@
         "stop",
         "timer",
         "workspace"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/software-factory-ceo-report-evidence.ts",
+      "kind": "server",
+      "imports": [
+        "node:crypto"
+      ],
+      "exports": [
+        "FactoryCeoReportEvidenceMaterial",
+        "factoryCeoReportOrderEvidenceRef",
+        "factoryCeoReportOrderRevision",
+        "factoryCeoReportReceiptSha256",
+        "factoryCeoReportResponseSha256",
+        "factoryCeoReportSettlementEvidenceId"
+      ],
+      "symbols": [
+        "digest",
+        "factoryCeoReportOrderEvidenceRef",
+        "factoryCeoReportOrderRevision",
+        "factoryCeoReportReceiptSha256",
+        "factoryCeoReportResponseSha256",
+        "factoryCeoReportSettlementEvidenceId",
+        "sha256"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/software-factory-ceo-report.ts",
+      "kind": "server",
+      "imports": [
+        "./agent-council",
+        "./ceo-briefing",
+        "./factory-api-context",
+        "./shared-openai-credit-ledger",
+        "./software-factory-ceo-report-evidence",
+        "./software-factory-model-routes",
+        "./software-factory-store",
+        "./software-factory-store-provider",
+        "./user-context",
+        "node:crypto"
+      ],
+      "exports": [
+        "CEO_REPORT_JOB_KEY",
+        "CEO_REPORT_ORDER_ID",
+        "CeoReportPublicReceipt",
+        "CeoReportResponse",
+        "createSoftwareFactoryCeoReportProcessor"
+      ],
+      "symbols": [
+        "CEO_REPORT_CALL_TIMEOUT_MS",
+        "CEO_REPORT_EVIDENCE_SUMMARY",
+        "CEO_REPORT_JOB_KEY",
+        "CEO_REPORT_MAX_CONTEXT_BYTES",
+        "CEO_REPORT_ORDER_ID",
+        "CEO_REPORT_WORKER_ID",
+        "Council",
+        "CreditLedger",
+        "FactoryReportRuntime",
+        "ReceiptIdentity",
+        "ReportPolicy",
+        "ReportStore",
+        "apiKey",
+        "apiPrice",
+        "basePrice",
+        "brief",
+        "call",
+        "code",
+        "codeOf",
+        "common",
+        "controller",
+        "costCents",
+        "council",
+        "createDefaultPolicy",
+        "createDefaultRuntime",
+        "createSoftwareFactoryCeoReportProcessor",
+        "creditKey",
+        "credits",
+        "env",
+        "evidence",
+        "expectedOrderRef",
+        "expectedReceiptEvidenceId",
+        "getReceiptLedger",
+        "instructions",
+        "latest",
+        "ledger",
+        "loadBrief",
+        "loadPolicy",
+        "loadReceiptLedger",
+        "loadRuntime",
+        "message",
+        "model",
+        "now",
+        "order",
+        "orderForOwner",
+        "ownerId",
+        "persisted",
+        "persistedCompleted",
+        "policy",
+        "publicReceipt",
+        "read",
+        "reason",
+        "receiptSha256",
+        "report",
+        "request",
+        "reservationCents",
+        "responseForStatus",
+        "responseSha256",
+        "result",
+        "row",
+        "run",
+        "saved",
+        "source",
+        "statusFor",
+        "store",
+        "text",
+        "timer",
+        "uncertain",
+        "validateReportForJob",
+        "verifyReceipt"
       ],
       "routes": []
     },
@@ -39736,6 +39882,7 @@
         "./office-routes",
         "./office-runtime",
         "./software-factory",
+        "./software-factory-ceo-report",
         "./software-factory-company",
         "./software-factory-office-connection",
         "./software-factory-office-review",
@@ -39757,6 +39904,7 @@
         "blocker",
         "budgetSchema",
         "capabilities",
+        "ceoReport",
         "completed",
         "costCents",
         "costs",
@@ -39785,6 +39933,7 @@
         "requireOwner",
         "result",
         "seen",
+        "sendCeoReport",
         "stages",
         "state",
         "store"
@@ -39792,6 +39941,7 @@
       "routes": [
         "/api/software-factory",
         "/api/software-factory/budget",
+        "/api/software-factory/ceo-report",
         "/api/software-factory/company-orders",
         "/api/software-factory/pause",
         "/api/software-factory/projects"
@@ -39922,16 +40072,21 @@
         "./postgres-pool-safety",
         "./software-factory",
         "./software-factory-api-budget",
+        "./software-factory-ceo-report-evidence",
         "node:crypto",
         "zod"
       ],
       "exports": [
+        "FactoryCeoReport",
+        "FactoryCeoReportReceipt",
         "FactoryJob",
         "FactoryJobInput",
         "FactoryOutcome",
         "createSoftwareFactorySchemaSql",
         "createSoftwareFactoryStore",
+        "factoryCodeJobKinds",
         "factoryJobKinds",
+        "parseFactoryCeoReport",
         "softwareFactoryStore"
       ],
       "symbols": [
@@ -39941,36 +40096,55 @@
         "apiChange",
         "apiExposure",
         "carried",
+        "ceoReportSchema",
         "config",
+        "controls",
+        "council",
         "createSoftwareFactorySchemaSql",
         "createSoftwareFactoryStore",
         "current",
         "date",
         "decode",
+        "enqueueWithinTransaction",
+        "expectedEvidence",
+        "expectedSettlement",
+        "factoryCodeJobKinds",
         "factoryJobKinds",
         "input",
         "inputSchema",
         "job",
+        "jobKey",
         "jobs",
         "key",
+        "kinds",
+        "linkedOrderId",
         "month",
         "monthNow",
         "now",
+        "order",
         "ownerKey",
+        "parseFactoryCeoReport",
         "pool",
         "present",
         "previous",
         "priorLiabilities",
+        "priorReport",
+        "priorReportResult",
+        "priorWork",
         "protectedTransfer",
         "raw",
         "readApiState",
+        "report",
+        "reportReceiptSchema",
         "reservedCents",
         "result",
+        "revision",
         "row",
         "rows",
         "run",
         "selected",
         "softwareFactoryStore",
+        "source",
         "state",
         "stored",
         "transaction",
@@ -39991,6 +40165,7 @@
       "exports": [
         "FactoryAdapter",
         "FactoryAdapterResult",
+        "FactoryCodeJobKind",
         "FactoryTickResult",
         "FactoryWorkerOptions",
         "TrustedReleaseContext",
@@ -57911,6 +58086,46 @@
       "routes": []
     },
     {
+      "path": "tests/software-factory-ceo-report.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/shared-openai-credit-ledger",
+        "../server/software-factory-ceo-report",
+        "../server/software-factory-ceo-report-evidence",
+        "../server/software-factory-store",
+        "node:assert/strict",
+        "node:crypto",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "MODEL",
+        "NOW",
+        "OWNER",
+        "RESERVATION_CENTS",
+        "council",
+        "createHarness",
+        "createModelRequest",
+        "createProcessor",
+        "first",
+        "h",
+        "json",
+        "ledger",
+        "loadRuntime",
+        "next",
+        "order",
+        "processor",
+        "request",
+        "restarted",
+        "result",
+        "revision",
+        "second",
+        "store",
+        "transport"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/software-factory-company-scheduler.test.ts",
       "kind": "test",
       "imports": [
@@ -60023,6 +60238,7 @@
     "tests/software-factory-build-recovery.test.ts",
     "tests/software-factory-build-runtime-block-reason.test.ts",
     "tests/software-factory-builder.test.ts",
+    "tests/software-factory-ceo-report.test.ts",
     "tests/software-factory-company-scheduler.test.ts",
     "tests/software-factory-company.test.ts",
     "tests/software-factory-db-cli.test.ts",

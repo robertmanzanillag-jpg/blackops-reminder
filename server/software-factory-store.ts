@@ -253,7 +253,7 @@ export function createSoftwareFactoryStore(providedPool?: OfficeCloudPool) {
           if(!source||source.orderId!==report.orderId||source.revision!==report.orderRevision||report.creditReservationKey!==`ceo-report:${stored.id}`||
             report.receipt.provider!=="openai"||report.receipt.model!==report.model||report.receipt.requestSha256!==report.requestSha256||
             report.receipt.settlementEvidenceId!==expectedSettlement||report.receipt.reservedMicroUsd!==stored.reservedCents*10000||
-            report.receipt.actualMicroUsd!==outcome.costCents*10000||report.receipt.costCents!==outcome.costCents||
+            Math.ceil(report.receipt.actualMicroUsd/10000)!==outcome.costCents||report.receipt.costCents!==outcome.costCents||
             report.receiptSha256!==factoryCeoReportReceiptSha256(report.receipt)||report.responseSha256!==factoryCeoReportResponseSha256(report.text)||
             report.orderEvidenceRef!==expectedEvidence||outcome.costCents>stored.reservedCents)throw new Error("FACTORY_CEO_REPORT_RESULT_INVALID");
         }else if(outcome.report!==undefined)throw new Error("FACTORY_CEO_REPORT_RESULT_INVALID");
