@@ -52,7 +52,7 @@ function validateReadRoute(target: URL, route: string) {
     if (route.startsWith("/git/trees/")) return queryExactly(target, { recursive: "1" });
     return !target.search;
   }
-  if (/^\/git\/ref\/heads\/(?:main|codex\/office-integrated-repair-20261106|claude\/integration-20261111|factory\/[a-f0-9]{40}-[a-f0-9]{64})$/.test(route)) {
+  if (/^\/git\/ref\/heads\/(?:main|codex\/replit-factory-20261213|codex\/office-integrated-repair-20261106|claude\/integration-20261111|factory\/[a-f0-9]{40}-[a-f0-9]{64})$/.test(route)) {
     return !target.search;
   }
   if (route.startsWith("/contents/")) {

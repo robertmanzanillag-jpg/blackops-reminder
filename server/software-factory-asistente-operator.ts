@@ -83,7 +83,7 @@ export function validateAsistenteOperatorConfig(raw:unknown){return configSchema
  * the admission window or replay older orders. */
 export function buildDefaultAsistenteOperatorConfig(owner: string, since: string) {
     return validateAsistenteOperatorConfig({
-        owner, projectId: "asistente", baseBranch: "main",
+        owner, projectId: "asistente", baseBranch: process.env.REPL_ID ? "codex/replit-factory-20261213" : "main",
         writeRoots: [...FACTORY_DEFAULT_WRITE_ROOTS], maxFilesPerOrder: 6, maxDraftPullRequestsPerDay: 5,
         allowGitHubResultsAzureHosts: false, archiveHosts: [],
         reservations: { discover: 10, build: 100, simulate: 1, review: 50 },
