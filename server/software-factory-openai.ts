@@ -33,7 +33,7 @@ export function createOpenAiFactoryTextProvider(config:{
  // https://developers.openai.com/api/docs/models/gpt-6.1-sol
  // Do not infer that every undated alias is pinned. Response identity must still
  // match exactly, and operator pricing expires independently of model naming.
- const pinnedModel=c.model==="gpt-6-astra"||c.model==="gpt-6.1-sol"||/^[-a-zA-Z0-9.]+-\d{4}-\d{2}-\d{2}$/.test(c.model);
+ const pinnedModel=c.model==="gpt-6-astra"||c.model==="gpt-6.1-sol"||c.model==="gpt-6.2-sol"||/^[-a-zA-Z0-9.]+-\d{4}-\d{2}-\d{2}$/.test(c.model);
  if((c.reasoningEffort!==undefined&&(c.reasoningEffort!=="low"||c.model!=="gpt-6-astra"))||typeof c.request!=="function"||typeof c.now!=="function"||!pinnedModel||!positive(c.inputNanoUsdPerToken)||!positive(c.outputNanoUsdPerToken)||!positive(c.maxInputTokens)||!Number.isFinite(expiry)||!positive(timeout)||timeout>300000||!positive(byteLimit)||byteLimit>4194304)throw Error("FACTORY_OPENAI_CONFIGURATION_INVALID");
  const cents=(micro:number)=>Number((BigInt(micro)+9999n)/10000n);
  /** responseSchema (optional): strict JSON-schema output format. It only shapes
