@@ -18,7 +18,7 @@ async function sourceManifest(root) {
   async function walk(directory, prefix = '') {
     for (const name of (await readdir(directory)).sort()) {
       const relative = prefix ? `${prefix}/${name}` : name;
-      if (relative === '.git' || relative.startsWith('.git/')) continue;
+      if (relative === '.git' || relative === 'node_modules' || relative === '__factory_baseline') continue;
       const file = path.join(directory, name), info = await lstat(file);
       if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) throw Error('UI_SOURCE_SPECIAL_FILE');
       if (info.isDirectory()) await walk(file, relative);
@@ -38,7 +38,7 @@ async function harnessManifest(root) {
 }
 
 async function buildStatic(sourceRoot, destination) {
-  await build({ root: sourceRoot, configFile: path.join(sourceRoot, 'vite.config.ts'), logLevel: 'error',
+  await build({ root: path.join(sourceRoot, 'client'), configFile: path.join(sourceRoot, 'vite.config.ts'), logLevel: 'error',
     build: { outDir: destination, emptyOutDir: true } });
   const bundle = await collectStaticBundle(destination);
   return materializeStaticBundle(bundle, destination + '-static');

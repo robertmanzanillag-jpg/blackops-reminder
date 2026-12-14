@@ -45,6 +45,9 @@ function queryExactly(target: URL, expected: Record<string, string>) {
 
 function validateReadRoute(target: URL, route: string) {
   if (route === "" && !target.search) return true;
+  // Artifact archives are downloaded with redirects disabled at the request
+  // boundary; callers must validate the signed destination before fetching it.
+  if (/^\/actions\/artifacts\/[1-9][0-9]{0,19}\/zip$/.test(route)) return !target.search;
   if (/^\/git\/(?:commits|trees|blobs)\/[a-f0-9]{40}$/.test(route)) {
     if (route.startsWith("/git/trees/")) return queryExactly(target, { recursive: "1" });
     return !target.search;
@@ -146,10 +149,12 @@ export function createAsistenteGitHubTransport(token: string, transport: typeof 
   return async (url: string, init: RequestInit): Promise<Response> => {
     const request = validateRequest(url, init);
     request.headers.set("Authorization", `Bearer ${token}`);
+    const route = request.target.pathname.slice(REPOSITORY_ROOT.length);
+    const artifactZip = request.method === "GET" && /^\/actions\/artifacts\/[1-9][0-9]{0,19}\/zip$/.test(route);
     try {
       return await transport(request.target.href, {
         method: request.method, headers: request.headers, ...(request.body ? { body: request.body } : {}),
-        signal: init.signal, redirect: "error", credentials: "omit",
+        signal: init.signal, redirect: artifactZip ? "manual" : "error", credentials: "omit",
       });
     } catch { throw Error("FACTORY_GITHUB_TRANSPORT_UNCONFIRMED"); }
   };

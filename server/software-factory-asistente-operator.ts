@@ -91,6 +91,27 @@ export function buildDefaultAsistenteOperatorConfig(owner: string, since: string
         autoAdmit: { enabled: true, since, maxPerDay: 5, systemOrders: false, historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID] },
     });
 }
+/** Deployment cutoff can only move forward. Older CEO orders remain excluded
+ * except for the single code-bounded order id approved for recovery. */
+export function applyFactoryOperatorActivationWindow(raw: unknown, env: NodeJS.ProcessEnv = process.env) {
+    const config = validateAsistenteOperatorConfig(raw);
+    if (env.SOFTWARE_FACTORY_ENABLED !== "true") return config;
+    const requestedSince = env.SOFTWARE_FACTORY_AUTOSTART_SINCE?.trim();
+    const requestedAt = requestedSince ? Date.parse(requestedSince) : NaN;
+    if (!Number.isFinite(requestedAt) || !z.string().datetime().safeParse(requestedSince).success) throw Error("FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED");
+    const prior = config.autoAdmit;
+    const priorAt = prior ? Date.parse(prior.since) : requestedAt;
+    const since = new Date(Math.max(requestedAt, priorAt)).toISOString();
+    return validateAsistenteOperatorConfig({
+        ...config,
+        autoAdmit: {
+            ...(prior ?? { enabled: false }),
+            enabled: prior?.enabled ?? false,
+            since,
+            historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID],
+        },
+    });
+}
 /** Draft PRs (or possibly published, unreconciled builds) started or finished
  * in the current UTC day. Uses the bounded store listing and fails closed when
  * the window cannot prove the full day is covered. */
@@ -228,8 +249,9 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const retries = new Map<string, number>();
     const resolve = async (order: CompanyOrder, retry = 0) => { const p = await project(), input = companyOrderJob(order, p, config.reservations.discover, retry), revision = (input.payload!.companyOrder as {
         revision: string;
-    }).revision; if (!admittedWithinWindow(order)) throw Error("FACTORY_OPERATOR_ORDER_BEFORE_ACTIVATION");
-        const mapping = config.orders.find(m => m.id === order.id && m.revision === revision); if (mapping)
+    }).revision; const mapping = config.orders.find(m => m.id === order.id && m.revision === revision);
+        if (mapping && !admittedWithinWindow(order)) throw Error("FACTORY_OPERATOR_ORDER_BEFORE_ACTIVATION");
+        if (mapping)
         return { input, revision, mapping }; if (autoEligible(order))
         return { input, revision, mapping: undefined }; throw Error("FACTORY_OPERATOR_ORDER_NOT_MAPPED"); };
     const admissionKey = (inputKey: string) => `factory-admission:${hash([owner, inputKey])}`;
@@ -368,6 +390,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     });
     const preflight = async (signal: AbortSignal = AbortSignal.timeout(30000)) => {
         await project();
+        await orders();
         await dockerChecks.preflight(signal);
         signal.throwIfAborted();
         const ref = (await client.git.getRef({ owner: "robertmanzanillag-jpg", repo: "blackops-reminder", ref: `heads/${config.baseBranch}` })).data;
@@ -543,14 +566,14 @@ async function configuredOperatorConfig(env: NodeJS.ProcessEnv) {
     if (inline && Buffer.byteLength(inline) > 65_536) throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
     const raw = inline || (filePath ? await privateFile(filePath, 65_536) : undefined);
     if (raw) {
-        try { return validateAsistenteOperatorConfig(applyFactoryOperatorEnvOverride(JSON.parse(raw), env)); }
-        catch { throw Error("FACTORY_OPERATOR_CONFIGURATION_INVALID"); }
+        try { return applyFactoryOperatorActivationWindow(applyFactoryOperatorEnvOverride(JSON.parse(raw), env), env); }
+        catch (error) { throw Error(errorCode(error) === "FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED" ? "FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED" : "FACTORY_OPERATOR_CONFIGURATION_INVALID"); }
     }
     if (env.SOFTWARE_FACTORY_ENABLED !== "true") throw Error("FACTORY_OPERATOR_PRIVATE_PATH_REQUIRED");
     const owner = env.SOFTWARE_FACTORY_OWNER_ID?.trim() || env.DEFAULT_USER_ID?.trim();
     const since = env.SOFTWARE_FACTORY_AUTOSTART_SINCE?.trim();
     if (!owner) throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
-    if (!since) throw Error("FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED");
+    if (!since || !z.string().datetime().safeParse(since).success) throw Error("FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED");
     return buildDefaultAsistenteOperatorConfig(owner, since);
 }
 async function installed(store: Store) {
@@ -583,7 +606,7 @@ async function installed(store: Store) {
             const base = { ...credits.pricing, cachedInputNanoUsdPerToken: credits.pricing.inputNanoUsdPerToken };
             const price = env.FACTORY_API_PRICING_CONFIG ? configuredFactoryApiPrice("openai", credits.pricing.model, env.FACTORY_API_PRICING_CONFIG) : { ...base, evidenceSha256: apiEvidenceHash(base) };
             const { createFactoryOpenAiCountTransport, routeFactoryOpenAiRequests } = await import("./software-factory-openai-count");
-            return { credits, apiPrice:price, createRequest: () => routeFactoryOpenAiRequests(createFactoryOpenAiTransport(env.OPENAI_API_KEY || "", fetch, { price }), createFactoryOpenAiCountTransport(env.OPENAI_API_KEY || "")) };
+            return { credits, apiPrice:price, createRequest: () => routeFactoryOpenAiRequests(createFactoryOpenAiTransport(env.SOFTWARE_FACTORY_OPENAI_API_KEY?.trim() || env.OPENAI_API_KEY || "", fetch, { price }), createFactoryOpenAiCountTransport(env.SOFTWARE_FACTORY_OPENAI_API_KEY?.trim() || env.OPENAI_API_KEY || "")) };
         },
         loadAnthropic: async () => {
             const [{ loadAnthropicFactoryRuntime }, { createFactoryAnthropicTransport }] = await Promise.all([import("./software-factory-anthropic-ledger"), import("./software-factory-anthropic")]);
@@ -660,7 +683,12 @@ export async function createFactoryOfficeAdmission({ owner, store }: {
 /** Startup validation only: no order admission, provider call or configuration mutation. */
 export async function preflightFactoryOperator({ store }: {
     store: Store;
-}) { const composition = await installed(store); await composition.preflight(); const options = await composition.createFactoryWorkerOptions(); return { owner: composition.owner, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode }; }
+}) {
+    const composition = await installed(store);
+    await composition.preflight();
+    const options = await composition.createFactoryWorkerOptions();
+    return { ownerConfigured: true, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode };
+}
 
 /** Read-only report limits from the existing operator policy. It deliberately
  * does not initialize the code worker, read repository files, or call GitHub. */

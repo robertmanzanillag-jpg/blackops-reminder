@@ -30,7 +30,8 @@ async function fixture() {
       calls++; assert.equal(credit.reservations.at(-1)?.status, "reserved"); assert.ok(credit.reservations.at(-1)?.key.startsWith("factory-review:"));
       const body = JSON.parse(String(init.body)); assert.match(body.instructions, /Independently review/); assert.match(body.input, /new source/);
       if (url.endsWith("/input_tokens")) { if (expire) clock = new Date("2026-11-20T00:00:00.000Z"); return Response.json({ object: "response.input_tokens", input_tokens: 100 }); }
-      return Response.json({ object: "response", model: mismatch ? "other-model" : model, status,
+       return Response.json({ id: `resp_review_fixture_${calls}`, object: "response", model: mismatch ? "other-model" : model, status,
+         error: null, incomplete_details: null, service_tier: "default", store: false,
         usage: { input_tokens: 100, output_tokens: 100, total_tokens: 200, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } },
         output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: answer }] }] });
     } } });

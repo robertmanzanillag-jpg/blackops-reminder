@@ -59,7 +59,7 @@ export type CompanyOrderAdmissionReason = "eligible" | "done" | "empty_text" | "
 /** Read-only admission diagnosis for one order: the first rule that keeps it
  * out of automatic admission, mirroring companyOrderJob and the operator's
  * autoEligible filter. Returns a code only, never order text. */
-export function classifyCompanyOrderAdmission(order: CompanyOrder, auto: { enabled: boolean; since?: string; mappedIds?: readonly string[] } | undefined): CompanyOrderAdmissionReason {
+export function classifyCompanyOrderAdmission(order: CompanyOrder, auto: { enabled: boolean; since?: string; mappedIds?: readonly string[]; historicalOrderIds?: readonly string[] } | undefined): CompanyOrderAdmissionReason {
   if (order.doneAt) return "done";
   if (!order.text?.trim()) return "empty_text";
   if (order.text.length > 500) return "text_too_long";
@@ -71,10 +71,14 @@ export function classifyCompanyOrderAdmission(order: CompanyOrder, auto: { enabl
   if (!hasActiveEngineering(order)) return "no_active_engineering_assignee";
   try { assertCeoOrderActive(order); } catch { return "domain_paused"; }
   if (order.selfHeal !== undefined) return "self_heal_order";
-  if (auto?.mappedIds?.includes(order.id)) return "explicitly_mapped";
+  if (auto?.mappedIds?.includes(order.id)) {
+    const since = Date.parse(auto.since ?? "");
+    return Number.isFinite(since) && Date.parse(order.createdAt) < since && !auto.historicalOrderIds?.includes(order.id)
+      ? "before_since" : "explicitly_mapped";
+  }
   if (!auto?.enabled) return "auto_admit_disabled";
   const since = Date.parse(auto.since ?? "");
-  if (!Number.isFinite(since) || Date.parse(order.createdAt) < since) return "before_since";
+  if ((!Number.isFinite(since) || Date.parse(order.createdAt) < since) && !auto.historicalOrderIds?.includes(order.id)) return "before_since";
   return "eligible";
 }
 

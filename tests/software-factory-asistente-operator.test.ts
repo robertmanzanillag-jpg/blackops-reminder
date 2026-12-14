@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createAsistenteOperatorComposition, STALE_ADMISSION_HOLD_MS, validateAsistenteOperatorConfig, type AsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
+import { applyFactoryOperatorActivationWindow, buildDefaultAsistenteOperatorConfig, createAsistenteOperatorComposition, FACTORY_OPERATOR_LEGACY_ORDER_ID, STALE_ADMISSION_HOLD_MS, validateAsistenteOperatorConfig, type AsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
 import { createSharedOpenAiCreditLedger, type SharedCreditState, type CreditTransaction } from "../server/shared-openai-credit-ledger";
 import { companyOrderJob } from "../server/software-factory-company";
 import { validateFactoryWorkerOptions } from "../server/software-factory-runtime";
@@ -270,6 +270,22 @@ test("autoAdmit is strict, optional and disabled by default; caps are bounded by
     assert.equal(validateAsistenteOperatorConfig({ ...f.config, maxDraftPullRequestsPerDay: 8, autoAdmit: { enabled: true, since: "2026-11-06T00:00:00Z", maxPerDay: 8 } }).autoAdmit?.maxPerDay, 8);
 });
 
+test("generated private operator policy is Docker-only and advances activation without widening history", () => {
+    const generated = buildDefaultAsistenteOperatorConfig(owner, "2026-11-06T00:00:00Z");
+    assert.equal(generated.checks, undefined);
+    assert.equal(generated.ui, undefined);
+    assert.deepEqual(generated.archiveHosts, []);
+    assert.deepEqual(generated.autoAdmit?.historicalOrderIds, [FACTORY_OPERATOR_LEGACY_ORDER_ID]);
+    const deployed = applyFactoryOperatorActivationWindow({
+        ...generated,
+        autoAdmit: { enabled: true, since: "2026-11-01T00:00:00.000Z", maxPerDay: 3 },
+    }, { SOFTWARE_FACTORY_ENABLED: "true", SOFTWARE_FACTORY_AUTOSTART_SINCE: "2026-12-14T03:00:00Z" });
+    assert.equal(deployed.autoAdmit?.since, "2026-12-14T03:00:00.000Z");
+    assert.equal(deployed.autoAdmit?.maxPerDay, 3);
+    assert.deepEqual(deployed.autoAdmit?.historicalOrderIds, [FACTORY_OPERATOR_LEGACY_ORDER_ID]);
+    assert.throws(() => applyFactoryOperatorActivationWindow(generated, { SOFTWARE_FACTORY_ENABLED: "true" }), /ACTIVATION_TIME_REQUIRED/);
+});
+
 test("auto admission off: unmapped orders are never admitted by the scheduler or the owner route", async () => {
     for (const autoAdmit of [null, { enabled: false, since: "2026-11-06T00:00:00Z" }] as const) {
         const f = await autoFixture({ autoAdmit }), operator = createAsistenteOperatorComposition(f.config, f.deps);
@@ -291,10 +307,37 @@ test("auto admission on: since filter, Kong rejection and oldest-first single ad
     assert.deepEqual(f.jobs.map(j => j.payload.companyOrder.orderId), ["oldest-eligible", "newest"]);
     for (const kong of [orders[2], orders[3]]) assert.throws(() => companyOrderJob(kong, project, 1), /INELIGIBLE/);
     for (const id of ["kong-text", "kong-agent"]) await assert.rejects(operator.admitWithinCredits(owner, { ...companyOrderJob(orders[0], project, 1), payload: { companyOrder: { version: 1, company: "main", orderId: id, revision: "0".repeat(64) } } }), /INELIGIBLE/);
-    await assert.rejects(operator.admitWithinCredits(owner, companyOrderJob(orders[1], project, 1)), /NOT_MAPPED/); // Before since.
+    await assert.rejects(operator.admitWithinCredits(owner, companyOrderJob(orders[1], project, 1)), /NOT_MAPPED/); // Old and outside the exception list.
     assert.equal(f.counts().enqueued, 2); assert.equal((await f.ledger.status()).reservedMicroUsd, 0); assert.equal(f.counts().modelCalls, 0);
     // An older settled admission that left the bounded window is history, never re-admitted.
     f.jobs[1].status = "completed"; f.jobs.splice(0, 1); await worker.scheduleCompanyOrders!(owner); assert.equal(f.counts().enqueued, 2);
+});
+
+test("the only historical auto-admission exception is the explicitly approved CEO order id", async () => {
+    const since = "2026-11-06T00:00:00Z";
+    const policy = { enabled: true, since, maxPerDay: 1, historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID] };
+    const allowedOrder = autoOrder(FACTORY_OPERATOR_LEGACY_ORDER_ID, "2026-11-05T23:59:59Z");
+    const allowed = await autoFixture({ orders: [allowedOrder], autoAdmit: policy });
+    const allowedWorker = await createAsistenteOperatorComposition(allowed.config, allowed.deps).createFactoryWorkerOptions();
+    await allowedWorker.scheduleCompanyOrders!(owner);
+    assert.deepEqual(allowed.jobs.map(job => job.payload.companyOrder.orderId), [FACTORY_OPERATOR_LEGACY_ORDER_ID]);
+    assert.equal(allowed.counts().modelCalls, 0);
+
+    const oldOrder = autoOrder("older-order-not-approved", "2026-11-05T23:59:59Z");
+    const blocked = await autoFixture({ orders: [oldOrder], autoAdmit: policy });
+    const operator = createAsistenteOperatorComposition(blocked.config, blocked.deps);
+    await (await operator.createFactoryWorkerOptions()).scheduleCompanyOrders!(owner);
+    await assert.rejects(operator.admitWithinCredits(owner, companyOrderJob(oldOrder, project, 1)), /NOT_MAPPED/);
+    assert.equal(blocked.counts().enqueued, 0);
+
+    const mapped = await autoFixture({ orders: [oldOrder], autoAdmit: policy });
+    const revision = (companyOrderJob(oldOrder, project, 1).payload!.companyOrder as { revision: string }).revision;
+    mapped.config.orders = [{ id: oldOrder.id, revision, baseSha: "c".repeat(40), kind: "improvement",
+      scenarioId: "office-role-work-owner-cas-v1", paths: ["server/office-role-work.ts", "tests/office-role-work.test.ts"] }];
+    const mappedOperator = createAsistenteOperatorComposition(mapped.config, mapped.deps);
+    await (await mappedOperator.createFactoryWorkerOptions()).scheduleCompanyOrders!(owner);
+    await assert.rejects(mappedOperator.admitWithinCredits(owner, companyOrderJob(oldOrder, project, 1)), /BEFORE_ACTIVATION/);
+    assert.equal(mapped.counts().enqueued, 0);
 });
 
 test("system self-heal orders are admitted only with autoAdmit.systemOrders and an exact template", async () => {

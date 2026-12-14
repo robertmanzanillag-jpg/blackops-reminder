@@ -449,6 +449,15 @@ app.use((req, res, next) => {
         void import("./software-factory-asistente-runtime").then(runtime => {
           if (!httpServer.listening) return;
           httpServer.once("close", runtime.stopSoftwareFactoryOperator);
+          const forwardShutdown = (signal: NodeJS.Signals) => {
+            runtime.stopSoftwareFactoryOperator();
+            process.removeListener(signal, signal === "SIGTERM" ? onTerminate : onInterrupt);
+            process.kill(process.pid, signal);
+          };
+          const onTerminate = () => forwardShutdown("SIGTERM");
+          const onInterrupt = () => forwardShutdown("SIGINT");
+          process.once("SIGTERM", onTerminate);
+          process.once("SIGINT", onInterrupt);
           return runtime.startSoftwareFactoryOperator();
         }).catch(() => log("Factory operator startup failed", "factory"));
       }

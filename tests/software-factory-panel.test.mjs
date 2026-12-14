@@ -39,6 +39,7 @@ test('Office > Factory owner can request a report and see its OpenAI response ID
  app.get('/panel.js',(_req,res)=>res.sendFile(path.join(temp,'panel.js')));
   app.get('/api/workspace/me',(req,res)=>{const userId=getAuthenticatedCurrentUserId(req);res.json({role:userId==='factory-owner'?'owner':null,revoked:false,canManagePartners:userId==='factory-owner',blackRoomScope:null});});
  app.get('/api/software-factory',(_req,res)=>failed?res.status(503).json({error:'fixture unavailable'}):res.json({checkedAt:new Date().toISOString(),paused,readiness:'blocked',blockers:['No hay señal reciente del ejecutor de la fábrica.'],budget:{month:'2026-11',limitCents:10000,fixedCents:configured?2000:0,spentCents:0,reservedCents:0,remainingCents:configured?8000:10000,configured},metrics:{verifiedDeliveries:0,stagingVerifications:0,regressions:0,humanInterventions:null,rollbacks:0,blockedJobs:0,completedJobs:0,averageCompletedCostCents:null},proposalEvidenceStatus:"complete",reviewedProposals:[{orderId:"historical-order",orderRevision:"c".repeat(64),reviewJobId:"review",projectId:"project",prUrl:"https://github.com/example/repo/pull/1",baseSha:"a".repeat(40),headSha:"b".repeat(40),completedAt:"2026-11-07T01:00:00Z",scope:"reviewed_proposal",orderLink:"historical_unverified",published:false,careerCredit:false}],jobs:[],projects:[]}));
+  app.get('/api/software-factory/agents',(_req,res)=>res.json({checkedAt:'2026-12-14T00:00:00.000Z',paused:true,operator:{state:'blocked',code:'LEDGER_NOT_FOUND',checkedAt:'2026-12-14T00:00:00.000Z'},api:{ready:false,text:'No disponible',code:'LEDGER_NOT_FOUND',remainingMicroUsd:null},budget:{month:'2026-12',limitCents:10000,usedCents:0,remainingCents:10000,configured:true},admissions:{today:0,cap:5},openOrders:{readable:true,total:0,reasons:[]},pullRequests:[],agents:[],jobsListComplete:true}));
   app.post('/api/software-factory/:action',(req,res,next)=>{if(req.params.action==='ceo-report')return next();writes.push({action:req.params.action,body:req.body});if(req.params.action==='pause')paused=req.body.paused;if(req.params.action==='budget')configured=true;res.json({ok:true});});
   registerSoftwareFactoryRoutes(app,{ceoReportProcessor:{
     read:async owner=>{assert.equal(owner,'factory-owner');reportReads++;return reportRuns?report:{orderId:'ord-mxltmmpt-yihs',status:'not_started'};},
@@ -70,6 +71,8 @@ test('Office > Factory owner can request a report and see its OpenAI response ID
   await page.reload();await page.getByRole('button',{name:'Fábrica de software',exact:true}).waitFor();
   await page.getByRole('button',{name:'Fábrica de software',exact:true}).click();
  await page.getByRole('heading',{name:'Fábrica pausada'}).waitFor();
+  await page.getByTestId('factory-operator-status').waitFor();
+  assert.match(await page.getByTestId('factory-operator-status').innerText(),/No se encontró el ledger de crédito compartido/);
   await page.getByRole('heading',{name:'Informe CEO'}).waitFor();
   assert.equal(reportRuns,0);
   await page.getByRole('button',{name:'Solicitar informe CEO'}).click();
