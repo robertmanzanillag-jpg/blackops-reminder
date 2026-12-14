@@ -45,7 +45,10 @@ async function buildStatic(sourceRoot, destination) {
 }
 
 export async function runOfficeUiDockerSimulation(input) {
-  const { baselineRoot, candidateRoot, baseSha, headSha, workflowSha256, harnessSha256, runId, runAttempt, dockerImage, evidenceRoot = '/artifacts' } = input;
+  const baselineRoot = path.resolve(input.baselineRoot);
+  const candidateRoot = path.resolve(input.candidateRoot);
+  const { baseSha, headSha, workflowSha256, harnessSha256, runId, runAttempt, dockerImage } = input;
+  const evidenceRoot = path.resolve(input.evidenceRoot ?? '/artifacts');
   if (!sha.test(baseSha) || !sha.test(headSha) || baseSha === headSha ||
       !hash.test(workflowSha256) || !hash.test(harnessSha256) ||
       typeof runId !== 'string' || !/^factory-asistente-docker:[a-f0-9]{40}$/.test(runId) ||

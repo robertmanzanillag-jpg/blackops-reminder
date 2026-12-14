@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createGitHubFactorySourceExporter } from "./software-factory-github";
@@ -7,6 +7,9 @@ import { FACTORY_ASISTENTE_REPOSITORY, type FactoryPilotGitHubClient } from "./s
 import type { FactoryIsolatedRunEvidence, IsolatedCommand } from "./software-factory-builder";
 import { isFactoryTestPath } from "./software-factory-company-auto";
 import type { PreparedFactoryCandidate } from "./software-factory-github-publisher";
+import type { FactoryEvidence } from "./software-factory";
+import { officeUiSimulationEvidence, OFFICE_UI_JOURNEYS } from "./software-factory-office-ui-evidence";
+import { OFFICE_UI_HARNESS_FILES } from "../script/software-factory-ui-static.mjs";
 
 export const FACTORY_ASISTENTE_NODE_IMAGE = "node@sha256:c0a93797ee78814ae6d32fcca2561fdbbe423149c3f5389aad32d86e9fd85bd4";
 export const FACTORY_ASISTENTE_BROWSER_IMAGE = "mcr.microsoft.com/playwright@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48";
@@ -17,13 +20,48 @@ export type FactoryAsistenteDockerRunner = ((command: IsolatedCommand) => Promis
 
 const sha = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
+const DOCKER_ATTESTATION_PREFIX = "factory-asistente-docker-v1:";
+const DOCKER_ATTESTATION_KINDS = ["selected-tests", "typecheck", "build", "browser-regressions", "browser-learning-ui", "office-ui-simulation"] as const;
 const artifact = (kind: string, candidate: PreparedFactoryCandidate, run: FactoryIsolatedRunEvidence) => {
   if (!run || run.exitCode !== 0 || !digest.test(run.commandSha256) || !digest.test(run.outputSha256) ||
       !/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(run.image)) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
-  return `factory-asistente-docker-v1:${createHash("sha256").update(JSON.stringify([
+  if (!(DOCKER_ATTESTATION_KINDS as readonly string[]).includes(kind)) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
+  const payload = { version: 1, kind, repository: candidate.repository, baseSha: candidate.baseSha,
+    headSha: candidate.headSha, image: run.image, commandSha256: run.commandSha256,
+    outputSha256: run.outputSha256, exitCode: run.exitCode };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const fingerprint = createHash("sha256").update(JSON.stringify([
     kind, candidate.repository, candidate.baseSha, candidate.headSha, run.image, run.commandSha256, run.outputSha256, run.exitCode,
-  ])).digest("hex")}`;
+  ])).digest("hex");
+  return `${DOCKER_ATTESTATION_PREFIX}${encoded}:${fingerprint}`;
 };
+
+export function verifyAsistenteDockerArtifact(value: string, expected: {
+  kind: typeof DOCKER_ATTESTATION_KINDS[number]; repository: string; baseSha: string; headSha: string;
+}) {
+  const match = new RegExp(`^${DOCKER_ATTESTATION_PREFIX}([A-Za-z0-9_-]+):([a-f0-9]{64})$`).exec(value);
+  if (!match) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
+  let payload: any;
+  try {
+    const bytes = Buffer.from(match[1], "base64url");
+    if (bytes.toString("base64url") !== match[1]) throw Error();
+    payload = JSON.parse(bytes.toString("utf8"));
+  } catch { throw Error("FACTORY_DOCKER_ATTESTATION_INVALID"); }
+  if (!payload || Object.keys(payload).sort().join(",") !== "baseSha,commandSha256,exitCode,headSha,image,kind,outputSha256,repository,version" ||
+      payload.version !== 1 || payload.kind !== expected.kind || payload.repository !== expected.repository ||
+      payload.baseSha !== expected.baseSha || payload.headSha !== expected.headSha || payload.exitCode !== 0 ||
+      !digest.test(payload.commandSha256) || !digest.test(payload.outputSha256) ||
+      !/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(payload.image)) {
+    throw Error("FACTORY_DOCKER_ATTESTATION_IDENTITY");
+  }
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    payload.kind, payload.repository, payload.baseSha, payload.headSha, payload.image,
+    payload.commandSha256, payload.outputSha256, payload.exitCode,
+  ])).digest("hex");
+  if (fingerprint !== match[2]) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
+  return payload as { version: 1; kind: typeof DOCKER_ATTESTATION_KINDS[number]; repository: string;
+    baseSha: string; headSha: string; image: string; commandSha256: string; outputSha256: string; exitCode: 0 };
+}
 
 export function createAsistenteFactoryDockerChecks(options: {
   nodeRunner: FactoryAsistenteDockerRunner;
@@ -36,6 +74,15 @@ export function createAsistenteFactoryDockerChecks(options: {
     ]);
     return { packageSha256: createHash("sha256").update(localPackage).digest("hex"),
       lockSha256: createHash("sha256").update(localLock).digest("hex") };
+  };
+  const verifiedSourceFiles = async (root: string, expectedHarnessSha256: string, expectedDockerScriptSha256: string) => {
+    const files = await Promise.all(OFFICE_UI_HARNESS_FILES.map(async file => [file, createHash("sha256").update(await readFile(path.join(root, file))).digest("hex")]));
+    const harnessSha256 = createHash("sha256").update(JSON.stringify(files)).digest("hex");
+    const dockerScriptSha256 = createHash("sha256").update(await readFile(path.join(root, "script/software-factory-office-ui-docker.mjs"))).digest("hex");
+    if (harnessSha256 !== expectedHarnessSha256 || dockerScriptSha256 !== expectedDockerScriptSha256) {
+      throw Error("FACTORY_DOCKER_UI_HARNESS_MISMATCH");
+    }
+    return harnessSha256;
   };
   const preflight = async (signal: AbortSignal) => {
     signal.throwIfAborted();
@@ -90,6 +137,9 @@ export function createAsistenteFactoryDockerChecks(options: {
         signal.throwIfAborted();
         const result = await runner({ workspace, argv, readOnlySource: true, signal });
         signal.throwIfAborted();
+        if (result.commandSha256 !== createHash("sha256").update(JSON.stringify(argv)).digest("hex")) {
+          throw Error("FACTORY_DOCKER_COMMAND_ATTESTATION_INVALID");
+        }
         return artifact(kind, candidate, result);
       };
       const artifacts: string[] = [];
@@ -116,5 +166,112 @@ export function createAsistenteFactoryDockerChecks(options: {
     }
   };
 
-  return { preflight, verifyCandidate };
+  const simulateCandidate = async (input: {
+    client: Pick<FactoryPilotGitHubClient, "git">;
+    candidate: PreparedFactoryCandidate;
+    tests: FactoryEvidence;
+    projectId: string;
+    workflowSha256: string;
+    harnessSha256: string;
+    signal: AbortSignal;
+    now: () => Date;
+  }): Promise<FactoryEvidence> => {
+    const { candidate, tests, signal } = input;
+    if (candidate.repository !== FACTORY_ASISTENTE_REPOSITORY || !sha.test(candidate.baseSha) ||
+        !sha.test(candidate.headSha) || candidate.baseSha === candidate.headSha ||
+        input.projectId !== "asistente" || tests.projectId !== input.projectId || tests.kind !== "tests" ||
+        tests.passed !== true || tests.warnings.length || tests.baseSha !== candidate.baseSha ||
+        tests.headSha !== candidate.headSha || tests.actorId !== "factory-asistente-docker" ||
+        !Array.isArray(tests.artifactIds)) {
+      throw Error("FACTORY_DOCKER_SIMULATION_EVIDENCE_REQUIRED");
+    }
+    const requiredKinds = ["selected-tests", "typecheck", "build", "browser-regressions", "browser-learning-ui"] as const;
+    const checkedArtifacts = tests.artifactIds.map(id => {
+      const candidates = requiredKinds.map(kind => {
+        try { return verifyAsistenteDockerArtifact(id, { kind, repository: candidate.repository, baseSha: candidate.baseSha, headSha: candidate.headSha }); }
+        catch { return undefined; }
+      }).filter(Boolean);
+      if (candidates.length !== 1) throw Error("FACTORY_DOCKER_SIMULATION_EVIDENCE_REQUIRED");
+      return candidates[0]!;
+    });
+    if (new Set(checkedArtifacts.map(item => item.kind)).size !== requiredKinds.length ||
+        requiredKinds.some(kind => checkedArtifacts.filter(item => item.kind === kind).length !== 1)) {
+      throw Error("FACTORY_DOCKER_SIMULATION_EVIDENCE_REQUIRED");
+    }
+    const localDeps = await dependencyFingerprint();
+    const localHarnessFiles = await Promise.all(OFFICE_UI_HARNESS_FILES.map(async file =>
+      [file, createHash("sha256").update(await readFile(path.resolve(file))).digest("hex")]));
+    const localHarnessSha256 = createHash("sha256").update(JSON.stringify(localHarnessFiles)).digest("hex");
+    if (localHarnessSha256 !== input.harnessSha256 || !digest.test(input.workflowSha256)) {
+      throw Error("FACTORY_DOCKER_UI_HARNESS_MISMATCH");
+    }
+    const dockerScriptSha256 = createHash("sha256").update(await readFile(path.resolve("script/software-factory-office-ui-docker.mjs"))).digest("hex");
+    const root = await mkdtemp(path.join(os.tmpdir(), "factory-asistente-ui-"));
+    const workspace = path.join(root, "workspace"), evidenceDirectory = path.join(root, "evidence");
+    const baseRoot = path.join(workspace, "__factory_baseline");
+    await mkdir(workspace, { recursive: true, mode: 0o700 });
+    await mkdir(evidenceDirectory, { recursive: true, mode: 0o700 });
+    try {
+      const exporter = createGitHubFactorySourceExporter({
+        repositories: [FACTORY_ASISTENTE_REPOSITORY],
+        client: { rest: { git: {
+          getCommit: input.client.git.getCommit,
+          getTree: input.client.git.getTree,
+          getBlob: input.client.git.getBlob,
+        } } },
+        signal,
+        maxFiles: 10000,
+        maxFileBytes: 4 * 1024 * 1024,
+        maxTotalBytes: 64 * 1024 * 1024,
+      });
+      const head = await exporter(candidate.repository, candidate.headSha, workspace);
+      if (head.sha !== candidate.headSha) throw Error("FACTORY_DOCKER_SOURCE_IDENTITY");
+      await mkdir(baseRoot, { recursive: false, mode: 0o700 });
+      const base = await exporter(candidate.repository, candidate.baseSha, baseRoot);
+      if (base.sha !== candidate.baseSha) throw Error("FACTORY_DOCKER_SOURCE_IDENTITY");
+      for (const sourceRoot of [baseRoot, workspace]) {
+        const [packageJson, packageLock] = await Promise.all([
+          readFile(path.join(sourceRoot, "package.json")), readFile(path.join(sourceRoot, "package-lock.json")),
+        ]);
+        if (createHash("sha256").update(packageJson).digest("hex") !== localDeps.packageSha256 ||
+            createHash("sha256").update(packageLock).digest("hex") !== localDeps.lockSha256) {
+          throw Error("FACTORY_DOCKER_DEPENDENCY_LOCK_MISMATCH");
+        }
+        await verifiedSourceFiles(sourceRoot, input.harnessSha256, dockerScriptSha256);
+      }
+      signal.throwIfAborted();
+      await options.browserRunner.preflight(signal);
+      const argv = ["node", "script/software-factory-office-ui-docker.mjs",
+        "__factory_baseline", ".", candidate.baseSha, candidate.headSha, input.workflowSha256,
+        input.harnessSha256, `factory-asistente-docker:${candidate.headSha}`, "1", FACTORY_ASISTENTE_BROWSER_IMAGE];
+      const run = await options.browserRunner({ workspace, argv, readOnlySource: true, signal, artifactDirectory: evidenceDirectory });
+      signal.throwIfAborted();
+      if (run.image !== FACTORY_ASISTENTE_BROWSER_IMAGE ||
+          run.commandSha256 !== createHash("sha256").update(JSON.stringify(argv)).digest("hex")) {
+        throw Error("FACTORY_DOCKER_COMMAND_ATTESTATION_INVALID");
+      }
+      const reportBytes = await readFile(path.join(evidenceDirectory, "evidence.json"));
+      const screenshots = new Map<string, Uint8Array>();
+      for (const role of ["baseline", "candidate"] as const) {
+        for (const viewport of ["desktop", "mobile"] as const) {
+          for (const journey of OFFICE_UI_JOURNEYS) {
+            const name = `screenshots/${role}-${viewport}-${journey}.png`;
+            screenshots.set(name, await readFile(path.join(evidenceDirectory, name)));
+          }
+        }
+      }
+      const evidence = officeUiSimulationEvidence(reportBytes, screenshots, {
+        projectId: input.projectId, baseSha: candidate.baseSha, headSha: candidate.headSha,
+        runId: `factory-asistente-docker:${candidate.headSha}`, runAttempt: "1",
+        workflowSha256: input.workflowSha256, harnessSha256: input.harnessSha256,
+        source: "docker", dockerImage: FACTORY_ASISTENTE_BROWSER_IMAGE, now: input.now(),
+      });
+      evidence.artifactIds.push(artifact("office-ui-simulation", candidate, run));
+      return evidence;
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  return { preflight, verifyCandidate, simulateCandidate };
 }
