@@ -7,26 +7,39 @@ import { readFactoryOrderProposals, readFactoryRecoveredBuild } from "./software
 import { summarizeOwnerOrderAdmission } from "./software-factory-company";
 import { selfHealOfficeView } from "./office-self-heal";
 import { admissionsToday, apiReadinessLabel, deriveFactoryAgents, orderShortLabel, ORDER_REASON_LABEL, type FactoryAgentsView, type FactoryAgentOrder } from "../shared/software-factory-agents";
+import { applyFactoryOperatorActivationWindow, FACTORY_OPERATOR_LEGACY_ORDER_ID } from "./software-factory-asistente-operator";
+import { getSoftwareFactoryOperatorRuntimeStatus, type SoftwareFactoryOperatorRuntimeStatus } from "./software-factory-asistente-runtime";
 
 type Store = Pick<typeof configuredSoftwareFactoryStore, "status" | "list" | "projects"> & Partial<Pick<typeof configuredSoftwareFactoryStore, "apiBudgetStatus" | "getCompletedJob">>;
 
-async function readAutoAdmit(): Promise<{ enabled: boolean; since?: string; mappedIds?: string[]; maxPerDay: number | null } | undefined> {
-  const path = process.env.SOFTWARE_FACTORY_OPERATOR_CONFIG;
-  if (!path) return undefined;
+async function readAutoAdmit(): Promise<{ enabled: boolean; since?: string; mappedIds?: string[]; historicalOrderIds?: string[]; maxPerDay: number | null } | undefined> {
+  const path = process.env.SOFTWARE_FACTORY_OPERATOR_CONFIG?.trim();
+  const inline = process.env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON?.trim();
   try {
-    const raw = JSON.parse(await readFile(path, "utf8"));
-    return { enabled: raw?.autoAdmit?.enabled === true, since: typeof raw?.autoAdmit?.since === "string" ? raw.autoAdmit.since : undefined,
-      mappedIds: Array.isArray(raw?.orders) ? raw.orders.map((o: { id?: unknown }) => String(o?.id)) : [],
-      maxPerDay: Number.isSafeInteger(raw?.autoAdmit?.maxPerDay) ? raw.autoAdmit.maxPerDay : null };
+    let raw: any;
+    if (inline) raw = JSON.parse(inline);
+    else if (path) raw = JSON.parse(await readFile(path, "utf8"));
+    else if (process.env.SOFTWARE_FACTORY_ENABLED === "true") {
+      const owner = process.env.SOFTWARE_FACTORY_OWNER_ID?.trim() || process.env.DEFAULT_USER_ID?.trim();
+      const since = process.env.SOFTWARE_FACTORY_AUTOSTART_SINCE?.trim();
+      if (!owner || !since) return undefined;
+      raw = await import("./software-factory-asistente-operator").then(({ buildDefaultAsistenteOperatorConfig }) => buildDefaultAsistenteOperatorConfig(owner, since));
+    } else return undefined;
+    const policy = applyFactoryOperatorActivationWindow(raw, process.env);
+    return { enabled: policy.autoAdmit?.enabled === true, since: policy.autoAdmit?.since,
+      mappedIds: policy.orders.map(o => o.id),
+      historicalOrderIds: (policy.autoAdmit?.historicalOrderIds ?? []).filter(id => id === FACTORY_OPERATOR_LEGACY_ORDER_ID),
+      maxPerDay: Number.isSafeInteger(policy.autoAdmit?.maxPerDay) ? policy.autoAdmit!.maxPerDay! : null };
   } catch { return undefined; }
 }
 
 /** Read-only owner board: every factory agent with a status derived from persisted state. No AI calls. */
-export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { store?: Store; readCouncil?: (owner: string) => Promise<any>; readConfig?: typeof readAutoAdmit; now?: () => Date; readCooldownRaw?: (owner: string) => Promise<string | null> } = {}) {
+export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { store?: Store; readCouncil?: (owner: string) => Promise<any>; readConfig?: typeof readAutoAdmit; now?: () => Date; readCooldownRaw?: (owner: string) => Promise<string | null>; readOperatorStatus?: () => SoftwareFactoryOperatorRuntimeStatus } = {}) {
   const store = options.store ?? configuredSoftwareFactoryStore;
   const now = options.now ?? (() => new Date());
   const readCouncil = options.readCouncil ?? (async (owner: string) => { const raw = await (await (await import("./agent-council-store")).getCouncilStore()).read(owner); return raw ? JSON.parse(raw) : undefined; });
   const readConfig = options.readConfig ?? readAutoAdmit;
+  const readOperatorStatus = options.readOperatorStatus ?? getSoftwareFactoryOperatorRuntimeStatus;
   app.get("/api/software-factory/agents", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const owner = getAuthenticatedCurrentUserId(req);
@@ -52,6 +65,7 @@ export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { sto
       const apiAny = api as { reason?: unknown; paidAdmissionReady?: unknown; remainingMicroUsd?: unknown } | undefined;
       const view: FactoryAgentsView = {
         checkedAt: at.toISOString(), paused: state.paused,
+        operator: readOperatorStatus(),
         api: { ...apiReadinessLabel(apiAny?.reason, apiAny?.paidAdmissionReady), remainingMicroUsd: typeof apiAny?.remainingMicroUsd === "number" ? apiAny.remainingMicroUsd : null },
         provider,
         models: { openai: resolveAiModel({ provider: "openai", task: "code_build", env: process.env }).model, anthropic: resolveAiModel({ provider: "anthropic", task: "code_build", env: process.env }).model },

@@ -107,6 +107,10 @@ expertMode = true
 DEFAULT_USER_ID = "mock-user-123"
 OFFICE_WEB_REVISION = "142da2354504ab22f722ec8bdc640048962e0db1"
 
+[userenv.production]
+SOFTWARE_FACTORY_AUTOSTART_SINCE = "2026-12-14T04:05:01Z"
+SOFTWARE_FACTORY_ENABLED = "true"
+
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 120000

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createAsistenteOperatorComposition, STALE_ADMISSION_HOLD_MS, validateAsistenteOperatorConfig, type AsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
+import { applyFactoryOperatorActivationWindow, buildDefaultAsistenteOperatorConfig, createAsistenteOperatorComposition, FACTORY_OPERATOR_LEGACY_ORDER_ID, STALE_ADMISSION_HOLD_MS, validateAsistenteOperatorConfig, type AsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
 import { createSharedOpenAiCreditLedger, type SharedCreditState, type CreditTransaction } from "../server/shared-openai-credit-ledger";
 import { companyOrderJob } from "../server/software-factory-company";
 import { validateFactoryWorkerOptions } from "../server/software-factory-runtime";
@@ -226,6 +226,7 @@ test("discovery persists the mapped per-order selection into the job state", asy
 import { COMPANY_ORDER_CHECKS_ID, companyOrderChecksAcceptance } from "../server/software-factory-company-auto";
 import { createFactoryPipeline } from "../server/software-factory-pipeline";
 import { proposalEvidenceGate } from "../server/software-factory";
+import { createAsistenteDockerAttestation } from "../server/software-factory-asistente-docker";
 const autoBase = "e".repeat(40), autoTree = "f".repeat(40), fixtureModel = "fixture-model-2026-01-01";
 const listing = ["server/office-search.ts", "server/office-role-work.ts", "client/src/pages/office.tsx", "tests/office-search.test.ts", "tests/office-role-work.test.ts"];
 const autoOrder = (id: string, createdAt: string, text = "Improve office search ranking"): CompanyOrder => ({ id, text, createdAt, assignees: [{ agentId: "code", status: "en_curso", note: "" }] });
@@ -269,6 +270,22 @@ test("autoAdmit is strict, optional and disabled by default; caps are bounded by
     assert.equal(validateAsistenteOperatorConfig({ ...f.config, maxDraftPullRequestsPerDay: 8, autoAdmit: { enabled: true, since: "2026-11-06T00:00:00Z", maxPerDay: 8 } }).autoAdmit?.maxPerDay, 8);
 });
 
+test("generated private operator policy is Docker-only and advances activation without widening history", () => {
+    const generated = buildDefaultAsistenteOperatorConfig(owner, "2026-11-06T00:00:00Z");
+    assert.equal(generated.checks, undefined);
+    assert.equal(generated.ui, undefined);
+    assert.deepEqual(generated.archiveHosts, []);
+    assert.deepEqual(generated.autoAdmit?.historicalOrderIds, [FACTORY_OPERATOR_LEGACY_ORDER_ID]);
+    const deployed = applyFactoryOperatorActivationWindow({
+        ...generated,
+        autoAdmit: { enabled: true, since: "2026-11-01T00:00:00.000Z", maxPerDay: 3 },
+    }, { SOFTWARE_FACTORY_ENABLED: "true", SOFTWARE_FACTORY_AUTOSTART_SINCE: "2026-12-14T03:00:00Z" });
+    assert.equal(deployed.autoAdmit?.since, "2026-12-14T03:00:00.000Z");
+    assert.equal(deployed.autoAdmit?.maxPerDay, 3);
+    assert.deepEqual(deployed.autoAdmit?.historicalOrderIds, [FACTORY_OPERATOR_LEGACY_ORDER_ID]);
+    assert.throws(() => applyFactoryOperatorActivationWindow(generated, { SOFTWARE_FACTORY_ENABLED: "true" }), /ACTIVATION_TIME_REQUIRED/);
+});
+
 test("auto admission off: unmapped orders are never admitted by the scheduler or the owner route", async () => {
     for (const autoAdmit of [null, { enabled: false, since: "2026-11-06T00:00:00Z" }] as const) {
         const f = await autoFixture({ autoAdmit }), operator = createAsistenteOperatorComposition(f.config, f.deps);
@@ -290,10 +307,37 @@ test("auto admission on: since filter, Kong rejection and oldest-first single ad
     assert.deepEqual(f.jobs.map(j => j.payload.companyOrder.orderId), ["oldest-eligible", "newest"]);
     for (const kong of [orders[2], orders[3]]) assert.throws(() => companyOrderJob(kong, project, 1), /INELIGIBLE/);
     for (const id of ["kong-text", "kong-agent"]) await assert.rejects(operator.admitWithinCredits(owner, { ...companyOrderJob(orders[0], project, 1), payload: { companyOrder: { version: 1, company: "main", orderId: id, revision: "0".repeat(64) } } }), /INELIGIBLE/);
-    await assert.rejects(operator.admitWithinCredits(owner, companyOrderJob(orders[1], project, 1)), /NOT_MAPPED/); // Before since.
+    await assert.rejects(operator.admitWithinCredits(owner, companyOrderJob(orders[1], project, 1)), /NOT_MAPPED/); // Old and outside the exception list.
     assert.equal(f.counts().enqueued, 2); assert.equal((await f.ledger.status()).reservedMicroUsd, 0); assert.equal(f.counts().modelCalls, 0);
     // An older settled admission that left the bounded window is history, never re-admitted.
     f.jobs[1].status = "completed"; f.jobs.splice(0, 1); await worker.scheduleCompanyOrders!(owner); assert.equal(f.counts().enqueued, 2);
+});
+
+test("the only historical auto-admission exception is the explicitly approved CEO order id", async () => {
+    const since = "2026-11-06T00:00:00Z";
+    const policy = { enabled: true, since, maxPerDay: 1, historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID] };
+    const allowedOrder = autoOrder(FACTORY_OPERATOR_LEGACY_ORDER_ID, "2026-11-05T23:59:59Z");
+    const allowed = await autoFixture({ orders: [allowedOrder], autoAdmit: policy });
+    const allowedWorker = await createAsistenteOperatorComposition(allowed.config, allowed.deps).createFactoryWorkerOptions();
+    await allowedWorker.scheduleCompanyOrders!(owner);
+    assert.deepEqual(allowed.jobs.map(job => job.payload.companyOrder.orderId), [FACTORY_OPERATOR_LEGACY_ORDER_ID]);
+    assert.equal(allowed.counts().modelCalls, 0);
+
+    const oldOrder = autoOrder("older-order-not-approved", "2026-11-05T23:59:59Z");
+    const blocked = await autoFixture({ orders: [oldOrder], autoAdmit: policy });
+    const operator = createAsistenteOperatorComposition(blocked.config, blocked.deps);
+    await (await operator.createFactoryWorkerOptions()).scheduleCompanyOrders!(owner);
+    await assert.rejects(operator.admitWithinCredits(owner, companyOrderJob(oldOrder, project, 1)), /NOT_MAPPED/);
+    assert.equal(blocked.counts().enqueued, 0);
+
+    const mapped = await autoFixture({ orders: [oldOrder], autoAdmit: policy });
+    const revision = (companyOrderJob(oldOrder, project, 1).payload!.companyOrder as { revision: string }).revision;
+    mapped.config.orders = [{ id: oldOrder.id, revision, baseSha: "c".repeat(40), kind: "improvement",
+      scenarioId: "office-role-work-owner-cas-v1", paths: ["server/office-role-work.ts", "tests/office-role-work.test.ts"] }];
+    const mappedOperator = createAsistenteOperatorComposition(mapped.config, mapped.deps);
+    await (await mappedOperator.createFactoryWorkerOptions()).scheduleCompanyOrders!(owner);
+    await assert.rejects(mappedOperator.admitWithinCredits(owner, companyOrderJob(oldOrder, project, 1)), /BEFORE_ACTIVATION/);
+    assert.equal(mapped.counts().enqueued, 0);
 });
 
 test("system self-heal orders are admitted only with autoAdmit.systemOrders and an exact template", async () => {
@@ -457,6 +501,108 @@ test("generic acceptance is satisfied only by checks on the exact head and the g
         const out = await pipeline.adapters.build!.execute({ id: "b", ownerKey, projectId: "asistente", kind: "build", key: "d.next", payload: { previousJobId: "d", repairAttempts: 0 }, reservedCents: 1, recoveryCents: 0 } as any, { signal: signal(), maxCostCents: 1 });
         assert.equal(out.reason, expected); assert.equal(out.status, expected ? "blocked" : "completed");
     }
+});
+
+test("simulate rehydrates the exact prepared Docker candidate and never reads Actions artifacts", async () => {
+    const f = await autoFixture();
+    const baseSha = "a".repeat(40), headSha = "b".repeat(40), patchSha256 = "c".repeat(64);
+    const changedFiles = ["server/office-search.ts", "tests/office-search.test.ts"];
+    const prepared = {
+        repository: project.repo, baseSha, headSha, patchSha256, treeSha: "d".repeat(40),
+        branch: `factory/${baseSha}-${patchSha256}`, changedFiles,
+    };
+    const dockerKinds = ["selected-tests", "typecheck", "build", "browser-regressions", "browser-learning-ui"];
+    const outputDigests = ["6", "7", "8", "9", "a"];
+    const attestations = dockerKinds.map((kind, index) => createAsistenteDockerAttestation(kind, prepared, {
+        image: index === 1 || index === 2 ? "node@sha256:" + "1".repeat(64) : "mcr.microsoft.com/playwright@sha256:" + "2".repeat(64),
+        commandSha256: "3".repeat(64), outputSha256: outputDigests[index].repeat(64), exitCode: 0,
+    }));
+    const tests = {
+        projectId: "asistente", baseSha, headSha, kind: "tests" as const, passed: true,
+        warnings: [], actorId: "factory-asistente-docker", createdAt: at.toISOString(),
+        artifactIds: attestations, journeyIds: [COMPANY_ORDER_CHECKS_ID],
+    };
+    const candidate: any = {
+        projectId: "asistente", baseSha, headSha,
+        prUrl: "https://github.com/robertmanzanillag-jpg/blackops-reminder/pull/9",
+        builderId: "factory-remote-builder", risk: "unknown", reversible: false,
+        changedFiles, affectsContracts: true, affectsData: true, repairAttempts: 0,
+    };
+    let received: any, actionRequests = 0, legacyUiReads = 0;
+    const simulation = {
+        projectId: "asistente", baseSha, headSha, kind: "simulation" as const, passed: true,
+        warnings: [], createdAt: at.toISOString(), actorId: "trusted-office-ui-docker-oracle",
+        artifactIds: ["docker-simulation-receipt"], journeyIds: project.journeys,
+        baselineJourneyIds: project.journeys, viewports: ["desktop", "mobile"],
+        syntheticData: true, externalServicesMocked: true,
+    };
+    const previous: any = {
+        id: "previous-build", ownerKey, projectId: "asistente", kind: "build", status: "completed",
+        key: "previous-build", createdAt: at.toISOString(), completedAt: at.toISOString(), payload: {},
+        result: { status: "completed", costCents: 0, evidence: { pipelineState: {
+            version: 1, projectId: "asistente", rootJobId: "root", target: "staging",
+            finding: { id: "finding", kind: "improvement", regressionScenarioId: COMPANY_ORDER_CHECKS_ID,
+                baseSha, request: "Improve office search", artifactIds: ["finding"], sourcePaths: changedFiles },
+            candidate, evidence: [tests], repairAttempts: 0,
+        } } },
+    };
+    f.store.getCompletedJob = async (_owner: string, id: string) => id === previous.id ? previous : undefined;
+    const dockerChecks: any = {
+        preflight: async () => ({}),
+        verifyCandidate: async () => ({ artifactIds: [] }),
+        simulateCandidate: async (input: any) => { received = input; return simulation; },
+    };
+    const deps = {
+        ...f.deps, dockerChecks,
+        githubRequest: async (url: string) => {
+            if (url.includes("/actions/")) actionRequests++;
+            throw Error("NO_GITHUB_REQUEST_EXPECTED");
+        },
+        readUi: async () => { legacyUiReads++; throw Error("LEGACY_ACTIONS_UI_READER_USED"); },
+    };
+    const worker = await createAsistenteOperatorComposition(f.config, deps as any).createFactoryWorkerOptions();
+    const result = await worker.adapters!.simulate!.execute({
+        id: "simulate-job", ownerKey, projectId: "asistente", kind: "simulate", headSha,
+        key: `${previous.id}.next`, payload: { previousJobId: previous.id, repairAttempts: 0 },
+        reservedCents: 1, recoveryCents: 0, month: "2026-11", status: "running", createdAt: at.toISOString(),
+    } as any, { signal: signal(), maxCostCents: 1 });
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.deepEqual(received.candidate, prepared);
+    assert.deepEqual(received.tests, tests);
+    assert.equal(actionRequests, 0);
+    assert.equal(legacyUiReads, 0);
+});
+
+test("simulate blocks when durable Docker candidate identity is missing", async () => {
+    const f = await autoFixture();
+    const candidate: any = { projectId: "asistente", baseSha: "a".repeat(40), headSha: "b".repeat(40),
+        prUrl: "https://github.com/robertmanzanillag-jpg/blackops-reminder/pull/9",
+        builderId: "factory-remote-builder", risk: "unknown", reversible: false,
+        changedFiles: ["server/office-search.ts", "tests/office-search.test.ts"],
+        affectsContracts: true, affectsData: true, repairAttempts: 0 };
+    const tests: any = { projectId: "asistente", baseSha: candidate.baseSha, headSha: candidate.headSha,
+        kind: "tests", passed: true, warnings: [], actorId: "factory-asistente-docker",
+        createdAt: at.toISOString(), artifactIds: ["missing-prepared-candidate-proof"] };
+    const previous: any = { id: "previous-build", ownerKey, projectId: "asistente", kind: "build", status: "completed",
+        key: "previous-build", createdAt: at.toISOString(), completedAt: at.toISOString(), payload: {},
+        result: { status: "completed", costCents: 0, evidence: { pipelineState: {
+            version: 1, projectId: "asistente", rootJobId: "root", target: "staging",
+            finding: { id: "finding", kind: "improvement", regressionScenarioId: COMPANY_ORDER_CHECKS_ID,
+                baseSha: candidate.baseSha, request: "Improve office search", artifactIds: ["finding"], sourcePaths: candidate.changedFiles },
+            candidate, evidence: [tests], repairAttempts: 0,
+        } } },
+    };
+    f.store.getCompletedJob = async (_owner: string, id: string) => id === previous.id ? previous : undefined;
+    let simulationCalls = 0;
+    const dockerChecks: any = { preflight: async () => ({}), verifyCandidate: async () => ({ artifactIds: [] }),
+        simulateCandidate: async () => { simulationCalls++; throw Error("SHOULD_NOT_RUN_WITHOUT_IDENTITY"); } };
+    const worker = await createAsistenteOperatorComposition(f.config, { ...f.deps, dockerChecks } as any).createFactoryWorkerOptions();
+    await assert.rejects(worker.adapters!.simulate!.execute({
+        id: "simulate-job", ownerKey, projectId: "asistente", kind: "simulate", headSha: candidate.headSha,
+        key: `${previous.id}.next`, payload: { previousJobId: previous.id, repairAttempts: 0 },
+        reservedCents: 1, recoveryCents: 0, month: "2026-11", status: "running", createdAt: at.toISOString(),
+    } as any, { signal: signal(), maxCostCents: 1 }));
+    assert.equal(simulationCalls, 0);
 });
 test("office review handoff sweep runs before order scheduling, is off by default and never blocks scheduling", async () => {
     // Disabled: no office review dependency means no proposal read at all.

@@ -1,6 +1,6 @@
 # Codebase Map
 
-Generated: 2026-12-01T11:10:00Z
+Generated: 2026-12-14T03:51:56Z
 Repo: `.`
 Package: `rest-express`
 
@@ -13,7 +13,7 @@ Package: `rest-express`
 ## Totals
 | Git-visible files | Indexed files | Imports | Routes | Symbols |
 | ---: | ---: | ---: | ---: | ---: |
-| 1653 | 1481 | 6403 | 1123 | 35430 |
+| 1662 | 1490 | 6457 | 1124 | 35663 |
 
 ## Entrypoints
 - `client/src/App.tsx`
@@ -28,17 +28,17 @@ Package: `rest-express`
 ## Main Directories
 | Directory | Visible | Indexed | Main kinds |
 | --- | ---: | ---: | --- |
-| `tests` | 426 | 421 | test:426 |
-| `server` | 325 | 318 | server:325 |
+| `tests` | 430 | 425 | test:430 |
+| `server` | 328 | 321 | server:328 |
 | `client/src` | 172 | 170 | client-component:59, ui-component:55, client-page:29, client-lib:22 |
-| `script` | 176 | 158 | script:176 |
+| `script` | 177 | 159 | script:177 |
 | `docs` | 103 | 100 | docs:103 |
 | `examples/clippers-motivation` | 71 | 71 | other:70, docs:1 |
 | `shared` | 68 | 61 | shared:68 |
 | `.agents/sync-backups` | 66 | 57 | other:61, docs:5 |
 | `.` | 41 | 18 | other:29, docs:11, package:1 |
+| `.agents/memory` | 17 | 17 | docs:17 |
 | `server/blackroom-team` | 17 | 17 | server:17 |
-| `.agents/memory` | 16 | 16 | docs:16 |
 | `server/social-hub` | 11 | 11 | server:11 |
 | `server/replit_integrations` | 9 | 9 | server:9 |
 | `tests/fixtures` | 11 | 9 | test:11 |
@@ -105,7 +105,7 @@ Package: `rest-express`
 - `tests/harness/agents-world-integrated.tsx`: `/agents-office`
 - `tests/kong-office-browser-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
 - `tests/kong-repair-status-panel.test.mjs`: `/`, `/api/agent-council/state`, `/api/auth/me`, `/api/kong-supervisor/state`, `/panel.js`
-- `tests/software-factory-panel.test.mjs`: `/`, `/api/software-factory`, `/api/software-factory/:action`, `/api/software-factory/ceo-report`, `/panel.js`
+- `tests/software-factory-panel.test.mjs`: `/`, `/agents-office`, `/api/software-factory`, `/api/software-factory/:action`, `/api/workspace/me`, `/panel.js`
 - `tests/user-context.test.ts`: `/api/auth/login`, `/api/github/status`
 - `tests/workspace-access.test.ts`: `/api/agent-company/orders`, `/api/blackroom-team`, `/api/github/repos/:owner/:repo/file`, `/api/investments`, `/api/portfolio/summary`, `/api/radio/slots`, `/api/workspace/me`, `/api/x`, `/blackroom`, `/owner`
 
@@ -344,6 +344,7 @@ Package: `rest-express`
 - `tests/radio-youtube-command.test.ts`
 - `tests/rate-limit.test.ts`
 - `tests/reminder-scheduler.test.ts`
+- `tests/request-origin.test.ts`
 - `tests/revenue-engine-delivery-qa.test.ts`
 - `tests/revenue-engine-money-readiness-cli.test.ts`
 - `tests/revenue-engine-public-scout-connector.test.ts`
@@ -359,13 +360,16 @@ Package: `rest-express`
 - `tests/social-hub.test.ts`
 - `tests/social-publishing-provider.test.ts`
 - `tests/software-factory-actions.test.ts`
+- `tests/software-factory-agents-runtime-route.test.ts`
 - `tests/software-factory-agents.test.ts`
 - `tests/software-factory-anthropic-fallback.test.ts`
 - `tests/software-factory-api-budget.test.ts`
 - `tests/software-factory-api-postgres.test.ts`
 - `tests/software-factory-asistente-build.test.ts`
+- `tests/software-factory-asistente-docker.test.ts`
 - `tests/software-factory-asistente-operator.test.ts`
 - `tests/software-factory-asistente-review.test.ts`
+- `tests/software-factory-asistente-runtime.test.ts`
 - `tests/software-factory-asistente-source.test.ts`
 - `tests/software-factory-asistente-success.test.ts`
 - `tests/software-factory-build-recovery.test.ts`

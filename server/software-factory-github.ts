@@ -20,6 +20,8 @@ export interface FactoryGitHubExportOptions {
   repositories: readonly string[];
   /** Explicit trusted subset; omission retains the original full export. */
   sourcePaths?: readonly string[];
+  /** Trusted code-owned selector for large source trees; never supplied by a model. */
+  sourcePathFilter?: (path: string) => boolean;
   signal?: AbortSignal;
   maxFiles?: number;
   maxFileBytes?: number;
@@ -61,7 +63,10 @@ export function createGitHubFactorySourceExporter(options: FactoryGitHubExportOp
   const maxFiles = limit(options.maxFiles, 10000), maxFileBytes = limit(options.maxFileBytes, 4 * 1024 * 1024), maxTotalBytes = limit(options.maxTotalBytes, 64 * 1024 * 1024);
   const client = options.client, signal=options.signal;
   const selected=options.sourcePaths===undefined?undefined:new Set(options.sourcePaths);
+  const sourcePathFilter = options.sourcePathFilter;
+  if (selected && sourcePathFilter) throw Error("FACTORY_GITHUB_SOURCE_PATHS_INVALID");
   if(selected && (!selected.size||selected.size>64||selected.size!==options.sourcePaths!.length||[...selected].some(p=>!safePath(p)||protectedPath(p))))throw Error("FACTORY_GITHUB_SOURCE_PATHS_INVALID");
+  if (sourcePathFilter !== undefined && typeof sourcePathFilter !== "function") throw Error("FACTORY_GITHUB_SOURCE_PATHS_INVALID");
   const check=()=>signal?.throwIfAborted();
   return async (repository, commitSha, destination) => {
     check();
@@ -90,14 +95,16 @@ export function createGitHubFactorySourceExporter(options: FactoryGitHubExportOp
       if (entry.type === "tree" && entry.mode === "040000") continue;
       if (entry.type !== "blob" || !["100644", "100755"].includes(entry.mode || "")) throw new Error("FACTORY_GITHUB_SPECIAL_FILE_UNSUPPORTED");
       if (protectedPath(entry.path)) continue;
-      if(selected&&!selected.has(entry.path))continue;
-      if(selected&&entry.mode!=="100644")throw Error("FACTORY_GITHUB_SOURCE_MODE_INVALID");
+       const include = selected ? selected.has(entry.path) : sourcePathFilter ? sourcePathFilter(entry.path) : true;
+       if (!include) continue;
+       if((selected||sourcePathFilter)&&entry.mode!=="100644")throw Error("FACTORY_GITHUB_SOURCE_MODE_INVALID");
       if (!Number.isSafeInteger(entry.size) || entry.size! < 0 || entry.size! > maxFileBytes) throw new Error("FACTORY_GITHUB_FILE_LIMIT");
       total += entry.size!;
       if (total > maxTotalBytes || entries.length >= maxFiles) throw new Error("FACTORY_GITHUB_EXPORT_LIMIT");
       entries.push({ path: entry.path, sha: entry.sha, size: entry.size!, executable: entry.mode === "100755" });
     }
-    if(selected&&entries.length!==selected.size)throw Error("FACTORY_GITHUB_SOURCE_MISSING");
+     if(selected&&entries.length!==selected.size)throw Error("FACTORY_GITHUB_SOURCE_MISSING");
+     if(sourcePathFilter&&entries.length===0)throw Error("FACTORY_GITHUB_SOURCE_MISSING");
     // No path can use an ordinary file as an ancestor, including case aliases.
     for (const entryPath of seen.keys()) {
       const segments = entryPath.split("/");

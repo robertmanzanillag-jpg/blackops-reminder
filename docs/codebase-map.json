@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T11:10:00Z",
+  "generatedAt": "2026-12-14T03:51:56Z",
   "repoRoot": ".",
   "packageName": "rest-express",
   "scripts": {
@@ -126,25 +126,18 @@
     "test:social-hub": "node --import tsx --test tests/social-hub.test.ts"
   },
   "totals": {
-    "filesVisible": 1653,
-    "filesIndexed": 1481,
-    "imports": 6403,
-    "routes": 1123,
-    "symbols": 35430
+    "filesVisible": 1662,
+    "filesIndexed": 1490,
+    "imports": 6457,
+    "routes": 1124,
+    "symbols": 35663
   },
   "directories": {
-    "server": {
-      "files": 325,
-      "indexed": 318,
-      "kinds": {
-        "server": 325
-      }
-    },
     "tests": {
-      "files": 426,
-      "indexed": 421,
+      "files": 430,
+      "indexed": 425,
       "kinds": {
-        "test": 426
+        "test": 430
       }
     },
     ".": {
@@ -164,10 +157,10 @@
       }
     },
     ".agents/memory": {
-      "files": 16,
-      "indexed": 16,
+      "files": 17,
+      "indexed": 17,
       "kinds": {
-        "docs": 16
+        "docs": 17
       }
     },
     ".agents/skills": {
@@ -312,10 +305,10 @@
       }
     },
     "script": {
-      "files": 176,
-      "indexed": 158,
+      "files": 177,
+      "indexed": 159,
       "kinds": {
-        "script": 176
+        "script": 177
       }
     },
     "script/office-api-budget-v6": {
@@ -358,6 +351,13 @@
       "indexed": 1,
       "kinds": {
         "script": 4
+      }
+    },
+    "server": {
+      "files": 328,
+      "indexed": 321,
+      "kinds": {
+        "server": 328
       }
     },
     "server/blackroom-team": {
@@ -449,6 +449,14 @@
   "files": [
     {
       "path": ".agents/memory/agents-world-integration-safety.md",
+      "kind": "docs",
+      "imports": [],
+      "exports": [],
+      "symbols": [],
+      "routes": []
+    },
+    {
+      "path": ".agents/memory/autoscale-target.md",
       "kind": "docs",
       "imports": [],
       "exports": [],
@@ -21864,6 +21872,52 @@
       "routes": []
     },
     {
+      "path": "script/software-factory-office-ui-docker.mjs",
+      "kind": "script",
+      "imports": [
+        "./software-factory-office-ui-oracle.mjs",
+        "./software-factory-ui-static.mjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url",
+        "vite"
+      ],
+      "exports": [
+        "runOfficeUiDockerSimulation"
+      ],
+      "symbols": [
+        "baselineBuild",
+        "baselineRoot",
+        "baselineStatic",
+        "baselineStaticManifest",
+        "buildStatic",
+        "bundle",
+        "candidateBuild",
+        "candidateRoot",
+        "candidateStatic",
+        "candidateStaticManifest",
+        "digest",
+        "evidenceRoot",
+        "file",
+        "files",
+        "harnessManifest",
+        "hash",
+        "provenance",
+        "provenancePath",
+        "relative",
+        "runOfficeUiDockerSimulation",
+        "sha",
+        "sourceManifest",
+        "staticRoot",
+        "temp",
+        "walk"
+      ],
+      "routes": []
+    },
+    {
       "path": "script/software-factory-office-ui-fixture.mjs",
       "kind": "script",
       "imports": [
@@ -21908,9 +21962,13 @@
         "node:assert/strict",
         "node:crypto",
         "node:fs/promises",
+        "node:path",
+        "node:url",
         "playwright"
       ],
-      "exports": [],
+      "exports": [
+        "runOfficeUiOracle"
+      ],
       "symbols": [
         "actual",
         "auth",
@@ -21931,6 +21989,7 @@
         "record",
         "regressions",
         "report",
+        "runOfficeUiOracle",
         "screenshot",
         "u",
         "versions"
@@ -32406,6 +32465,7 @@
         "escapedTitle",
         "formatJsonForLog",
         "formattedTime",
+        "forwardShutdown",
         "getStartupMaintenanceUserIds",
         "host",
         "httpServer",
@@ -32413,6 +32473,8 @@
         "instanceStartedAt",
         "log",
         "message",
+        "onInterrupt",
+        "onTerminate",
         "originalResJson",
         "path",
         "port",
@@ -33786,6 +33848,7 @@
         "./ceo-doctor-cli",
         "./local-auth-core",
         "./rate-limit",
+        "./request-origin",
         "./storage",
         "./user-context",
         "@shared/schema",
@@ -33806,7 +33869,6 @@
       "symbols": [
         "LOCAL_AUTH_COOKIE_MAX_AGE_MS",
         "RequestWithSession",
-        "allowedOrigins",
         "body",
         "clearLocalAuthUserCookie",
         "createLocalAuthUser",
@@ -33815,12 +33877,10 @@
         "existing",
         "fetchSite",
         "hasLocalAuthSession",
-        "host",
         "localAuthAccountSchema",
         "localAuthCookieOptions",
         "localAuthRateLimit",
         "origin",
-        "originUrl",
         "registerLocalAuthRoutes",
         "requireJsonAuthRequest",
         "requireSameOriginAuthRequest",
@@ -36825,6 +36885,7 @@
         "./office-kong",
         "./office-kong-collaboration",
         "./office-runtime",
+        "./request-origin",
         "./user-context",
         "express"
       ],
@@ -36833,10 +36894,10 @@
         "registerOfficeRoutes"
       ],
       "symbols": [
-        "allowed",
         "analyzeRadioEvents",
         "checkedAt",
         "code",
+        "contentType",
         "input",
         "now",
         "officeSameOrigin",
@@ -39131,6 +39192,24 @@
       "routes": [
         "/api/generate-image"
       ]
+    },
+    {
+      "path": "server/request-origin.ts",
+      "kind": "server",
+      "imports": [],
+      "exports": [
+        "isAllowedRequestOrigin"
+      ],
+      "symbols": [
+        "PUBLISHED_APP_ORIGIN",
+        "RequestOriginContext",
+        "candidate",
+        "configured",
+        "isAllowedRequestOrigin",
+        "normalizeConfiguredOrigin",
+        "requestOrigin"
+      ],
+      "routes": []
     },
     {
       "path": "server/revenue-engine-money-readiness-cli.ts",
@@ -41428,6 +41507,8 @@
         "../shared/ai-model-policy",
         "../shared/software-factory-agents",
         "./office-self-heal",
+        "./software-factory-asistente-operator",
+        "./software-factory-asistente-runtime",
         "./software-factory-company",
         "./software-factory-order-evidence",
         "./software-factory-store-provider",
@@ -41444,18 +41525,21 @@
         "at",
         "claudeVisible",
         "cooldowns",
+        "inline",
         "now",
         "orderText",
         "owner",
         "path",
+        "policy",
         "proposals",
         "provider",
-        "raw",
         "readAutoAdmit",
         "readConfig",
         "readCouncil",
+        "readOperatorStatus",
         "readRaw",
         "registerSoftwareFactoryAgentsRoutes",
+        "since",
         "store",
         "summary",
         "usedCents"
@@ -41695,6 +41779,7 @@
       "imports": [
         "./shared-openai-credit-ledger",
         "./software-factory-actions",
+        "./software-factory-asistente-docker",
         "./software-factory-company-auto",
         "./software-factory-github-client",
         "./software-factory-github-publisher",
@@ -41710,12 +41795,12 @@
         "createAsistenteFactoryBuild"
       ],
       "symbols": [
+        "actionsChecks",
         "at",
         "build",
         "built",
         "call",
         "caps",
-        "checks",
         "client",
         "clientFor",
         "createAsistenteFactoryBuild",
@@ -41725,13 +41810,98 @@
         "limit",
         "maxOutputTokens",
         "model",
-        "profile",
         "publisher",
         "readAcceptance",
         "ref",
         "repository",
+        "result",
         "roots",
-        "signal"
+        "signal",
+        "usesDockerChecks"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/software-factory-asistente-docker.ts",
+      "kind": "server",
+      "imports": [
+        "../script/software-factory-ui-static.mjs",
+        "./software-factory",
+        "./software-factory-builder",
+        "./software-factory-company-auto",
+        "./software-factory-github",
+        "./software-factory-github-client",
+        "./software-factory-github-publisher",
+        "./software-factory-office-ui-evidence",
+        "node:crypto",
+        "node:fs/promises",
+        "node:os",
+        "node:path"
+      ],
+      "exports": [
+        "FACTORY_ASISTENTE_BROWSER_IMAGE",
+        "FACTORY_ASISTENTE_NODE_IMAGE",
+        "FactoryAsistenteDockerRunner",
+        "createAsistenteDockerAttestation",
+        "createAsistenteFactoryDockerChecks",
+        "readAsistenteDockerCandidateIdentity",
+        "verifyAsistenteDockerArtifact"
+      ],
+      "symbols": [
+        "DOCKER_ATTESTATION_KINDS",
+        "DOCKER_ATTESTATION_PREFIX",
+        "FACTORY_ASISTENTE_BROWSER_IMAGE",
+        "FACTORY_ASISTENTE_NODE_IMAGE",
+        "PreparedIdentity",
+        "argv",
+        "base",
+        "baseRoot",
+        "bytes",
+        "candidates",
+        "checkedArtifacts",
+        "commit",
+        "createAsistenteDockerAttestation",
+        "createAsistenteFactoryDockerChecks",
+        "dependencyFingerprint",
+        "digest",
+        "dockerArtifactIds",
+        "dockerScriptSha256",
+        "encoded",
+        "evidence",
+        "expected",
+        "exported",
+        "exporter",
+        "files",
+        "fingerprint",
+        "harnessSha256",
+        "head",
+        "identity",
+        "kinds",
+        "localDeps",
+        "localHarnessFiles",
+        "localHarnessSha256",
+        "match",
+        "matches",
+        "name",
+        "payload",
+        "preflight",
+        "preparedCandidate",
+        "readAsistenteDockerCandidateIdentity",
+        "reportBytes",
+        "requiredKinds",
+        "result",
+        "root",
+        "rows",
+        "run",
+        "screenshots",
+        "sha",
+        "simulateCandidate",
+        "validPreparedIdentity",
+        "verifiedSourceFiles",
+        "verifyAsistenteDockerArtifact",
+        "verifyCandidate",
+        "workflowSha256",
+        "workspace"
       ],
       "routes": []
     },
@@ -41748,8 +41918,10 @@
         "./shared-openai-credit-runtime",
         "./software-factory",
         "./software-factory-asistente-build",
+        "./software-factory-asistente-docker",
         "./software-factory-asistente-review",
         "./software-factory-asistente-source",
+        "./software-factory-builder",
         "./software-factory-company",
         "./software-factory-company-auto",
         "./software-factory-company-scheduler",
@@ -41758,7 +41930,6 @@
         "./software-factory-github-transport",
         "./software-factory-model-routes",
         "./software-factory-office-review",
-        "./software-factory-office-ui-artifact",
         "./software-factory-openai-transport",
         "./software-factory-order-evidence",
         "./software-factory-order-retry",
@@ -41777,10 +41948,14 @@
       ],
       "exports": [
         "AsistenteOperatorConfig",
+        "FACTORY_CEO_REPORT_ONLY_POLICY",
         "FACTORY_MAX_OUTPUT_TOKENS",
+        "FACTORY_OPERATOR_LEGACY_ORDER_ID",
         "OperatorUiReader",
         "STALE_ADMISSION_HOLD_MS",
+        "applyFactoryOperatorActivationWindow",
         "applyFactoryOperatorEnvOverride",
+        "buildDefaultAsistenteOperatorConfig",
         "countAutoAdmissionsToday",
         "countDraftPullRequestsToday",
         "createAsistenteOperatorComposition",
@@ -41793,27 +41968,36 @@
       ],
       "symbols": [
         "Credits",
+        "FACTORY_CEO_REPORT_ONLY_POLICY",
         "FACTORY_MAX_OUTPUT_TOKENS",
+        "FACTORY_OPERATOR_LEGACY_ORDER_ID",
         "OPENAI_STARTUP_FALLBACK_CODES",
         "STALE_ADMISSION_HOLD_MS",
         "Store",
         "admissionKey",
+        "admissionWindow",
         "admitWithinCredits",
+        "admittedWithinWindow",
         "anthropicApiAuthority",
         "apiReady",
+        "applyFactoryOperatorActivationWindow",
         "applyFactoryOperatorEnvOverride",
         "auto",
         "autoEligible",
         "base",
         "build",
+        "buildDefaultAsistenteOperatorConfig",
         "buildModel",
         "bytes",
         "cents",
         "claude",
         "claudeModel",
         "client",
+        "composition",
         "config",
         "configSchema",
+        "configuredOperatorConfig",
+        "configuredOwner",
         "cooldown",
         "cooldownStore",
         "cooldowns",
@@ -41825,17 +42009,21 @@
         "createFactoryWorkerOptions",
         "created",
         "credits",
+        "defaultOwner",
         "discover",
+        "dockerChecks",
         "draftsToday",
         "elsewhere",
         "enabled",
         "env",
         "errorCode",
         "explicit",
+        "filePath",
         "found",
         "githubRequest",
         "hash",
         "ineligibleCode",
+        "inline",
         "installed",
         "isMapped",
         "job",
@@ -41847,11 +42035,13 @@
         "logSchedule",
         "matches",
         "measured",
+        "minimumCredit",
         "model",
         "modelRequest",
         "newestFirst",
         "noProviderEvidence",
         "office",
+        "options",
         "order",
         "orderEstimateMicroUsd",
         "orders",
@@ -41863,19 +42053,25 @@
         "pacer",
         "perDay",
         "perDayRaw",
+        "preflight",
         "preflightFactoryOperator",
+        "preparedCandidate",
         "price",
         "prior",
+        "priorAt",
         "privateFile",
+        "privatePath",
         "project",
         "queued",
         "raw",
         "read",
         "readAcceptance",
         "readMainOrder",
-        "readUi",
         "recoveryPrevious",
+        "ref",
+        "requestedAt",
         "requestedRetry",
+        "requestedSince",
         "resolve",
         "resolveFactoryModelCredits",
         "resolved",
@@ -41895,6 +42091,7 @@
         "source",
         "stat",
         "state",
+        "tests",
         "text",
         "validateAsistenteOperatorConfig"
       ],
@@ -41933,6 +42130,37 @@
         "source",
         "text",
         "verdictSchema"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/software-factory-asistente-runtime.ts",
+      "kind": "server",
+      "imports": [
+        "./software-factory-store-provider",
+        "./software-factory-worker"
+      ],
+      "exports": [
+        "SoftwareFactoryOperatorRuntimeStatus",
+        "createSoftwareFactoryOperatorRuntime",
+        "getSoftwareFactoryOperatorRuntimeStatus",
+        "startSoftwareFactoryOperator",
+        "stopSoftwareFactoryOperator"
+      ],
+      "symbols": [
+        "SAFE_CODES",
+        "candidate",
+        "createSoftwareFactoryOperatorRuntime",
+        "getSoftwareFactoryOperatorRuntimeStatus",
+        "log",
+        "now",
+        "operatorRuntime",
+        "options",
+        "safeCode",
+        "setStatus",
+        "startSoftwareFactoryOperator",
+        "stopSoftwareFactoryOperator",
+        "worker"
       ],
       "routes": []
     },
@@ -42064,6 +42292,7 @@
         "FactoryBuildInput",
         "FactoryBuildResult",
         "FactoryBuilderDependencies",
+        "FactoryIsolatedRunEvidence",
         "FactoryPatchDiagnostic",
         "IsolatedCommand",
         "createDockerFactoryRunner",
@@ -42072,6 +42301,7 @@
         "factoryPatchDiagnostics"
       ],
       "symbols": [
+        "abort",
         "args",
         "attestation",
         "build",
@@ -42081,6 +42311,8 @@
         "createDockerFactoryRunner",
         "createFactoryBuilderAdapter",
         "createFactoryPipelineBuilder",
+        "dependencies",
+        "dependenciesPath",
         "entry",
         "env",
         "executable",
@@ -42088,18 +42320,25 @@
         "factoryPatchDiagnostics",
         "forbidden",
         "generated",
+        "info",
         "inspectExport",
         "limit",
         "name",
         "output",
+        "outputHash",
         "patchSha256",
         "paths",
         "pr",
+        "preflight",
+        "relative",
         "removal",
         "result",
+        "run",
         "sha",
         "stop",
         "timer",
+        "uid",
+        "viteTemp",
         "workspace"
       ],
       "routes": []
@@ -42133,6 +42372,7 @@
       "path": "server/software-factory-ceo-report.ts",
       "kind": "server",
       "imports": [
+        "../shared/ai-model-policy",
         "./agent-council",
         "./ceo-briefing",
         "./factory-api-context",
@@ -42149,10 +42389,12 @@
         "CEO_REPORT_ORDER_ID",
         "CeoReportPublicReceipt",
         "CeoReportResponse",
-        "createSoftwareFactoryCeoReportProcessor"
+        "createSoftwareFactoryCeoReportProcessor",
+        "factoryCeoReportCreditEnv"
       ],
       "symbols": [
         "CEO_REPORT_CALL_TIMEOUT_MS",
+        "CEO_REPORT_DEFAULT_MODEL",
         "CEO_REPORT_EVIDENCE_SUMMARY",
         "CEO_REPORT_JOB_KEY",
         "CEO_REPORT_MAX_CONTEXT_BYTES",
@@ -42166,7 +42408,6 @@
         "ReportStore",
         "apiKey",
         "apiPrice",
-        "basePrice",
         "brief",
         "call",
         "code",
@@ -42184,6 +42425,8 @@
         "evidence",
         "expectedOrderRef",
         "expectedReceiptEvidenceId",
+        "explicitRates",
+        "factoryCeoReportCreditEnv",
         "getReceiptLedger",
         "instructions",
         "latest",
@@ -42195,12 +42438,14 @@
         "message",
         "model",
         "now",
+        "officialPrice",
         "order",
         "orderForOwner",
         "ownerId",
         "persisted",
         "persistedCompleted",
         "policy",
+        "price",
         "publicReceipt",
         "read",
         "reason",
@@ -42220,6 +42465,7 @@
         "text",
         "timer",
         "uncertain",
+        "validUntil",
         "validateReportForJob",
         "verifyReceipt"
       ],
@@ -42376,6 +42622,10 @@
         "isOutOfScopeKongText",
         "open",
         "order",
+        "repairIntent",
+        "reportFlowReason",
+        "reportIntent",
+        "reportReason",
         "revision",
         "since",
         "source",
@@ -42639,16 +42889,47 @@
         "./software-factory-github-client"
       ],
       "exports": [
-        "createAsistenteGitHubTransport"
+        "createAsistenteGitHubConnectorTransport",
+        "createAsistenteGitHubTransport",
+        "createReplitAsistenteGitHubTransport"
       ],
       "symbols": [
+        "API_ROOT",
+        "OWNER",
+        "REPOSITORY_ROOT",
+        "ValidatedRequest",
         "accept",
-        "artifactDownload",
+        "acceptedMediaTypes",
+        "artifactZip",
+        "base",
+        "body",
+        "connectors",
+        "createAsistenteGitHubConnectorTransport",
         "createAsistenteGitHubTransport",
+        "createReplitAsistenteGitHubTransport",
+        "encoded",
+        "entries",
+        "factoryBranch",
+        "hash",
+        "head",
         "headers",
-        "root",
+        "method",
+        "parseBody",
+        "parts",
+        "perPage",
+        "permitted",
+        "queryExactly",
+        "ref",
+        "request",
         "route",
-        "target"
+        "safeBranch",
+        "safeRepositoryPath",
+        "sha",
+        "state",
+        "target",
+        "validateReadRoute",
+        "validateRequest",
+        "validateWriteRoute"
       ],
       "routes": []
     },
@@ -43682,6 +43963,7 @@
         "job",
         "month",
         "now",
+        "operator",
         "order",
         "owner",
         "pauseSchema",
@@ -43701,6 +43983,7 @@
         "seen",
         "stages",
         "state",
+        "storagePostgres",
         "store"
       ],
       "routes": [
@@ -60785,6 +61068,25 @@
       "routes": []
     },
     {
+      "path": "tests/request-origin.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/local-auth",
+        "../server/request-origin",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "req",
+        "request",
+        "res",
+        "saved",
+        "withEnv"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/revenue-engine-delivery-qa.test.ts",
       "kind": "test",
       "imports": [
@@ -61225,6 +61527,28 @@
       "routes": []
     },
     {
+      "path": "tests/software-factory-agents-runtime-route.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/software-factory-agents-routes",
+        "../server/user-context",
+        "express",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "app",
+        "base",
+        "read",
+        "response",
+        "saved",
+        "server",
+        "view"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/software-factory-agents.test.ts",
       "kind": "test",
       "imports": [
@@ -61444,11 +61768,44 @@
       "routes": []
     },
     {
+      "path": "tests/software-factory-asistente-docker.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/software-factory-asistente-docker",
+        "../server/software-factory-builder",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "baseSha",
+        "blob",
+        "checks",
+        "content",
+        "entries",
+        "f",
+        "files",
+        "fixture",
+        "gitHash",
+        "makeRunner",
+        "packageJson",
+        "patchSha256",
+        "repository",
+        "result",
+        "testText"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/software-factory-asistente-operator.test.ts",
       "kind": "test",
       "imports": [
         "../server/shared-openai-credit-ledger",
         "../server/software-factory",
+        "../server/software-factory-asistente-docker",
         "../server/software-factory-asistente-operator",
         "../server/software-factory-company",
         "../server/software-factory-company-auto",
@@ -61464,24 +61821,31 @@
         "a",
         "accepted",
         "allowed",
+        "allowedOrder",
+        "allowedWorker",
+        "attestations",
         "autoBase",
         "autoFixture",
         "autoOrder",
         "base",
         "baseConfig",
+        "baseSha",
         "before",
         "blocked",
         "broken",
         "built",
         "changed",
+        "changedFiles",
         "claudeCredits",
         "claudeLedger",
         "composition",
         "config",
         "denied",
+        "deployed",
         "deps",
         "discover",
         "discoverJob",
+        "dockerKinds",
         "edited",
         "enqueue",
         "f",
@@ -61493,6 +61857,7 @@
         "forged",
         "found",
         "g",
+        "generated",
         "history",
         "increased",
         "input",
@@ -61502,30 +61867,41 @@
         "ledger",
         "lines",
         "listing",
+        "mapped",
+        "mappedOperator",
         "narrowed",
         "now",
+        "oldOrder",
         "operator",
         "orders",
         "out",
+        "outputDigests",
         "owner",
         "pacer",
         "pipeline",
+        "policy",
         "prJob",
+        "prepared",
         "replay",
         "reply",
         "repoId",
+        "result",
         "results",
         "retried",
         "retryInput",
         "reused",
+        "revision",
         "rows",
         "signal",
         "sim",
+        "simulation",
+        "since",
         "sixth",
         "status",
         "switched",
         "system",
         "testPath",
+        "tests",
         "withPaths",
         "worker"
       ],
@@ -61556,6 +61932,20 @@
         "result",
         "review",
         "state"
+      ],
+      "routes": []
+    },
+    {
+      "path": "tests/software-factory-asistente-runtime.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/software-factory-asistente-runtime",
+        "node:assert/strict",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "runtime"
       ],
       "routes": []
     },
@@ -61604,6 +61994,7 @@
         "before",
         "blob",
         "build",
+        "content",
         "gitHash",
         "json",
         "ledger",
@@ -61618,6 +62009,8 @@
         "route",
         "state",
         "subtree",
+        "testBefore",
+        "testSubtree",
         "tree",
         "workflow"
       ],
@@ -61822,12 +62215,14 @@
       ],
       "exports": [],
       "symbols": [
+        "assignedReport",
         "auto",
         "biz",
         "context",
         "discover",
         "first",
         "make",
+        "mixed",
         "o",
         "project",
         "result",
@@ -62580,6 +62975,8 @@
       "path": "tests/software-factory-panel.test.mjs",
       "kind": "test",
       "imports": [
+        "../server/software-factory-routes.ts",
+        "../server/user-context.ts",
         "esbuild",
         "express",
         "node:assert/strict",
@@ -62592,19 +62989,25 @@
       "exports": [],
       "symbols": [
         "app",
-        "browser",
-        "completedReport",
+        "cleanupErrors",
+        "closeServerBeforeBrowser",
+        "consoleErrors",
+        "context",
+        "denied",
+        "memberCookie",
         "origin",
         "page",
-        "server",
+        "report",
+        "savedEnv",
         "temp",
         "values"
       ],
       "routes": [
         "/",
+        "/agents-office",
         "/api/software-factory",
         "/api/software-factory/:action",
-        "/api/software-factory/ceo-report",
+        "/api/workspace/me",
         "/panel.js"
       ]
     },
@@ -63826,6 +64229,7 @@
     "tests/radio-youtube-command.test.ts",
     "tests/rate-limit.test.ts",
     "tests/reminder-scheduler.test.ts",
+    "tests/request-origin.test.ts",
     "tests/revenue-engine-delivery-qa.test.ts",
     "tests/revenue-engine-money-readiness-cli.test.ts",
     "tests/revenue-engine-public-scout-connector.test.ts",
@@ -63841,13 +64245,16 @@
     "tests/social-hub.test.ts",
     "tests/social-publishing-provider.test.ts",
     "tests/software-factory-actions.test.ts",
+    "tests/software-factory-agents-runtime-route.test.ts",
     "tests/software-factory-agents.test.ts",
     "tests/software-factory-anthropic-fallback.test.ts",
     "tests/software-factory-api-budget.test.ts",
     "tests/software-factory-api-postgres.test.ts",
     "tests/software-factory-asistente-build.test.ts",
+    "tests/software-factory-asistente-docker.test.ts",
     "tests/software-factory-asistente-operator.test.ts",
     "tests/software-factory-asistente-review.test.ts",
+    "tests/software-factory-asistente-runtime.test.ts",
     "tests/software-factory-asistente-source.test.ts",
     "tests/software-factory-asistente-success.test.ts",
     "tests/software-factory-build-recovery.test.ts",

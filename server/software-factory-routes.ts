@@ -182,7 +182,8 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
       // not a claim that historic external provider liabilities are reconciled.
       const apiBudget=store.apiBudgetStatus ? await store.apiBudgetStatus(owner) : {
         configured:false,remainingMicroUsd:null,paidAdmissionReady:false,reason:"FACTORY_API_AUTHORITY_UNAVAILABLE"};
-      res.json({...view,apiBudget});
+      const operator = (await import("./software-factory-asistente-runtime")).getSoftwareFactoryOperatorRuntimeStatus();
+      res.json({...view,apiBudget,operator});
     } catch { res.status(503).json({ error: "No se pudo verificar el registro persistente de la fábrica. No se confirma actividad." }); }
   });
   app.post("/api/software-factory/projects", async (req, res) => {

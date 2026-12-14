@@ -1,5 +1,11 @@
 import type { createSoftwareFactoryWorker, FactoryTickResult } from "./software-factory-worker";
 
+let nextOrder = new AbortController();
+export function notifyFactoryOrderSaved() {
+  const pending = nextOrder;
+  nextOrder = new AbortController();
+  pending.abort();
+}
 export const FACTORY_IDLE_POLL_MS = 60 * 60 * 1000;
 export interface FactoryLoopClock {
   setTimeout(callback: () => void, delayMs: number): unknown;
@@ -34,6 +40,7 @@ export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSof
       let maintenance: Promise<void> | undefined;
       let maintenanceFailed = false;
       const maintenanceStop=new AbortController();
+      const orderSaved = nextOrder.signal;
       const maintain = () => {
         if (maintenance || maintenanceFailed || options.signal.aborted) return;
         maintenance = worker.maintain().catch(() => {
@@ -52,7 +59,7 @@ export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSof
           result = await worker.tick();
         } while (result.kind === "progressed" && !maintenanceFailed && !options.signal.aborted);
         if(!maintenanceFailed && result.kind!=="quarantined" && !options.signal.aborted)
-          await wait(clock,result.kind==="idle"?FACTORY_IDLE_POLL_MS:result.kind==="retry"?result.delayMs:1,AbortSignal.any([options.signal,maintenanceStop.signal]));
+          await wait(clock,result.kind==="idle"?FACTORY_IDLE_POLL_MS:result.kind==="retry"?result.delayMs:1,AbortSignal.any([options.signal,maintenanceStop.signal,...(result.kind === "idle" ? [orderSaved] : [])]));
       } catch {
         worker.stop(); report("Factory cycle outcome unconfirmed; operator reconciliation required.");
         result = { kind: "quarantined" };

@@ -1,4 +1,5 @@
 import "./env-loader";
+import {registerDevelopmentDocker} from './software-factory-docker-relay';
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { registerBlackRoomControlRoutes } from "./blackroom-control-routes";
@@ -322,6 +323,9 @@ if (sessionMiddleware) {
 
 // Also protect authentication failures before the owner-bound route runs.
 app.use("/api/marketing-command-center", (_req,res,next)=>{res.setHeader("Cache-Control","no-store");next();});
+if (process.env.NODE_ENV === 'development' && process.env.REPLIT_DEPLOYMENT !== '1' && process.env.SOFTWARE_FACTORY_DEV_DOCKER === 'true' && process.env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY) {
+  registerDevelopmentDocker(app, process.env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY);
+}
 app.use(requireAppUser);
 // Partners (socios) only reach the explicit Black Room / read-only office allowlist; see server/workspace-access.ts.
 app.use(enforceWorkspaceAccess());
@@ -445,6 +449,22 @@ app.use((req, res, next) => {
     () => {
       log(`serving on ${host}:${port}`);
       void startOfficeWebSourceExporter().catch(()=>log("Office source exporter unavailable; saved sources must not be treated as fresh.","scheduler"));
+      if (process.env.NODE_ENV === "production" && process.env.SOFTWARE_FACTORY_ENABLED === "true") {
+        void import("./software-factory-asistente-runtime").then(runtime => {
+          if (!httpServer.listening) return;
+          httpServer.once("close", runtime.stopSoftwareFactoryOperator);
+          const forwardShutdown = (signal: NodeJS.Signals) => {
+            runtime.stopSoftwareFactoryOperator();
+            process.removeListener(signal, signal === "SIGTERM" ? onTerminate : onInterrupt);
+            process.kill(process.pid, signal);
+          };
+          const onTerminate = () => forwardShutdown("SIGTERM");
+          const onInterrupt = () => forwardShutdown("SIGINT");
+          process.once("SIGTERM", onTerminate);
+          process.once("SIGINT", onInterrupt);
+          return runtime.startSoftwareFactoryOperator();
+        }).catch(() => log("Factory operator startup failed", "factory"));
+      }
       startReminderScheduler();
       startHealthCheckScheduler();
       // CEO alerts from the office self-heal ledger: only new failures and "resuelto" messages.

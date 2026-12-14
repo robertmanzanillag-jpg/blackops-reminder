@@ -49,11 +49,18 @@ test("execution HTTP endpoints require authenticated owner, origin, and strict t
   assert.equal((await post({ "x-user-id": "office-owner" })).status, 401);
   assert.equal((await post({ cookie: cookie("someone-else") })).status, 403);
   assert.equal((await post({ cookie: cookie("office-owner"), origin: "https://untrusted.example" })).status, 403);
+  assert.equal((await post({ cookie: cookie("office-owner"), origin: "https://robertwebsites.com.evil.example" })).status, 403);
+  assert.equal((await post({ cookie: cookie("office-owner"), origin: "https://robertwebsites.com/" })).status, 403);
   assert.equal((await post({ cookie: cookie("office-owner"), origin: "" })).status, 403);
+  assert.equal((await fetch(`${base}/api/agents-office/runs`, {
+    method: "POST", headers: { "content-type": "application/jsonp", origin: "https://robertwebsites.com", cookie: cookie("office-owner") }, body: JSON.stringify(task),
+  })).status, 403);
   assert.equal((await post({ cookie: cookie("office-owner") }, { ...task, command: "arbitrary-shell", sessionId: "forged" })).status, 400);
   assert.equal(submissions, 0);
   assert.equal((await post({ cookie: cookie("office-owner") })).status, 202);
   assert.equal(submissions, 1);
+  assert.equal((await post({ cookie: cookie("office-owner"), origin: "https://robertwebsites.com" })).status, 202);
+  assert.equal(submissions, 2);
   assert.equal((await fetch(`${base}/api/agents-office/runs`, { headers: { cookie: cookie("office-owner") } })).headers.get("cache-control"), "no-store");
   process.env.OFFICE_WORKER_ENABLED = "false";
   const ownerHeaders = { cookie: cookie("office-owner") };
@@ -93,7 +100,7 @@ test("execution HTTP endpoints require authenticated owner, origin, and strict t
   assert.deepEqual(await (await fetch(`${base}/api/agents-office/runs`, { headers: ownerHeaders })).json(), [{id:"persisted-run",kind:"claude_review",status:"completed"}]);
   assert.equal(historyReads, 2);
   assert.equal((await post(ownerHeaders)).status, 503);
-  assert.equal(submissions, 1);
+  assert.equal(submissions, 2);
   const connections = await (await fetch(`${base}/api/agents-office/connections`, { headers: ownerHeaders })).json();
   assert.equal(connections.worker.status, "blocked");
 });

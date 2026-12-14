@@ -18,6 +18,8 @@ import { companyOrderRetryAttempt, isZeroCostInfrastructureChain } from "./softw
 import { createFactoryCompanyOrderScheduler } from "./software-factory-company-scheduler";
 import { createTrustedFactoryProposalWorkerOptions } from "./software-factory-runtime";
 import { createAsistenteFactoryBuild } from "./software-factory-asistente-build";
+import { createDockerFactoryRunner } from "./software-factory-builder";
+import { createAsistenteFactoryDockerChecks, FACTORY_ASISTENTE_BROWSER_IMAGE, FACTORY_ASISTENTE_NODE_IMAGE, readAsistenteDockerCandidateIdentity } from "./software-factory-asistente-docker";
 import { createAsistenteIndependentReview } from "./software-factory-asistente-review";
 import { createAsistenteReviewSourceLoader } from "./software-factory-asistente-source";
 import { createFactoryAsistenteGitHubClient, FACTORY_ASISTENTE_BASE_BRANCHES } from "./software-factory-github-client";
@@ -25,7 +27,6 @@ import { createAsistenteGitHubTransport } from "./software-factory-github-transp
 import { createFactoryOpenAiTransport } from "./software-factory-openai-transport";
 import type { FactoryModelRoute } from "./software-factory-model-routes";
 import { createRoleAcceptanceArtifactReader } from "./software-factory-role-artifact";
-import { createOfficeUiArtifactReader } from "./software-factory-office-ui-artifact";
 import { ROLE_WORK_ACCEPTANCE_ID } from "./software-factory-role-acceptance";
 import { FACTORY_DEFAULT_WRITE_ROOTS, FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY, FACTORY_MAX_FILES_PER_ORDER, utcDayStart, validateFactoryOrderPaths, validateFactoryWriteRoots } from "./software-factory-write-scope";
 import type { FactoryJob } from "./software-factory-store";
@@ -37,6 +38,7 @@ import type { CreditPacer } from "./credit-pacer-runtime";
 import { blackopsApplicationName } from "./agent-council-store";
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const sha = z.string().regex(/^[a-f0-9]{40}$/), digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const FACTORY_OPERATOR_LEGACY_ORDER_ID = "ord-mxmmyqqm-rrpq";
 /** Exact-source edits may carry up to 64 KiB of before+after text (~16k tokens);
  * 8192 truncated real builds (PROVIDER_OUTPUT_LIMIT). Cost stays bounded by reservations. */
 export const FACTORY_MAX_OUTPUT_TOKENS = 32000;
@@ -45,19 +47,25 @@ const configSchema = z.object({ owner: z.string().min(1).max(200), projectId: z.
     writeRoots: z.array(z.string().min(1).max(200)).min(1).max(16).default([...FACTORY_DEFAULT_WRITE_ROOTS]),
     maxFilesPerOrder: z.number().int().min(1).max(FACTORY_MAX_FILES_PER_ORDER).default(6),
     maxDraftPullRequestsPerDay: z.number().int().min(1).max(FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY).default(5),
-    checks: z.object({ trigger: z.literal("push"), workflowId: z.number().int().positive(), workflowPath: z.literal(".github/workflows/factory-candidate-checks.yml"), workflowSha256: digest, jobName: z.string().min(1), testStep: z.string().min(1), buildStep: z.string().min(1), browserStep: z.string().min(1) }).strict(),
+    checks: z.object({ trigger: z.literal("push"), workflowId: z.number().int().positive(), workflowPath: z.literal(".github/workflows/factory-candidate-checks.yml"), workflowSha256: digest, jobName: z.string().min(1), testStep: z.string().min(1), buildStep: z.string().min(1), browserStep: z.string().min(1) }).strict().optional(),
     allowGitHubResultsAzureHosts: z.boolean().default(false),
-    archiveHosts: z.array(z.string().regex(/^[-a-z0-9]+\.blob\.core\.windows\.net$/)).min(1).max(10),
+    archiveHosts: z.array(z.string().regex(/^[-a-z0-9]+\.blob\.core\.windows\.net$/)).max(10).default([]),
     reservations: z.object({ discover: cents, build: cents, simulate: cents, review: cents }).strict(), maxOutputTokens: z.number().int().min(16).max(FACTORY_MAX_OUTPUT_TOKENS), maxInputTokens: z.number().int().min(1).max(100000),
     orders: z.array(z.object({ id: z.string().min(1).max(200), revision: digest, baseSha: sha, kind: z.enum(["bug", "improvement"]), scenarioId: z.enum([ROLE_WORK_ACCEPTANCE_ID,ROLE_WORK_DEADLINE_ID]), paths: z.array(z.string().min(1).max(1000)).min(1).max(FACTORY_MAX_FILES_PER_ORDER) }).strict()).max(5),
-    ui: z.object({ workflowSha256: digest, harnessSha256: digest, workflowId: z.number().int().positive() }).strict(),
+    ui: z.object({ workflowSha256: digest, harnessSha256: digest, workflowId: z.number().int().positive() }).strict().optional(),
     /** Automatic admission of eligible owner orders created at or after since.
      * Absent means disabled. Explicit orders[] mappings take precedence. */
     autoAdmit: z.object({ enabled: z.boolean(), since: z.string().datetime(), maxPerDay: z.number().int().min(1).max(FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY).optional(),
         /** Also admit system-authored office self-heal orders (fixed template, integrity-checked). Default false. */
-        systemOrders: z.boolean().optional() }).strict().optional(),
+        systemOrders: z.boolean().optional(),
+        /** Historical exception is code-bounded to one CEO-approved order id. */
+        historicalOrderIds: z.array(z.literal(FACTORY_OPERATOR_LEGACY_ORDER_ID)).max(1).optional() }).strict().optional(),
 }).strict().superRefine((config, issue) => {
     if (config.autoAdmit?.maxPerDay !== undefined && config.autoAdmit.maxPerDay > config.maxDraftPullRequestsPerDay) issue.addIssue({ code: "custom", path: ["autoAdmit", "maxPerDay"], message: "FACTORY_AUTO_ADMIT_LIMIT_INVALID" });
+    if (config.checks && config.ui && (config.ui.workflowId !== config.checks.workflowId || config.ui.workflowSha256 !== config.checks.workflowSha256))
+        issue.addIssue({ code: "custom", path: ["ui"], message: "FACTORY_OPERATOR_WORKFLOW_IDENTITY_INVALID" });
+    if (config.orders.length && (!config.checks || !config.ui || !config.archiveHosts.length))
+        issue.addIssue({ code: "custom", path: ["orders"], message: "FACTORY_MAPPED_ORDER_ACTIONS_CONFIGURATION_REQUIRED" });
     // Code-owned denials apply even when configuration tries to widen scope.
     try { validateFactoryWriteRoots(config.writeRoots); } catch { issue.addIssue({ code: "custom", path: ["writeRoots"], message: "FACTORY_WRITE_ROOTS_INVALID" }); return; }
     config.orders.forEach((order, index) => {
@@ -70,6 +78,40 @@ const configSchema = z.object({ owner: z.string().min(1).max(200), projectId: z.
 export type AsistenteOperatorConfig = z.input<typeof configSchema>;
 /** Strict noncredential operator configuration validation; no I/O or admission. */
 export function validateAsistenteOperatorConfig(raw:unknown){return configSchema.parse(structuredClone(raw));}
+/** Private owner-scoped policy for the Docker-only CEO-order lane. The cutoff
+ * is supplied once through deployment configuration so restarts do not expand
+ * the admission window or replay older orders. */
+export function buildDefaultAsistenteOperatorConfig(owner: string, since: string) {
+    return validateAsistenteOperatorConfig({
+        owner, projectId: "asistente", baseBranch: process.env.REPL_ID ? "codex/replit-factory-20261213" : "main",
+        writeRoots: [...FACTORY_DEFAULT_WRITE_ROOTS], maxFilesPerOrder: 6, maxDraftPullRequestsPerDay: 5,
+        allowGitHubResultsAzureHosts: false, archiveHosts: [],
+        reservations: { discover: 10, build: 100, simulate: 1, review: 50 },
+        maxInputTokens: 100000, maxOutputTokens: 16000, orders: [],
+        autoAdmit: { enabled: true, since, maxPerDay: 5, systemOrders: false, historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID] },
+    });
+}
+/** Deployment cutoff can only move forward. Older CEO orders remain excluded
+ * except for the single code-bounded order id approved for recovery. */
+export function applyFactoryOperatorActivationWindow(raw: unknown, env: NodeJS.ProcessEnv = process.env) {
+    const config = validateAsistenteOperatorConfig(raw);
+    if (env.SOFTWARE_FACTORY_ENABLED !== "true") return config;
+    const requestedSince = env.SOFTWARE_FACTORY_AUTOSTART_SINCE?.trim();
+    const requestedAt = requestedSince ? Date.parse(requestedSince) : NaN;
+    if (!Number.isFinite(requestedAt) || !z.string().datetime().safeParse(requestedSince).success) throw Error("FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED");
+    const prior = config.autoAdmit;
+    const priorAt = prior ? Date.parse(prior.since) : requestedAt;
+    const since = new Date(Math.max(requestedAt, priorAt)).toISOString();
+    return validateAsistenteOperatorConfig({
+        ...config,
+        autoAdmit: {
+            ...(prior ?? { enabled: false }),
+            enabled: prior?.enabled ?? false,
+            since,
+            historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID],
+        },
+    });
+}
 /** Draft PRs (or possibly published, unreconciled builds) started or finished
  * in the current UTC day. Uses the bounded store listing and fails closed when
  * the window cannot prove the full day is covered. */
@@ -144,7 +186,9 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     anthropicApiAuthority?: import("./software-factory-model-routes").FactoryAnthropicApiAuthority;
     apiPrice?: FactoryApiPrice;
     download: typeof fetch;
-    readUi: OperatorUiReader;
+    readUi?: OperatorUiReader;
+    /** Test seam for the trusted isolated Docker checks; production uses pinned runners. */
+    dockerChecks?: ReturnType<typeof createAsistenteFactoryDockerChecks>;
     recoveryPrevious?: import('./software-factory-pipeline').FactoryPipelineDependencies['recoveryPrevious'];
     /** Optional office handoff (operator flag). Enqueues one read-only office
      * review per verified draft PR head; no factory provider call. */
@@ -173,7 +217,9 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     creditProviderAvailable?: boolean;
 }) {
     const config = validateAsistenteOperatorConfig(raw), { store, credits, now } = deps;
-    if (config.ui.workflowId !== config.checks.workflowId || config.ui.workflowSha256 !== config.checks.workflowSha256 || new Set(config.orders.map(o => o.id)).size !== config.orders.length || typeof deps.readUi !== "function")
+    if ((config.ui && config.checks && (config.ui.workflowId !== config.checks.workflowId || config.ui.workflowSha256 !== config.checks.workflowSha256)) ||
+        (config.orders.length > 0 && (!config.ui || !config.checks || typeof deps.readUi !== "function")) ||
+        new Set(config.orders.map(o => o.id)).size !== config.orders.length)
         throw Error("FACTORY_OPERATOR_CONFIGURATION_INVALID");
     const owner = config.owner, ownerKey = createHash("sha256").update(owner).digest("hex");
     const client = createFactoryAsistenteGitHubClient({ request: deps.githubRequest, baseBranch: config.baseBranch, writePaths: [], allowDispatch: false });
@@ -181,11 +227,17 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         throw Error("FACTORY_OPERATOR_PROJECT_INVALID"); return p; };
     const orders = async () => { const rows = structuredClone(await deps.readOrders(owner)); if (!Array.isArray(rows) || rows.length > 1000 || new Set(rows.map(o => o.id)).size !== rows.length)
         throw Error("FACTORY_OPERATOR_ORDERS_INVALID"); return rows; };
-    const auto = config.autoAdmit?.enabled ? { since: Date.parse(config.autoAdmit.since), maxPerDay: config.autoAdmit.maxPerDay ?? config.maxDraftPullRequestsPerDay, systemOrders: config.autoAdmit.systemOrders === true } : undefined;
+    const admissionWindow = config.autoAdmit ? {
+        since: Date.parse(config.autoAdmit.since),
+        historicalOrderIds: new Set<string>(config.autoAdmit.historicalOrderIds ?? []),
+    } : undefined;
+    const admittedWithinWindow = (order: CompanyOrder) => !admissionWindow ||
+        Date.parse(order.createdAt) >= admissionWindow.since || admissionWindow.historicalOrderIds.has(order.id);
+    const auto = config.autoAdmit?.enabled ? { maxPerDay: config.autoAdmit.maxPerDay ?? config.maxDraftPullRequestsPerDay, systemOrders: config.autoAdmit.systemOrders === true } : undefined;
     const isMapped = (orderId: string, revision: string) => config.orders.some(m => m.id === orderId && m.revision === revision);
     /** An explicitly mapped id never falls back to automatic admission, even after an edit. */
     /** System self-heal orders need autoAdmit.systemOrders and an exact template match; owner orders are unchanged. */
-    const autoEligible = (order: CompanyOrder) => !!auto && !config.orders.some(m => m.id === order.id) && Date.parse(order.createdAt) >= auto.since &&
+    const autoEligible = (order: CompanyOrder) => !!auto && admittedWithinWindow(order) && !config.orders.some(m => m.id === order.id) &&
         (isSelfHealOrder(order) ? auto.systemOrders && isValidSelfHealOrder(order) : true);
     /** Infrastructure retry index the factory may admit now: only when the API
      * readiness check passes; otherwise the latest admitted attempt (idempotent). */
@@ -197,7 +249,9 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const retries = new Map<string, number>();
     const resolve = async (order: CompanyOrder, retry = 0) => { const p = await project(), input = companyOrderJob(order, p, config.reservations.discover, retry), revision = (input.payload!.companyOrder as {
         revision: string;
-    }).revision; const mapping = config.orders.find(m => m.id === order.id && m.revision === revision); if (mapping)
+    }).revision; const mapping = config.orders.find(m => m.id === order.id && m.revision === revision);
+        if (mapping && !admittedWithinWindow(order)) throw Error("FACTORY_OPERATOR_ORDER_BEFORE_ACTIVATION");
+        if (mapping)
         return { input, revision, mapping }; if (autoEligible(order))
         return { input, revision, mapping: undefined }; throw Error("FACTORY_OPERATOR_ORDER_NOT_MAPPED"); };
     const admissionKey = (inputKey: string) => `factory-admission:${hash([owner, inputKey])}`;
@@ -315,7 +369,10 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             throw Error("FACTORY_OPERATOR_ADMISSION_UNCONFIRMED");
         }
     };
-    const readAcceptance = createRoleAcceptanceArtifactReader({ apiRequest: deps.githubRequest, download: deps.download, archiveHosts: config.archiveHosts, allowGitHubResultsAzureHosts: config.allowGitHubResultsAzureHosts, now: () => now().getTime() });
+    const readAcceptance = config.orders.length ? createRoleAcceptanceArtifactReader({
+        apiRequest: deps.githubRequest, download: deps.download, archiveHosts: config.archiveHosts,
+        allowGitHubResultsAzureHosts: config.allowGitHubResultsAzureHosts, now: () => now().getTime(),
+    }) : undefined;
     const model = { request: deps.modelRequest, apiPrice: deps.apiPrice, model: credits.pricing.model, inputNanoUsdPerToken: credits.pricing.inputNanoUsdPerToken, outputNanoUsdPerToken: credits.pricing.outputNanoUsdPerToken, pricingValidUntil: credits.pricing.validUntil, maxInputTokens: config.maxInputTokens, now };
     const buildModel = model.model === "gpt-6-astra" ? { ...model, reasoningEffort: "low" as const } : model;
     // Provider routes: OpenAI first, then Claude; or Claude alone when the
@@ -327,7 +384,24 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const routesFor = (openAiModel: typeof model): FactoryModelRoute[] | undefined => deps.provider === "anthropic" ? [claudeRoute!]
         : claudeRoute ? [{ provider: "openai", ledger: credits.ledger, model: openAiModel }, claudeRoute] : undefined;
     const draftsToday = async (at: Date, signal?: AbortSignal) => { signal?.throwIfAborted(); return countDraftPullRequestsToday(await store.list(owner), at, ownerKey); };
-    const build = createAsistenteFactoryBuild({ ledger: credits.ledger, githubRequest: deps.githubRequest, model: buildModel, baseBranch: config.baseBranch, writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder, dailyDraftLimit: { maxPerDay: config.maxDraftPullRequestsPerDay, countToday: draftsToday }, checks: config.checks, maxOutputTokens: config.maxOutputTokens, readAcceptance, now, routes: routesFor(buildModel) });
+    const dockerChecks = deps.dockerChecks ?? createAsistenteFactoryDockerChecks({
+        nodeRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_NODE_IMAGE, timeoutMs: 300000 }),
+        browserRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_BROWSER_IMAGE, timeoutMs: 300000, shmSize: "256m" }),
+    });
+    const preflight = async (signal: AbortSignal = AbortSignal.timeout(30000)) => {
+        await project();
+        await orders();
+        await dockerChecks.preflight(signal);
+        signal.throwIfAborted();
+        const ref = (await client.git.getRef({ owner: "robertmanzanillag-jpg", repo: "blackops-reminder", ref: `heads/${config.baseBranch}` })).data;
+        if (ref.ref !== `refs/heads/${config.baseBranch}` || !sha.safeParse(ref.object?.sha).success)
+            throw Error("FACTORY_OPERATOR_GITHUB_PREFLIGHT_FAILED");
+        await dockerChecks.verifyBaseFingerprint({ client, baseSha: ref.object.sha, testPaths: [], signal });
+        const minimumCredit = (config.reservations.build + config.reservations.review) * 10000;
+        assertFactoryCreditReady(await credits.ledger.status(), minimumCredit, credits.pricing.validUntil, now().getTime());
+        signal.throwIfAborted();
+    };
+    const build = createAsistenteFactoryBuild({ ledger: credits.ledger, githubRequest: deps.githubRequest, model: buildModel, baseBranch: config.baseBranch, writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder, dailyDraftLimit: { maxPerDay: config.maxDraftPullRequestsPerDay, countToday: draftsToday }, ...(config.checks ? { checks: config.checks } : {}), dockerChecks, maxOutputTokens: config.maxOutputTokens, readAcceptance, now, routes: routesFor(buildModel) });
     const review = createAsistenteIndependentReview({ ledger: credits.ledger, model, load: createAsistenteReviewSourceLoader(client, { writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder }), now, maxOutputTokens: Math.min(config.maxOutputTokens, 4096), routes: routesFor(model) });
     const selectFiles = createFactoryOrderFileSelector({ ledger: credits.ledger, model, routes: routesFor(model), roots: config.writeRoots, maxFiles: config.maxFilesPerOrder, maxOutputTokens: config.maxOutputTokens,
         listPaths: (baseSha, signal) => listFactorySelectablePaths(client, baseSha, config.writeRoots, signal),
@@ -358,7 +432,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             if (!(await paceAdmits())) { logSchedule(rows, () => "daily_credit_pace"); return []; }
             retries.clear();
             for (const order of rows) { try { const n = await retryIndex(order, jobs); if (n) retries.set(order.id, n); } catch { /* ineligible */ } }
-            const explicit = rows.filter(o => config.orders.some(m => m.id === o.id)).sort(newestFirst);
+            const explicit = rows.filter(o => admittedWithinWindow(o) && config.orders.some(m => m.id === o.id)).sort(newestFirst);
             if (!auto) { logSchedule(rows, o => explicit.includes(o) ? "mapped" : "auto_admit_disabled"); return explicit; }
             let admittedToday: number;
             try { admittedToday = countAutoAdmissionsToday(jobs, at, ownerKey, isMapped); } catch { admittedToday = Number.POSITIVE_INFINITY; }
@@ -373,7 +447,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
                 if (admittedToday < auto.maxPerDay) { automatic.push(order); decided.set(order.id, retries.get(order.id) ? "retry_eligible" : "admissible"); }
                 else decided.set(order.id, "daily_auto_admission_limit");
             }
-            logSchedule(rows, o => explicit.includes(o) ? "mapped" : decided.get(o.id) ?? (Date.parse(o.createdAt) < auto.since ? "before_since"
+            logSchedule(rows, o => explicit.includes(o) ? "mapped" : decided.get(o.id) ?? (!admittedWithinWindow(o) ? "before_since"
                 : isSelfHealOrder(o) && !auto.systemOrders ? "not_system_allowed" : isSelfHealOrder(o) ? "invalid_self_heal" : "not_eligible"));
             return [...explicit, ...automatic]; }, ordering: "as-read", retryFor: order => retries.get(order.id) ?? 0, ledger: credits.ledger, reservationCents: config.reservations.discover, admit: admitWithinCredits });
     // Reconciliation sweep over verified, recorded draft PRs: crash-safe because
@@ -394,10 +468,21 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         if (deps.syncSelfHeal) await deps.syncSelfHeal().catch(() => { deps.log?.("Office self-heal evidence unconfirmed; it will be reconciled on the next sweep."); });
         return schedule(requestOwner);
     };
-    return { owner, store, reservationCents: config.reservations.discover, readMainOrder, admitWithinCredits, reviewSweep,
-        async createFactoryWorkerOptions() { await project(); return createTrustedFactoryProposalWorkerOptions({ owner, store, now, recoveryPrevious:deps.recoveryPrevious, reservations: config.reservations, scheduleCompanyOrders: scheduleWithReviews, stages: { discover, build, review, simulate: async (p, state, context) => { if (!state.candidate || p.id !== config.projectId)
-                    throw Error("FACTORY_OPERATOR_CANDIDATE_REQUIRED"); const tests = state.evidence.filter(e => e.kind === "tests" && e.passed && e.headSha === state.candidate!.headSha && e.baseSha === state.candidate!.baseSha); const urls = tests.flatMap(e => e.artifactIds).filter(id => /^https:\/\/github\.com\/robertmanzanillag-jpg\/blackops-reminder\/actions\/runs\/[1-9][0-9]*$/.test(id)); if (urls.length !== 1)
-                    throw Error("FACTORY_OPERATOR_RUN_UNVERIFIED"); return { costCents: 0, evidence: await deps.readUi({ projectId: p.id, baseSha: state.candidate.baseSha, headSha: state.candidate.headSha, runId: Number(urls[0].split("/").pop()), signal: context.signal }) }; } } }); }
+    return { owner, store, reservationCents: config.reservations.discover, readMainOrder, admitWithinCredits, reviewSweep, preflight,
+        async createFactoryWorkerOptions() { await project(); return createTrustedFactoryProposalWorkerOptions({ owner, store, now, recoveryPrevious:deps.recoveryPrevious, reservations: config.reservations, scheduleCompanyOrders: scheduleWithReviews, stages: { discover, build, review, simulate: async (p, state, context) => {
+            if (!state.candidate || p.id !== config.projectId || p.repo !== ASISTENTE_REPOSITORY) throw Error("FACTORY_OPERATOR_CANDIDATE_REQUIRED");
+            const tests = state.evidence.filter(e => e.kind === "tests" && e.passed && e.warnings.length === 0 &&
+                e.projectId === p.id && e.headSha === state.candidate!.headSha && e.baseSha === state.candidate!.baseSha);
+            if (tests.length !== 1 || !Array.isArray(state.candidate.changedFiles)) throw Error("FACTORY_OPERATOR_DOCKER_EVIDENCE_REQUIRED");
+            const preparedCandidate = readAsistenteDockerCandidateIdentity(tests[0].artifactIds, {
+                repository: p.repo, baseSha: state.candidate.baseSha, headSha: state.candidate.headSha,
+                changedFiles: state.candidate.changedFiles,
+            });
+            return { costCents: 0, evidence: await dockerChecks.simulateCandidate({
+                client, candidate: preparedCandidate, tests: tests[0], projectId: p.id,
+                signal: context.signal, now,
+            }) };
+        } } }); }
     };
 }
 /** Startup OpenAI credit conditions that switch the run to Claude: the credit
@@ -476,10 +561,26 @@ async function privateFile(value: string | undefined, max: number) {
         throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
     return text;
 }
+async function configuredOperatorConfig(env: NodeJS.ProcessEnv) {
+    const inline = env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON?.trim();
+    const filePath = env.SOFTWARE_FACTORY_OPERATOR_CONFIG?.trim();
+    if (inline && Buffer.byteLength(inline) > 65_536) throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
+    const raw = inline || (filePath ? await privateFile(filePath, 65_536) : undefined);
+    if (raw) {
+        try { return applyFactoryOperatorActivationWindow(applyFactoryOperatorEnvOverride(JSON.parse(raw), env), env); }
+        catch (error) { throw Error(errorCode(error) === "FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED" ? "FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED" : "FACTORY_OPERATOR_CONFIGURATION_INVALID"); }
+    }
+    if (env.SOFTWARE_FACTORY_ENABLED !== "true") throw Error("FACTORY_OPERATOR_PRIVATE_PATH_REQUIRED");
+    const owner = env.SOFTWARE_FACTORY_OWNER_ID?.trim() || env.DEFAULT_USER_ID?.trim();
+    const since = env.SOFTWARE_FACTORY_AUTOSTART_SINCE?.trim();
+    if (!owner) throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
+    if (!since || !z.string().datetime().safeParse(since).success) throw Error("FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED");
+    return buildDefaultAsistenteOperatorConfig(owner, since);
+}
 async function installed(store: Store) {
     const env = { ...process.env }, now = () => new Date();
-    const config = validateAsistenteOperatorConfig(applyFactoryOperatorEnvOverride(JSON.parse(await privateFile(env.SOFTWARE_FACTORY_OPERATOR_CONFIG, 65536)), env));
-    if (env.SOFTWARE_FACTORY_OWNER_ID !== config.owner || env.DEFAULT_USER_ID !== config.owner)
+    const config = await configuredOperatorConfig(env);
+    if ((env.SOFTWARE_FACTORY_OWNER_ID && env.SOFTWARE_FACTORY_OWNER_ID !== config.owner) || env.DEFAULT_USER_ID !== config.owner)
         throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
     // Persisted out-of-credit flags shared with the office (read failure = none;
     // each ledger still fails closed on its own).
@@ -497,14 +598,16 @@ async function installed(store: Store) {
     }
     const selected = await resolveFactoryModelCredits({ env, now, cooldowns, requiredMicroUsd: (config.reservations.build + config.reservations.review) * 10000, log: message => console.error(message),
         loadOpenAi: async () => {
-            const credits = await loadSharedCreditRuntime(env, now);
+            const credits = env.REPL_ID && !env.OPENAI_SHARED_CREDIT_CONFIG && env.AGENT_COUNCIL_STORAGE === "postgres"
+                ? await (await import("./shared-openai-credit-runtime")).loadSharedCreditRuntimeForFactoryReport((await import("./software-factory-ceo-report")).factoryCeoReportCreditEnv(env), now)
+                : await loadSharedCreditRuntime(env, now);
             // Monetary gate price: the operator catalog when configured, else the
             // shared-credit pricing (cached input conservatively at the full rate).
             const { configuredFactoryApiPrice, apiEvidenceHash } = await import("./factory-api-invocation");
             const base = { ...credits.pricing, cachedInputNanoUsdPerToken: credits.pricing.inputNanoUsdPerToken };
             const price = env.FACTORY_API_PRICING_CONFIG ? configuredFactoryApiPrice("openai", credits.pricing.model, env.FACTORY_API_PRICING_CONFIG) : { ...base, evidenceSha256: apiEvidenceHash(base) };
             const { createFactoryOpenAiCountTransport, routeFactoryOpenAiRequests } = await import("./software-factory-openai-count");
-            return { credits, apiPrice:price, createRequest: () => routeFactoryOpenAiRequests(createFactoryOpenAiTransport(env.OPENAI_API_KEY || "", fetch, { price }), createFactoryOpenAiCountTransport(env.OPENAI_API_KEY || "")) };
+            return { credits, apiPrice:price, createRequest: () => routeFactoryOpenAiRequests(createFactoryOpenAiTransport(env.SOFTWARE_FACTORY_OPENAI_API_KEY?.trim() || env.OPENAI_API_KEY || "", fetch, { price }), createFactoryOpenAiCountTransport(env.SOFTWARE_FACTORY_OPENAI_API_KEY?.trim() || env.OPENAI_API_KEY || "")) };
         },
         loadAnthropic: async () => {
             const [{ loadAnthropicFactoryRuntime }, { createFactoryAnthropicTransport }] = await Promise.all([import("./software-factory-anthropic-ledger"), import("./software-factory-anthropic")]);
@@ -516,8 +619,7 @@ async function installed(store: Store) {
     const { createCreditPacer, councilPacerHistory } = await import("./credit-pacer-runtime");
     const pacer = createCreditPacer({ readSnapshot: () => credits.ledger.paceSnapshot(), env, now: () => now().getTime(),
         readHistory: councilPacerHistory(async () => { const raw = await (await getCouncilStore()).read(config.owner); return raw ? JSON.parse(raw) : {}; }) });
-    const githubRequest = createAsistenteGitHubTransport(env.SOFTWARE_FACTORY_GITHUB_TOKEN || "");
-    const readUi = createOfficeUiArtifactReader({ apiRequest: githubRequest, download: fetch, archiveHosts: config.archiveHosts, allowGitHubResultsAzureHosts: config.allowGitHubResultsAzureHosts, ...config.ui, now });
+    const githubRequest = env.SOFTWARE_FACTORY_GITHUB_TOKEN || !env.REPL_ID ? createAsistenteGitHubTransport(env.SOFTWARE_FACTORY_GITHUB_TOKEN || "") : await (await import("./software-factory-github-transport")).createReplitAsistenteGitHubTransport();
     let recoveryPool: import('pg').Pool | undefined;
     const recoveryPrevious=async(ownerKey:string,failedId:string,jobId:string)=>{
       if(env.SOFTWARE_FACTORY_STORAGE_BACKEND && env.SOFTWARE_FACTORY_STORAGE_BACKEND!=='postgres')throw Error('FACTORY_RECOVERY_POSTGRES_REQUIRED');
@@ -558,27 +660,39 @@ async function installed(store: Store) {
     }
     // Claude spend also counts against the factory's monthly API authority (same reserve/settle path as OpenAI).
     const anthropicApiAuthority = { store: configuredSoftwareFactoryStore, owner: () => config.owner };
-    return createAsistenteOperatorComposition(config, { store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
+    const dockerChecks = env.SOFTWARE_FACTORY_DOCKER_ORIGIN && env.NODE_ENV === 'production'
+        ? (await import('./software-factory-docker-relay')).replitDockerRelay(env.SOFTWARE_FACTORY_DOCKER_ORIGIN,env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY || '')
+        : undefined;
+    return createAsistenteOperatorComposition(config, { dockerChecks, store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
         ...("apiPrice" in selected && selected.apiPrice ? {apiPrice:selected.apiPrice}:{}),
         ...("fallback" in selected && selected.fallback ? { fallback: selected.fallback } : {}), ...("priorLedgers" in selected ? { priorLedgers: selected.priorLedgers } : {}),
         // Claude admission rows (any month) count as history even when the
         // fallback is off or failed to load; read-only, never creates the row.
-        admissionHistory: selected.provider === "anthropic" ? [] : [async key => (await import("./software-factory-anthropic-ledger")).readAnthropicFactoryReservation(await getCouncilStore(), key)], download: fetch, readUi, recoveryPrevious, enqueueOfficeReview, scoreOfficeCareers, syncSelfHeal, pacer, log: message => console.error(message), now, readOrders: async (owner) => { const raw = await (await getCouncilStore()).read(owner); if (!raw)
+        admissionHistory: selected.provider === "anthropic" ? [] : [async key => (await import("./software-factory-anthropic-ledger")).readAnthropicFactoryReservation(await getCouncilStore(), key)], download: fetch, recoveryPrevious, enqueueOfficeReview, scoreOfficeCareers, syncSelfHeal, pacer, log: message => console.error(message), now, readOrders: async (owner) => { const raw = await (await getCouncilStore()).read(owner); if (!raw)
             throw Error("FACTORY_OPERATOR_COUNCIL_MISSING"); const state = JSON.parse(raw); if (!Array.isArray(state.company?.orders))
             throw Error("FACTORY_OPERATOR_COUNCIL_INVALID"); return state.company.orders; } });
 }
 export async function createFactoryWorkerOptions({ store }: {
     store: Store;
-}) { return (await installed(store)).createFactoryWorkerOptions(); }
+}) {
+    const composition = await installed(store);
+    await composition.preflight();
+    return composition.createFactoryWorkerOptions();
+}
 export async function createFactoryOfficeAdmission({ owner, store }: {
     owner: string;
     store: Store;
 }) { const composition = await installed(store); if (owner !== composition.owner)
-    throw Error("FACTORY_OPERATOR_OWNER_MISMATCH"); return composition; }
+    throw Error("FACTORY_OPERATOR_OWNER_MISMATCH"); await composition.preflight(); return composition; }
 /** Startup validation only: no order admission, provider call or configuration mutation. */
 export async function preflightFactoryOperator({ store }: {
     store: Store;
-}) { const composition = await installed(store); const options = await composition.createFactoryWorkerOptions(); return { owner: composition.owner, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode }; }
+}) {
+    const composition = await installed(store);
+    await composition.preflight();
+    const options = await composition.createFactoryWorkerOptions();
+    return { ownerConfigured: true, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode };
+}
 
 /** Read-only report limits from the existing operator policy. It deliberately
  * does not initialize the code worker, read repository files, or call GitHub. */

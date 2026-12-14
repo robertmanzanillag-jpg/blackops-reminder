@@ -65,6 +65,16 @@ test("admission diagnosis mirrors the admission filters and never exposes order 
   assert.doesNotMatch(JSON.stringify(summary), /búsqueda|order-1/);
   assert.deepEqual(summarizeOwnerOrderAdmission([order], undefined, new Date()).reasons, { passes_code_filters_config_unknown: 1 });
 });
+test("report orders remain outside the code-repair queue, including explicitly assigned report requests", () => {
+  const auto = { enabled: true, since: "2026-11-01T00:00:00Z" };
+  const assignedReport = { ...order, id: "ord-mxltmmpt-yihs", text: "Prepare the CEO report and summarize the open orders", assignees: [{ agentId: "code", status: "en_curso" as const, note: "" }] };
+  const mixed = { ...order, text: "Prepare the CEO report and fix the login error" };
+  assert.equal(classifyCompanyOrderAdmission(assignedReport, auto), "report_only_order");
+  assert.throws(() => companyOrderJob(assignedReport, project, 1), /INELIGIBLE/);
+  assert.equal(classifyCompanyOrderAdmission(mixed, auto), "mixed_report_and_repair_order");
+  assert.throws(() => companyOrderJob(mixed, project, 1), /INELIGIBLE/);
+  assert.doesNotThrow(() => companyOrderJob({ ...order, text: "Fix the Asistente login error" }, project, 1));
+});
 test("discovery request asks for a permanent regression test edit", async () => {
   const discover = createCompanyOrderDiscovery({ readMainOrder: async () => order, resolveHead: async () => "a".repeat(40), inspectOrder: async () => ({ kind: "bug", regressionScenarioId: "s" }) });
   const result = await discover(project, { signal: new AbortController().signal, maxCostCents: 1, source: companyOrderJob(order, project, 1).payload });

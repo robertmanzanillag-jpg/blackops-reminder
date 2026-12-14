@@ -4,6 +4,7 @@ import { officeRuntime, officeTaskSchema, usesOfficeCloudRuntime } from "./offic
 import { probeOfficeClaude } from "./office-claude";
 import { OfficeKongError, probeOfficeKong, loadOfficeKongDirectory, runOfficeKongReadOnly, type OfficeKongAuditResult, type OfficeKongCityDirectoryEntry } from "./office-kong";
 import { buildOfficeKongCollaboration } from "./office-kong-collaboration";
+import { isAllowedRequestOrigin } from "./request-origin";
 
 function owner(req: Request, res: Response): string | null {
   const userId = getAuthenticatedCurrentUserId(req);
@@ -17,11 +18,9 @@ function owner(req: Request, res: Response): string | null {
 
 export function officeSameOrigin(req: Pick<Request, "get" | "protocol">): boolean {
   const origin = req.get("origin");
-  if (!origin || !req.get("content-type")?.startsWith("application/json")) return false;
-  try {
-    const allowed = new URL(process.env.PUBLIC_APP_URL || `${req.protocol}://${req.get("host")}`);
-    return new URL(origin).origin === allowed.origin;
-  } catch { return false; }
+  const contentType = req.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (!origin || contentType !== "application/json") return false;
+  return isAllowedRequestOrigin({ protocol: req.protocol, host: req.get("host") }, origin);
 }
 
 export function registerOfficeRoutes(app: Express, dependencies: {

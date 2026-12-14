@@ -7,7 +7,7 @@ export const FACTORY_PILOT_REPOSITORY = "robertmanzanillag-jpg/software-factory-
 export const FACTORY_ASISTENTE_REPOSITORY = "robertmanzanillag-jpg/blackops-reminder";
 /** Operator-approved Asistente base branches. Draft PRs target exactly the
  * configured one; the client never writes it (only factory/* refs are created). */
-export const FACTORY_ASISTENTE_BASE_BRANCHES = ["main", "codex/office-integrated-repair-20261106", "claude/integration-20261111"] as const;
+export const FACTORY_ASISTENTE_BASE_BRANCHES = ["main", "codex/replit-factory-20261213", "codex/office-integrated-repair-20261106", "claude/integration-20261111"] as const;
 export type FactoryAsistenteBaseBranch = typeof FACTORY_ASISTENTE_BASE_BRANCHES[number];
 const shaPattern = /^[a-f0-9]{40}$/;
 const branchPattern = /^factory\/[a-f0-9]{40}-[a-f0-9]{64}$/;

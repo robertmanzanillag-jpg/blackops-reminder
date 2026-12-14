@@ -828,6 +828,7 @@ export const defaultCeoChatOrders: CeoChatOrders = {
     const { classifyCompanyOrderAdmission } = await import("./software-factory-company");
     // Code-level filters only (auto-admit config lives with the factory, not the web).
     const factory = classifyCompanyOrderAdmission(order, { enabled: true, since: "1970-01-01T00:00:00.000Z" }) === "eligible";
+    if (factory) (await import("./software-factory-loop")).notifyFactoryOrderSaved();
     return { orderId: order.id, assignees: order.assignees.map((assignee) => AGENT_NAMES[assignee.agentId] || assignee.agentId), factory };
   },
 };

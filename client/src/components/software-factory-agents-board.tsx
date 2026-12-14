@@ -13,6 +13,44 @@ const BADGE: Record<FactoryAgentRow["state"], [string, string]> = {
   en_espera: ["En espera", "bg-slate-400/10 text-slate-300 border-slate-400/20"],
   bloqueado: ["Bloqueado", "bg-rose-500/15 text-rose-300 border-rose-400/30"],
 };
+const OPERATOR_STATE: Record<NonNullable<FactoryAgentsView["operator"]>["state"], string> = {
+  disabled: "Desactivado", starting: "Comprobando", ready: "Listo", blocked: "Bloqueado",
+};
+const OPERATOR_REASON: Record<string, string> = {
+  FACTORY_OPERATOR_AUTOSTART_DISABLED: "El arranque automático no está habilitado.",
+  FACTORY_OPERATOR_PRODUCTION_ONLY: "El operador solo arranca en producción.",
+  FACTORY_OPERATOR_PREFLIGHT_RUNNING: "Comprobando Docker, credenciales, créditos y repositorio antes de admitir órdenes.",
+  FACTORY_OPERATOR_READY: "Preflight aprobado; admite solo órdenes permitidas.",
+  FACTORY_OPERATOR_WORKER_STOPPED: "El operador se detuvo.",
+  FACTORY_OPERATOR_REQUIRES_RECONCILIATION: "Se requiere reconciliar el estado antes de continuar.",
+  FACTORY_OPERATOR_PRIVATE_PATH_REQUIRED: "Falta la configuración privada del operador.",
+  FACTORY_OPERATOR_PRIVATE_PATH_INVALID: "La ruta de configuración privada no es válida.",
+  FACTORY_OPERATOR_PRIVATE_FILE_INVALID: "El archivo privado no es válido.",
+  FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED: "Falta la fecha de activación.",
+  FACTORY_OPERATOR_OWNER_MISMATCH: "La configuración no coincide con el dueño.",
+  FACTORY_OPERATOR_PROJECT_INVALID: "El proyecto registrado no coincide.",
+  FACTORY_OPERATOR_COUNCIL_MISSING: "No se pudo leer el registro de órdenes del dueño.",
+  FACTORY_OPERATOR_COUNCIL_INVALID: "El registro de órdenes del dueño no tiene el formato esperado.",
+  FACTORY_OPERATOR_GITHUB_PREFLIGHT_FAILED: "No se pudo verificar el acceso de solo lectura a GitHub.",
+  FACTORY_GITHUB_CREDENTIAL_REQUIRED: "Falta la credencial autorizada de GitHub.",
+  FACTORY_GITHUB_CONNECTOR_REQUIRED: "Falta la conexión autorizada de GitHub.",
+  FACTORY_GITHUB_TRANSPORT_UNCONFIRMED: "No se pudo confirmar el acceso de solo lectura a GitHub.",
+  FACTORY_OPENAI_CREDENTIAL_REQUIRED: "Falta la credencial autorizada del proveedor de IA.",
+  FACTORY_ANTHROPIC_CREDENTIAL_REQUIRED: "Falta la credencial autorizada del proveedor de respaldo.",
+  LEDGER_NOT_FOUND: "No se encontró el ledger de crédito compartido; el operador no admite órdenes.",
+  ISOLATED_DEPENDENCIES_OR_TEMP_MOUNT_UNAVAILABLE: "Faltan dependencias o el montaje temporal de Docker.",
+  ISOLATED_RUNNER_UNAVAILABLE: "Docker no está disponible.",
+  ISOLATED_IMAGE_UNAVAILABLE: "Falta una imagen Docker requerida.",
+  FACTORY_OPERATOR_CREDIT_UNAVAILABLE: "No se pudo verificar el crédito compartido.",
+  FACTORY_OPERATOR_CREDIT_UNCERTAIN: "Hay una ejecución de crédito sin confirmar.",
+  FACTORY_OPERATOR_CREDIT_EXPIRED: "El crédito compartido venció.",
+  FACTORY_OPERATOR_CREDIT_OVERRUN: "El crédito disponible no cubre los límites actuales.",
+  FACTORY_OPERATOR_CREDIT_INSUFFICIENT: "No hay crédito suficiente para iniciar.",
+  FACTORY_OPERATOR_PRICING_EXPIRED: "La evidencia de precios venció.",
+  FACTORY_ALL_PROVIDERS_CREDIT_EXHAUSTED: "No hay crédito disponible en los proveedores habilitados.",
+  FACTORY_ANTHROPIC_FALLBACK_UNAVAILABLE: "No se pudo verificar el proveedor de respaldo.",
+  FACTORY_OPERATOR_PREFLIGHT_FAILED: "El preflight no se pudo confirmar.",
+};
 const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"]];
 
 function AgentCard({ row }: { row: FactoryAgentRow }) {
@@ -42,6 +80,12 @@ export function SoftwareFactoryAgentsBoard() {
     </div>
     <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
       <div className="rounded border border-white/10 p-2"><dt className="text-muted-foreground">Fábrica</dt><dd className="font-medium">{d.paused ? "Pausada" : "Activa"}</dd></div>
+      {d.operator && <div className="col-span-2 rounded border border-white/10 p-2" data-testid="factory-operator-status" data-state={d.operator.state}>
+        <dt className="text-muted-foreground">Operador Asistente</dt>
+        <dd className="font-medium">{OPERATOR_STATE[d.operator.state]}</dd>
+        <dd>{OPERATOR_REASON[d.operator.code] ?? "El operador está bloqueado por una comprobación no reconocida."}</dd>
+        <dd className="text-muted-foreground">Última comprobación: {when(d.operator.checkedAt)}</dd>
+      </div>}
       <div className="rounded border border-white/10 p-2"><dt className="text-muted-foreground">API</dt><dd className="font-medium">{d.api.text}</dd></div>
       {d.provider && <div className="col-span-2 rounded border border-white/10 p-2" data-testid="factory-ai-provider" data-provider={d.provider.active ?? "none"}><dt className="text-muted-foreground">Proveedor IA</dt>
         <dd className="font-medium">{!d.provider.readable ? "No se pudo leer el estado de crédito." : d.provider.active === "anthropic" ? "Claude (Anthropic)" : d.provider.active === "openai" ? "OpenAI" : "Ninguno disponible"}</dd>

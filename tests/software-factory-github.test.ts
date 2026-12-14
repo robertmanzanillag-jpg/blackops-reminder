@@ -81,6 +81,22 @@ test("explicit subset validates complete metadata but never fetches unrelated bl
  for(const paths of [[],[".env"],["src/index.ts","src/index.ts"],["../escape"]])assert.throws(()=>createGitHubFactorySourceExporter({client:f.client,repositories:["owner/app"],sourcePaths:paths}),/SOURCE_PATHS_INVALID/);
 });
 
+test("trusted source filter skips oversized unrelated blobs but does not hide symlinks",async t=>{
+ const f=fixture(),dir=await workspace(t);
+ f.tree.tree.push({path:"archive.zip",type:"blob",mode:"100644",sha:"d".repeat(40),size:4*1024*1024+1});
+ f.tree.tree.push({path:"media",type:"blob",mode:"100644",sha:"e".repeat(40),size:60*1024*1024});
+ const exporter=createGitHubFactorySourceExporter({client:f.client,repositories:["owner/app"],sourcePathFilter:file=>file==="src/index.ts"});
+ await exporter("owner/app",commitSha,dir);
+ assert.deepEqual(f.calls.filter(([kind])=>kind==="blob").map(([,input]:any)=>input.file_sha),[blobSha(f.content)]);
+ assert.deepEqual(await readdir(dir),["src"]);
+
+ const linked=fixture(),linkedDir=await workspace(t);
+ linked.tree.tree.push({path:"unrelated-link",type:"blob",mode:"120000",sha:"f".repeat(40),size:1});
+ const filtered=createGitHubFactorySourceExporter({client:linked.client,repositories:["owner/app"],sourcePathFilter:file=>file==="src/index.ts"});
+ await assert.rejects(filtered("owner/app",commitSha,linkedDir),/SPECIAL_FILE/);
+ assert.equal(linked.calls.some(([kind])=>kind==="blob"),false);
+ });
+
 test("subset does not hide unsafe unrelated metadata and cancellation stops before blob writes",async t=>{
  const f=fixture();f.tree.tree.push({path:"missing-parent/ordinary.ts",type:"blob",mode:"100644",sha:"d".repeat(40),size:1});await assert.rejects(createGitHubFactorySourceExporter({client:f.client,repositories:["owner/app"],sourcePaths:["src/index.ts"]})("owner/app",commitSha,await workspace(t)),/TREE_PARENT/);assert.equal(f.calls.some(([kind])=>kind==="blob"),false);
  const a=fixture(),abort=new AbortController(),getTree=a.client.rest.git.getTree;a.client.rest.git.getTree=async input=>{const result=await getTree(input);abort.abort();return result;};const dir=await workspace(t);
