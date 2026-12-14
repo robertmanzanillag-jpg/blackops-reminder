@@ -30,6 +30,7 @@ function createModelRequest(options: { failAfterDispatch?: boolean } = {}) {
     dispatches++;
     if (options.failAfterDispatch) throw new Error("synthetic transport loss after request submission");
     return json({
+      id: "resp_ceo_report_fixture_20261213",
       object: "response",
       model: MODEL,
       status: "completed",
@@ -185,6 +186,7 @@ test("success persists the report and verifies its exact shared-credit receipt b
   assert.equal(result.orderClosed, true);
   assert.equal(result.report?.text, "Informe sintético validado.");
   assert.equal(result.report?.receipt.status, "settled");
+  assert.equal(result.report?.receipt.responseId, "resp_ceo_report_fixture_20261213");
   assert.equal(result.report?.receipt.actualMicroUsd, 10_000);
   assert.equal(result.report?.receipt.costCents, 1);
   assert.equal((await h.ledger.status()).spentMicroUsd, 10_000);

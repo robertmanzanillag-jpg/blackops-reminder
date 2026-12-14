@@ -17,6 +17,7 @@ export interface FactoryCeoReportReceipt {
   accountScope: string;
   grantId: string;
   grantVerificationEvidenceId: string;
+  responseId: string;
   requestSha256: string;
   settlementEvidenceId: string;
   reservedMicroUsd: number;
@@ -46,6 +47,7 @@ const decode = (row: Record<string, unknown>): FactoryJob => ({ ...inputSchema.p
 const reportReceiptSchema = z.object({
   provider:z.literal("openai"),model:z.string().min(1).max(200),accountScope:z.string().min(1).max(200),
   grantId:z.string().min(1).max(200),grantVerificationEvidenceId:z.string().min(1).max(200),
+  responseId:z.string().min(1).max(300).refine(value=>value.trim()===value),
   requestSha256:z.string().regex(/^[a-f0-9]{64}$/),settlementEvidenceId:z.string().min(1).max(200),
   reservedMicroUsd:z.number().int().positive().safe(),actualMicroUsd:z.number().int().nonnegative().safe(),
   settledAt:z.string().datetime(),inputTokens:z.number().int().nonnegative().safe(),outputTokens:z.number().int().nonnegative().safe(),

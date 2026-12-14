@@ -24,7 +24,7 @@ test("dated snapshot of the configured alias is accepted; other models are not",
  assert.equal(factoryResponseModelMatches("x-2026-01-01","x-2026-01-01-2026-02-02"),false);
 });
 test("documented reasoning-model body with dated snapshot completes and prices reasoning as output",async()=>{
- assert.deepEqual(await run(documented()),{status:"completed",text:"diff --git a/x b/x\n",costCents:1,inputTokens:100,outputTokens:20});
+  assert.deepEqual(await run(documented()),{status:"completed",text:"diff --git a/x b/x\n",costCents:1,inputTokens:100,outputTokens:20,responseId:"resp_686eef60d3e081a29283bdcbc4322fd90e34c516d176ff86"});
 });
 test("incomplete max_output_tokens is a known failure with cost, not unconfirmed",async()=>{
  const out=await run(documented({status:"incomplete",incomplete_details:{reason:"max_output_tokens"}}));

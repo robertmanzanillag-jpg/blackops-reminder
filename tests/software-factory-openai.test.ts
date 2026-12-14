@@ -7,11 +7,11 @@ const config={model,apiPrice,inputNanoUsdPerToken:1000,outputNanoUsdPerToken:400
 const input=()=>({instructions:"Review synthetic code",text:"fixture",maxOutputTokens:100,maxCostCents:1,signal:new AbortController().signal});
 const json=(value:unknown)=>new Response(JSON.stringify(value));
 const count=()=>json({object:"response.input_tokens",input_tokens:100});
-const result=()=>({object:"response",model,status:"completed",error:null,incomplete_details:null,usage:{input_tokens:100,output_tokens:20,total_tokens:120,input_tokens_details:{cached_tokens:0,cache_write_tokens:0}},output:[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:"verified text"}]}]});
+const result=()=>({id:"resp_fixture",object:"response",model,status:"completed",error:null,incomplete_details:null,usage:{input_tokens:100,output_tokens:20,total_tokens:120,input_tokens_details:{cached_tokens:0,cache_write_tokens:0}},output:[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:"verified text"}]}]});
 test("counts identical prompt before bounded stateless generation and rounds cost upward",async()=>{
  const calls:{url:string;body:any}[]=[];
  const generate=createOpenAiFactoryTextProvider({...config,request:async(url,init)=>{assert.equal(init.redirect,"error");calls.push({url,body:JSON.parse(String(init.body))});return calls.length===1?count():json(result());}});
- assert.deepEqual(await generate(input()),{status:"completed",text:"verified text",costCents:1,inputTokens:100,outputTokens:20});
+  assert.deepEqual(await generate(input()),{status:"completed",text:"verified text",costCents:1,inputTokens:100,outputTokens:20,responseId:"resp_fixture"});
  assert.deepEqual(calls.map(c=>c.url),["https://api.openai.com/v1/responses/input_tokens","https://api.openai.com/v1/responses"]);
  assert.deepEqual(calls[0].body,{model,instructions:"Review synthetic code",input:"fixture"});
  assert.deepEqual(calls[1].body,{...calls[0].body,max_output_tokens:100,store:false,tools:[],stream:false,service_tier:"default"});
@@ -109,5 +109,5 @@ test("documented Responses body with unsplit cache writes and reasoning tokens s
  let calls=0;const generate=createOpenAiFactoryTextProvider({...config,maxInputTokens:10000,request:async()=>++calls===1?count():json(body)});
  const outcome=await generate({...input(),maxCostCents:5});
  // 100*2000 (12h write) + 20*4000 = 280000 nano = 280 micro -> 1 cent (rounded up); 30m rate would be lower.
- assert.deepEqual(outcome,{status:"completed",text:"verified text",costCents:1,inputTokens:100,outputTokens:20});
+  assert.deepEqual(outcome,{status:"completed",text:"verified text",costCents:1,inputTokens:100,outputTokens:20,responseId:"resp_fixture"});
 });

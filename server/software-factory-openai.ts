@@ -5,7 +5,7 @@ import {readOpenAiCacheUsage,validateTextOutputTokenDetails,factoryResponseModel
  * and perform zero retries. Caller must durably reserve maxCostCents first and
  * retain that reservation on unknown; credits never discount ledger charges. */
 export type FactoryTextResult =
- | {status:"completed";text:string;costCents:number;inputTokens:number;outputTokens:number}
+ | {status:"completed";text:string;costCents:number;inputTokens:number;outputTokens:number;responseId?:string}
  | {status:"blocked"|"failed"|"unknown";reason:string;costCents:number;
     /** Pre-dispatch only: the code-owned refusal behind a generic hold
      * (e.g. FACTORY_API_RECONCILIATION_REQUIRED). Never exception text. */
@@ -88,6 +88,7 @@ export function createOpenAiFactoryTextProvider(config:{
    const response=await post("",{...prompt,max_output_tokens:input.maxOutputTokens,store:false,tools:[],stream:false,service_tier:"default"},byteLimit);
    received=response;
    const usage=response?.usage;
+    if(typeof response?.id!=="string"||!response.id.trim()||response.id.length>300)throw Error("RESPONSE_ID_INVALID");
    if(response?.service_tier!==undefined&&response.service_tier!=="default")throw Error("SERVICE_TIER_UNPRICED");
    if(response?.object!=="response"||!usage||!nonnegative(usage.input_tokens)||!nonnegative(usage.output_tokens)||!nonnegative(usage.total_tokens)||usage.total_tokens!==usage.input_tokens+usage.output_tokens)throw Error("USAGE_INVALID");
    // Responses may echo a dated snapshot of the pinned alias (gpt-6.1-sol-2026-09-29).
@@ -113,7 +114,7 @@ export function createOpenAiFactoryTextProvider(config:{
     }
    }
    if(!text.trim())return {status:"failed",reason:"FACTORY_OPENAI_EMPTY_TEXT",costCents};
-   return {status:"completed",text,costCents,inputTokens:usage.input_tokens,outputTokens:usage.output_tokens};
+    return {status:"completed",text,costCents,inputTokens:usage.input_tokens,outputTokens:usage.output_tokens,responseId:response.id};
   }catch(error){
    // The monetary gate refused before dispatching anything to OpenAI (budget,
    // pricing, parent fence, reconciliation): nothing executed or billed.

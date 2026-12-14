@@ -43,7 +43,7 @@ type ReportPolicy = { reservationCents: number; maxInputTokens: number; maxOutpu
 type ReceiptIdentity = { accountScope: string; grantId: string; grantVerificationEvidenceId: string };
 
 export type CeoReportPublicReceipt = Pick<FactoryCeoReportReceipt,
-  "provider" | "model" | "requestSha256" | "settlementEvidenceId" | "reservedMicroUsd" |
+  "provider" | "model" | "responseId" | "requestSha256" | "settlementEvidenceId" | "reservedMicroUsd" |
   "actualMicroUsd" | "settledAt" | "inputTokens" | "outputTokens" | "costCents"> & { status: "settled" };
 export type CeoReportResponse = {
   orderId: string;
@@ -117,6 +117,7 @@ function publicReceipt(receipt: FactoryCeoReportReceipt): CeoReportPublicReceipt
     status: "settled",
     provider: receipt.provider,
     model: receipt.model,
+    responseId: receipt.responseId,
     requestSha256: receipt.requestSha256,
     settlementEvidenceId: receipt.settlementEvidenceId,
     reservedMicroUsd: receipt.reservedMicroUsd,
@@ -374,6 +375,9 @@ export function createSoftwareFactoryCeoReportProcessor(options: {
           await store.complete(claimed, outcome);
           return responseForStatus((await store.getByKey(owner, CEO_REPORT_JOB_KEY)) ?? claimed);
         }
+        if (typeof call.result.responseId !== "string" || !call.result.responseId.trim() || call.result.responseId.length > 300) {
+          throw Error("FACTORY_CEO_REPORT_RESPONSE_ID_INVALID");
+        }
         const row = await runtime.ledger.settledReceipt(creditKey);
         if (row.consumer !== "factory" || row.requestSha256 !== call.requestSha256 ||
           row.reservedMicroUsd !== claimed.reservedCents * 10_000 ||
@@ -386,6 +390,7 @@ export function createSoftwareFactoryCeoReportProcessor(options: {
           accountScope: runtime.grant.accountScope,
           grantId: runtime.grant.id,
           grantVerificationEvidenceId: runtime.grant.verificationEvidenceId,
+          responseId: call.result.responseId,
           requestSha256: call.requestSha256,
           settlementEvidenceId: row.settlementEvidenceId!,
           reservedMicroUsd: row.reservedMicroUsd,

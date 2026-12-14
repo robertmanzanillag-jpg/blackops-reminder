@@ -42,7 +42,7 @@ type CeoReportState = {
   reasonCode?: string;
   orderClosed?: boolean;
   report?: { text: string; model: string; responseSha256: string; receiptSha256: string; receipt: {
-    provider: string; requestSha256: string; settlementEvidenceId: string;
+    provider: string; responseId: string; requestSha256: string; settlementEvidenceId: string;
     reservedMicroUsd: number; actualMicroUsd: number; settledAt: string;
     inputTokens: number; outputTokens: number; costCents: number;
   } };
@@ -77,6 +77,7 @@ function CeoReportSection({ enabled }: { enabled: boolean }) {
         <p>{state.orderClosed ? "Orden cerrada con recibo verificado." : "Informe verificado; no se pudo confirmar el cierre de la orden."}</p>
         <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
           <div><dt className="text-muted-foreground">Proveedor · modelo</dt><dd>{state.report.receipt.provider} · {state.report.model}</dd></div>
+          <div className="col-span-2 sm:col-span-3"><dt className="text-muted-foreground">ID de respuesta OpenAI</dt><dd className="break-all">{state.report.receipt.responseId}</dd></div>
           <div><dt className="text-muted-foreground">Coste liquidado</dt><dd>{money(state.report.receipt.costCents)}</dd></div>
           <div><dt className="text-muted-foreground">Reserva · cargo exacto</dt><dd>{exactUsd(state.report.receipt.reservedMicroUsd)} · {exactUsd(state.report.receipt.actualMicroUsd)}</dd></div>
           <div><dt className="text-muted-foreground">Tokens</dt><dd>{state.report.receipt.inputTokens} entrada · {state.report.receipt.outputTokens} salida</dd></div>
