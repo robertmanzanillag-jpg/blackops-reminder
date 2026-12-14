@@ -38,6 +38,7 @@ import type { CreditPacer } from "./credit-pacer-runtime";
 import { blackopsApplicationName } from "./agent-council-store";
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const sha = z.string().regex(/^[a-f0-9]{40}$/), digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const FACTORY_OPERATOR_LEGACY_ORDER_ID = "ord-mxmmyqqm-rrpq";
 /** Exact-source edits may carry up to 64 KiB of before+after text (~16k tokens);
  * 8192 truncated real builds (PROVIDER_OUTPUT_LIMIT). Cost stays bounded by reservations. */
 export const FACTORY_MAX_OUTPUT_TOKENS = 32000;
@@ -56,7 +57,9 @@ const configSchema = z.object({ owner: z.string().min(1).max(200), projectId: z.
      * Absent means disabled. Explicit orders[] mappings take precedence. */
     autoAdmit: z.object({ enabled: z.boolean(), since: z.string().datetime(), maxPerDay: z.number().int().min(1).max(FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY).optional(),
         /** Also admit system-authored office self-heal orders (fixed template, integrity-checked). Default false. */
-        systemOrders: z.boolean().optional() }).strict().optional(),
+        systemOrders: z.boolean().optional(),
+        /** Historical exception is code-bounded to one CEO-approved order id. */
+        historicalOrderIds: z.array(z.literal(FACTORY_OPERATOR_LEGACY_ORDER_ID)).max(1).optional() }).strict().optional(),
 }).strict().superRefine((config, issue) => {
     if (config.autoAdmit?.maxPerDay !== undefined && config.autoAdmit.maxPerDay > config.maxDraftPullRequestsPerDay) issue.addIssue({ code: "custom", path: ["autoAdmit", "maxPerDay"], message: "FACTORY_AUTO_ADMIT_LIMIT_INVALID" });
     if (config.checks && config.ui && (config.ui.workflowId !== config.checks.workflowId || config.ui.workflowSha256 !== config.checks.workflowSha256))
@@ -85,7 +88,7 @@ export function buildDefaultAsistenteOperatorConfig(owner: string, since: string
         allowGitHubResultsAzureHosts: false, archiveHosts: [],
         reservations: { discover: 10, build: 100, simulate: 1, review: 50 },
         maxInputTokens: 100000, maxOutputTokens: 16000, orders: [],
-        autoAdmit: { enabled: true, since, maxPerDay: 5, systemOrders: false },
+        autoAdmit: { enabled: true, since, maxPerDay: 5, systemOrders: false, historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID] },
     });
 }
 /** Draft PRs (or possibly published, unreconciled builds) started or finished
@@ -203,11 +206,17 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         throw Error("FACTORY_OPERATOR_PROJECT_INVALID"); return p; };
     const orders = async () => { const rows = structuredClone(await deps.readOrders(owner)); if (!Array.isArray(rows) || rows.length > 1000 || new Set(rows.map(o => o.id)).size !== rows.length)
         throw Error("FACTORY_OPERATOR_ORDERS_INVALID"); return rows; };
-    const auto = config.autoAdmit?.enabled ? { since: Date.parse(config.autoAdmit.since), maxPerDay: config.autoAdmit.maxPerDay ?? config.maxDraftPullRequestsPerDay, systemOrders: config.autoAdmit.systemOrders === true } : undefined;
+    const admissionWindow = config.autoAdmit ? {
+        since: Date.parse(config.autoAdmit.since),
+        historicalOrderIds: new Set(config.autoAdmit.historicalOrderIds ?? []),
+    } : undefined;
+    const admittedWithinWindow = (order: CompanyOrder) => !admissionWindow ||
+        Date.parse(order.createdAt) >= admissionWindow.since || admissionWindow.historicalOrderIds.has(order.id);
+    const auto = config.autoAdmit?.enabled ? { maxPerDay: config.autoAdmit.maxPerDay ?? config.maxDraftPullRequestsPerDay, systemOrders: config.autoAdmit.systemOrders === true } : undefined;
     const isMapped = (orderId: string, revision: string) => config.orders.some(m => m.id === orderId && m.revision === revision);
     /** An explicitly mapped id never falls back to automatic admission, even after an edit. */
     /** System self-heal orders need autoAdmit.systemOrders and an exact template match; owner orders are unchanged. */
-    const autoEligible = (order: CompanyOrder) => !!auto && !config.orders.some(m => m.id === order.id) && Date.parse(order.createdAt) >= auto.since &&
+    const autoEligible = (order: CompanyOrder) => !!auto && admittedWithinWindow(order) && !config.orders.some(m => m.id === order.id) &&
         (isSelfHealOrder(order) ? auto.systemOrders && isValidSelfHealOrder(order) : true);
     /** Infrastructure retry index the factory may admit now: only when the API
      * readiness check passes; otherwise the latest admitted attempt (idempotent). */
@@ -219,7 +228,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const retries = new Map<string, number>();
     const resolve = async (order: CompanyOrder, retry = 0) => { const p = await project(), input = companyOrderJob(order, p, config.reservations.discover, retry), revision = (input.payload!.companyOrder as {
         revision: string;
-    }).revision; const mapping = config.orders.find(m => m.id === order.id && m.revision === revision); if (mapping)
+    }).revision; if (!admittedWithinWindow(order)) throw Error("FACTORY_OPERATOR_ORDER_BEFORE_ACTIVATION");
+        const mapping = config.orders.find(m => m.id === order.id && m.revision === revision); if (mapping)
         return { input, revision, mapping }; if (autoEligible(order))
         return { input, revision, mapping: undefined }; throw Error("FACTORY_OPERATOR_ORDER_NOT_MAPPED"); };
     const admissionKey = (inputKey: string) => `factory-admission:${hash([owner, inputKey])}`;
@@ -398,7 +408,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             if (!(await paceAdmits())) { logSchedule(rows, () => "daily_credit_pace"); return []; }
             retries.clear();
             for (const order of rows) { try { const n = await retryIndex(order, jobs); if (n) retries.set(order.id, n); } catch { /* ineligible */ } }
-            const explicit = rows.filter(o => config.orders.some(m => m.id === o.id)).sort(newestFirst);
+            const explicit = rows.filter(o => admittedWithinWindow(o) && config.orders.some(m => m.id === o.id)).sort(newestFirst);
             if (!auto) { logSchedule(rows, o => explicit.includes(o) ? "mapped" : "auto_admit_disabled"); return explicit; }
             let admittedToday: number;
             try { admittedToday = countAutoAdmissionsToday(jobs, at, ownerKey, isMapped); } catch { admittedToday = Number.POSITIVE_INFINITY; }
@@ -413,7 +423,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
                 if (admittedToday < auto.maxPerDay) { automatic.push(order); decided.set(order.id, retries.get(order.id) ? "retry_eligible" : "admissible"); }
                 else decided.set(order.id, "daily_auto_admission_limit");
             }
-            logSchedule(rows, o => explicit.includes(o) ? "mapped" : decided.get(o.id) ?? (Date.parse(o.createdAt) < auto.since ? "before_since"
+            logSchedule(rows, o => explicit.includes(o) ? "mapped" : decided.get(o.id) ?? (!admittedWithinWindow(o) ? "before_since"
                 : isSelfHealOrder(o) && !auto.systemOrders ? "not_system_allowed" : isSelfHealOrder(o) ? "invalid_self_heal" : "not_eligible"));
             return [...explicit, ...automatic]; }, ordering: "as-read", retryFor: order => retries.get(order.id) ?? 0, ledger: credits.ledger, reservationCents: config.reservations.discover, admit: admitWithinCredits });
     // Reconciliation sweep over verified, recorded draft PRs: crash-safe because
