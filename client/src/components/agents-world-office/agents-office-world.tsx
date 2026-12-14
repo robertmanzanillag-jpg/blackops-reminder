@@ -45,7 +45,7 @@ export const SOURCE_NAME: Record<string, string> = {
   legal: "Reportes legales", automations: "Automatizaciones", "skills-scout": "Releases de GitHub", "agent-factory": "Consejo de agentes",
   mechanic: "Consejo de agentes", "blackroom-videos": "Publicador Black Room", news: "Noticias locales", "kong-videos": "Publicador externo KONG (Codex)", "kong-metrics": "Metricool (lectura) · registro por UUID",
   "news:miami-news": "Noticias locales", "news:ny-news": "Noticias locales",
-  ...Object.fromEntries(FACTORY_AGENTS.map((agent) => [agent.id, "Fabrica de software (GitHub Actions)"])),
+  ...Object.fromEntries(FACTORY_AGENTS.map((agent) => [agent.id, "Fábrica de software"])),
 };
 
 const STATE_TEXT: Record<AgentLiveState, string> = {
