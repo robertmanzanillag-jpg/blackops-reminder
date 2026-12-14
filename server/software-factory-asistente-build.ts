@@ -96,7 +96,24 @@ export function createAsistenteFactoryBuild(options: {
         const [owner,repo]=repository.split("/");
          const ref=await client.git.getRef({owner,repo,ref:`heads/${options.baseBranch}`});
          if(ref.data.ref!==`refs/heads/${options.baseBranch}` || ref.data.object.sha!==baseSha)return {allowed:false};
-        if (usesDockerChecks) { await options.dockerChecks!.preflight(context.signal); return { allowed: true }; }
+        if (usesDockerChecks) {
+          try {
+            await options.dockerChecks!.verifyBaseFingerprint({
+              client,
+              baseSha,
+              testPaths: paths.filter(isFactoryTestPath),
+              signal: context.signal,
+            });
+          } catch (error) {
+            context.signal.throwIfAborted();
+            const reason = error instanceof Error && error.message === "FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH"
+              ? "FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH"
+              : "FACTORY_DOCKER_BASE_FINGERPRINT_UNVERIFIED";
+            return { allowed: false, reason };
+          }
+          await options.dockerChecks!.preflight(context.signal);
+          return { allowed: true };
+        }
          if (!actionsChecks) return { allowed: false };
          return {allowed:await actionsChecks.preflight(project.repo,baseSha,context.signal)};
       },verifyCandidate: usesDockerChecks ? async (project,candidate,checkContext):Promise<FactoryRemoteCheckResult> => {

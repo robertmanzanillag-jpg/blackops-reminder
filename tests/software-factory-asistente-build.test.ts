@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createAsistenteFactoryBuild } from "../server/software-factory-asistente-build";
+import { COMPANY_ORDER_CHECKS_ID } from "../server/software-factory-company-auto";
 import { createSharedOpenAiCreditLedger, type SharedCreditState } from "../server/shared-openai-credit-ledger";
 import type { FactoryProject } from "../server/software-factory";
 import type { FactoryPipelineState } from "../server/software-factory-pipeline";
@@ -78,11 +79,11 @@ function scopedFixture(){
  const repo="robertmanzanillag-jpg/blackops-reminder",base="a".repeat(40),tree="b".repeat(40),workflow="trusted",workflowPath=".github/workflows/factory-candidate-checks.yml";
  const hash=(s:string)=>createHash("sha1").update(`blob ${Buffer.byteLength(s)}\0`).update(s).digest("hex");
  const files:Record<string,string>={"server/agent-search.ts":"export const a=1;\n","server/other.ts":"export const b=2;\n","tests/agent-search.test.ts":"test;\n"};
- const fetched:string[]=[];let credit=0,model=0,github=0;
+  const fetched:string[]=[];let credit=0,model=0,github=0,mutations=0;
  const make=(extra:Record<string,unknown>={})=>createAsistenteFactoryBuild({ledger:{reserve:async()=>{credit++;throw Error("CREDIT_STOP");},status:async()=>{credit++;throw Error("CREDIT_STOP");}} as any,baseBranch:"main",maxFilesPerOrder:6,maxOutputTokens:100,now:()=>new Date("2026-11-07T10:00:00Z"),
   checks:{workflowId:1,workflowPath,workflowSha256:createHash("sha256").update(workflow).digest("hex"),jobName:"checks",testStep:"test",buildStep:"build",browserStep:"browser"},
   model:{apiPrice:{model:"fixture-model-2026-01-01",inputNanoUsdPerToken:1,outputNanoUsdPerToken:1,cachedInputNanoUsdPerToken:0,cacheWrite30mNanoUsdPerToken:1,cacheWrite12hNanoUsdPerToken:1, maxInputTokens:1_049_600,validUntil:"2026-11-20T00:00:00Z",evidenceSha256:"a".repeat(64)},model:"fixture-model-2026-01-01",inputNanoUsdPerToken:1,outputNanoUsdPerToken:1,maxInputTokens:1000,pricingValidUntil:"2026-11-20T00:00:00Z",now:()=>new Date("2026-11-07T10:00:00Z"),request:async()=>{model++;throw Error("NOT_EXPECTED");}},
-  githubRequest:async(url,init)=>{github++;if(init.method&&init.method!=="GET")throw Error("NO_WRITES");const json=(v:unknown)=>Response.json(v);
+   githubRequest:async(url,init)=>{github++;if(init.method&&init.method!=="GET"){mutations++;throw Error("NO_WRITES");}const json=(v:unknown)=>Response.json(v);
    if(url.includes("/git/ref/"))return json({ref:"refs/heads/main",object:{type:"commit",sha:base}});
    if(url.endsWith(repo))return json({full_name:repo,private:false,archived:false,disabled:false,default_branch:"main"});
    if(url.includes("/contents/"))return json({type:"file",path:workflowPath,sha:hash(workflow),encoding:"base64",size:workflow.length,content:Buffer.from(workflow).toString("base64")});
@@ -92,7 +93,7 @@ function scopedFixture(){
    return json({sha,encoding:"base64",size:Buffer.byteLength(entry[1]),content:Buffer.from(entry[1]).toString("base64")});
   },...extra} as any);
  const state=(sourcePaths:unknown,repairAttempts=0)=>({version:1,projectId:"asistente",rootJobId:"root",repairAttempts,finding:{baseSha:base,request:"Fix search",sourcePaths}} as FactoryPipelineState);
- return {make,state,fetched,project:{id:"asistente",repo} as FactoryProject,counts:()=>({credit,model,github})};
+  return {make,state,fetched,project:{id:"asistente",repo} as FactoryProject,counts:()=>({credit,model,github}),writes:()=>mutations};
 }
 
 test("build exports only the persisted per-order selection, including on repair replays",async()=>{
@@ -128,4 +129,18 @@ test("daily draft PR cap defers the sixth build to the next UTC day with zero co
  const fifth=f.make({dailyDraftLimit:{maxPerDay:5,countToday:async()=>4}});
  await fifth(f.project,f.state(["server/agent-search.ts"]),{signal:new AbortController().signal,maxCostCents:1});
  assert.ok(f.counts().github>0);
+});
+
+test("base dependency or test fingerprint drift blocks before credit or model admission",async()=>{
+ const f=scopedFixture();let baseChecks=0,dockerPreflights=0;
+ const build=f.make({dockerChecks:{
+  verifyBaseFingerprint:async()=>{baseChecks++;throw Error("FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH");},
+  preflight:async()=>{dockerPreflights++;},
+ }});
+ const state=f.state(["server/agent-search.ts","tests/agent-search.test.ts"]);
+ state.finding.regressionScenarioId=COMPANY_ORDER_CHECKS_ID;
+ const result=await build(f.project,state,{signal:new AbortController().signal,maxCostCents:1});
+ assert.deepEqual(result,{status:"blocked",costCents:0,reason:"FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH"});
+ assert.equal(baseChecks,1);assert.equal(dockerPreflights,0);
+ assert.equal(f.counts().credit,0);assert.equal(f.counts().model,0);assert.equal(f.writes(),0);
 });

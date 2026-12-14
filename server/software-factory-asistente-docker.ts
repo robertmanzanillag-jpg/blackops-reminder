@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createGitHubFactorySourceExporter } from "./software-factory-github";
@@ -13,6 +13,72 @@ import { OFFICE_UI_HARNESS_FILES } from "../script/software-factory-ui-static.mj
 
 export const FACTORY_ASISTENTE_NODE_IMAGE = "node@sha256:c0a93797ee78814ae6d32fcca2561fdbbe423149c3f5389aad32d86e9fd85bd4";
 export const FACTORY_ASISTENTE_BROWSER_IMAGE = "mcr.microsoft.com/playwright@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48";
+export const FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS = [
+  "tests/software-factory-simulator.test.ts",
+  "tests/software-factory-panel.test.mjs",
+  "tests/marketing-learning-ui.mjs",
+] as const;
+
+const DOCKER_BUILD_ROOT_FILES = new Set([
+  "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts",
+  "postcss.config.js", "vite-plugin-meta-images.ts", "client/index.html",
+]);
+const DOCKER_BUILD_SCRIPT_FILES = new Set([
+  "script/build.ts", "script/build-provenance.ts", "script/compact-local-news-state.ts",
+  "script/office-worker.ts", "script/software-factory-worker.ts", "script/software-factory-office-ui-docker.mjs",
+  ...OFFICE_UI_HARNESS_FILES,
+]);
+const DOCKER_CODE_EXTENSIONS = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|html|sql)$/i;
+const DOCKER_CLIENT_ASSET_EXTENSIONS = /\.(?:svg|png|jpe?g|webp|gif|ico|woff2?|ttf|otf)$/i;
+const DOCKER_TEST_SUPPORT_EXTENSIONS = /\.(?:[cm]?[jt]sx?|json|ya?ml|txt|html|css|svg)$/i;
+
+export function isFactoryAsistenteDockerSourcePath(file: string, testPaths: readonly string[] = []) {
+  if (DOCKER_BUILD_ROOT_FILES.has(file) || DOCKER_BUILD_SCRIPT_FILES.has(file) ||
+      FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS.includes(file as typeof FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS[number]) ||
+      testPaths.includes(file)) return true;
+  if (/^(?:client\/src|server|shared)\//.test(file) && DOCKER_CODE_EXTENSIONS.test(file)) return true;
+  if (file.startsWith("client/src/") && DOCKER_CLIENT_ASSET_EXTENSIONS.test(file)) return true;
+  if (/^tests\/(?:helpers|fixtures)\//.test(file) && DOCKER_TEST_SUPPORT_EXTENSIONS.test(file)) return true;
+  return false;
+}
+
+function dockerBuildSourceFilter(testPaths: readonly string[] = []) {
+  return (file: string) => isFactoryAsistenteDockerSourcePath(file, testPaths);
+}
+
+function dockerBaseFingerprintPaths(testPaths: readonly string[]) {
+  const protectedTestPath = /(?:^|\/)(?:\.env(?:\..*)?|\.git|\.aws|\.ssh|credentials|secrets|node_modules|id_rsa|id_ed25519)(?:\/|$)|\.(?:pem|key|p12|pfx)$/i;
+  if (testPaths.length > 6 || new Set(testPaths).size !== testPaths.length ||
+      testPaths.some(file => !isFactoryTestPath(file) || protectedTestPath.test(file))) {
+    throw Error("FACTORY_DOCKER_BASE_FINGERPRINT_INPUT_INVALID");
+  }
+  return [...new Set(["package.json", "package-lock.json", ...FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS, ...testPaths])].sort();
+}
+
+async function fingerprintSourcePaths(rootPath: string, sourcePaths: readonly string[]) {
+  const rootInfo = await lstat(rootPath);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw Error("FACTORY_DOCKER_FINGERPRINT_ROOT_INVALID");
+  const root = path.resolve(rootPath);
+  const rows: Array<[string, string]> = [];
+  for (const file of [...sourcePaths].sort()) {
+    if (!file || file.startsWith("/") || file.split("/").some(part => !part || part === "." || part === ".." || /[\\:\x00-\x1f]/.test(part))) {
+      throw Error("FACTORY_DOCKER_FINGERPRINT_PATH_INVALID");
+    }
+    const parts = file.split("/");
+    let parent = root;
+    for (const part of parts.slice(0, -1)) {
+      parent = path.join(parent, part);
+      const parentInfo = await lstat(parent);
+      if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) throw Error("FACTORY_DOCKER_FINGERPRINT_FILE_INVALID");
+    }
+    const target = path.resolve(root, ...parts);
+    if (!target.startsWith(root + path.sep)) throw Error("FACTORY_DOCKER_FINGERPRINT_PATH_INVALID");
+    const info = await lstat(target);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 4 * 1024 * 1024) throw Error("FACTORY_DOCKER_FINGERPRINT_FILE_INVALID");
+    rows.push([file, createHash("sha256").update(await readFile(target)).digest("hex")]);
+  }
+  return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+}
 
 export type FactoryAsistenteDockerRunner = ((command: IsolatedCommand) => Promise<FactoryIsolatedRunEvidence>) & {
   preflight(signal?: AbortSignal): Promise<void>;
@@ -134,6 +200,43 @@ export function createAsistenteFactoryDockerChecks(options: {
     // cannot replace package manifests because Factory write scope denies them.
     return dependencyFingerprint();
   };
+  const verifyBaseFingerprint = async (input: {
+    client: Pick<FactoryPilotGitHubClient, "git">;
+    baseSha: string;
+    testPaths: readonly string[];
+    signal: AbortSignal;
+  }) => {
+    if (!sha.test(input.baseSha)) throw Error("FACTORY_DOCKER_BASE_FINGERPRINT_INPUT_INVALID");
+    const sourcePaths = dockerBaseFingerprintPaths(input.testPaths);
+    const localFingerprint = await fingerprintSourcePaths(process.cwd(), sourcePaths);
+    const workspace = await mkdtemp(path.join(os.tmpdir(), "factory-asistente-base-fingerprint-"));
+    try {
+      input.signal.throwIfAborted();
+      const exporter = createGitHubFactorySourceExporter({
+        repositories: [FACTORY_ASISTENTE_REPOSITORY],
+        client: { rest: { git: {
+          getCommit: input.client.git.getCommit,
+          getTree: input.client.git.getTree,
+          getBlob: input.client.git.getBlob,
+        } } },
+        sourcePaths,
+        signal: input.signal,
+      });
+      await exporter(FACTORY_ASISTENTE_REPOSITORY, input.baseSha, workspace);
+      input.signal.throwIfAborted();
+      const baseFingerprint = await fingerprintSourcePaths(workspace, sourcePaths);
+      if (baseFingerprint !== localFingerprint) throw Error("FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH");
+      return { fingerprintSha256: baseFingerprint };
+    } catch (error) {
+      if (input.signal.aborted || (error instanceof Error && error.message === "FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH")) throw error;
+      if (error instanceof Error && error.message === "FACTORY_GITHUB_SOURCE_MISSING") {
+        throw Error("FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH");
+      }
+      throw Error("FACTORY_DOCKER_BASE_FINGERPRINT_UNVERIFIED");
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  };
 
   const verifyCandidate = async (input: {
     client: Pick<FactoryPilotGitHubClient, "git">;
@@ -159,6 +262,7 @@ export function createAsistenteFactoryDockerChecks(options: {
           getBlob: input.client.git.getBlob,
         } } },
         signal,
+        sourcePathFilter: dockerBuildSourceFilter(input.testPaths),
         maxFiles: 10000,
         maxFileBytes: 4 * 1024 * 1024,
         maxTotalBytes: 64 * 1024 * 1024,
@@ -275,6 +379,7 @@ export function createAsistenteFactoryDockerChecks(options: {
           getBlob: input.client.git.getBlob,
         } } },
         signal,
+        sourcePathFilter: dockerBuildSourceFilter(candidate.changedFiles.filter(isFactoryTestPath)),
         maxFiles: 10000,
         maxFileBytes: 4 * 1024 * 1024,
         maxTotalBytes: 64 * 1024 * 1024,
@@ -328,5 +433,5 @@ export function createAsistenteFactoryDockerChecks(options: {
     }
   };
 
-  return { preflight, verifyCandidate, simulateCandidate };
+  return { preflight, verifyBaseFingerprint, verifyCandidate, simulateCandidate };
 }
