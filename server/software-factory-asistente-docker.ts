@@ -211,8 +211,8 @@ export function createAsistenteFactoryDockerChecks(options: {
     candidate: PreparedFactoryCandidate;
     tests: FactoryEvidence;
     projectId: string;
-    workflowSha256: string;
-    harnessSha256: string;
+    workflowSha256?: string;
+    harnessSha256?: string;
     signal: AbortSignal;
     now: () => Date;
   }): Promise<FactoryEvidence> => {
@@ -243,10 +243,14 @@ export function createAsistenteFactoryDockerChecks(options: {
     const localHarnessFiles = await Promise.all(OFFICE_UI_HARNESS_FILES.map(async file =>
       [file, createHash("sha256").update(await readFile(path.resolve(file))).digest("hex")]));
     const localHarnessSha256 = createHash("sha256").update(JSON.stringify(localHarnessFiles)).digest("hex");
-    if (localHarnessSha256 !== input.harnessSha256 || !digest.test(input.workflowSha256)) {
+    const dockerScriptSha256 = createHash("sha256").update(await readFile(path.resolve("script/software-factory-office-ui-docker.mjs"))).digest("hex");
+    const harnessSha256 = input.harnessSha256 ?? localHarnessSha256;
+    const workflowSha256 = input.workflowSha256 ?? createHash("sha256").update(JSON.stringify([
+      "factory-asistente-docker-oracle-v1", FACTORY_ASISTENTE_NODE_IMAGE, FACTORY_ASISTENTE_BROWSER_IMAGE, dockerScriptSha256,
+    ])).digest("hex");
+    if (localHarnessSha256 !== harnessSha256 || !digest.test(workflowSha256)) {
       throw Error("FACTORY_DOCKER_UI_HARNESS_MISMATCH");
     }
-    const dockerScriptSha256 = createHash("sha256").update(await readFile(path.resolve("script/software-factory-office-ui-docker.mjs"))).digest("hex");
     const root = await mkdtemp(path.join(os.tmpdir(), "factory-asistente-ui-"));
     const workspace = path.join(root, "workspace"), evidenceDirectory = path.join(root, "evidence");
     const baseRoot = path.join(workspace, "__factory_baseline");
@@ -293,8 +297,8 @@ export function createAsistenteFactoryDockerChecks(options: {
       signal.throwIfAborted();
       await options.browserRunner.preflight(signal);
       const argv = ["node", "script/software-factory-office-ui-docker.mjs",
-        "__factory_baseline", ".", candidate.baseSha, candidate.headSha, input.workflowSha256,
-        input.harnessSha256, `factory-asistente-docker:${candidate.headSha}`, "1", FACTORY_ASISTENTE_BROWSER_IMAGE];
+        "__factory_baseline", ".", candidate.baseSha, candidate.headSha, workflowSha256,
+        harnessSha256, `factory-asistente-docker:${candidate.headSha}`, "1", FACTORY_ASISTENTE_BROWSER_IMAGE];
       const run = await options.browserRunner({ workspace, argv, readOnlySource: true, signal, artifactDirectory: evidenceDirectory });
       signal.throwIfAborted();
       if (run.image !== FACTORY_ASISTENTE_BROWSER_IMAGE ||
@@ -314,7 +318,7 @@ export function createAsistenteFactoryDockerChecks(options: {
       const evidence = officeUiSimulationEvidence(reportBytes, screenshots, {
         projectId: input.projectId, baseSha: candidate.baseSha, headSha: candidate.headSha,
         runId: `factory-asistente-docker:${candidate.headSha}`, runAttempt: "1",
-        workflowSha256: input.workflowSha256, harnessSha256: input.harnessSha256,
+        workflowSha256, harnessSha256,
         source: "docker", dockerImage: FACTORY_ASISTENTE_BROWSER_IMAGE, now: input.now(),
       });
       evidence.artifactIds.push(createAsistenteDockerAttestation("office-ui-simulation", candidate, run));
