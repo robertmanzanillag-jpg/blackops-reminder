@@ -18,6 +18,7 @@ import {
   sanitizeAuthUser,
   verifyPassword,
 } from "./local-auth-core";
+import { isAllowedRequestOrigin } from "./request-origin";
 
 export {
   hashPassword,
@@ -81,32 +82,7 @@ function clearLocalAuthUserCookie(res: Response): void {
 }
 
 function sameOriginMatchesRequestHost(req: Request, origin: string): boolean {
-  const host = req.get("host");
-  if (!host) return false;
-
-  try {
-    const originUrl = new URL(origin);
-    if (originUrl.host === host) return true;
-
-    const allowedOrigins = [
-      process.env.PUBLIC_APP_URL,
-      process.env.PUBLIC_BASE_URL,
-      process.env.EXPO_PUBLIC_DOMAIN,
-    ]
-      .filter((value): value is string => Boolean(value?.trim()))
-      .map((value) => (value.startsWith("http") ? value : `https://${value}`))
-      .map((value) => value.replace(/\/$/, ""));
-
-    return allowedOrigins.some((allowedOrigin) => {
-      try {
-        return new URL(allowedOrigin).origin === originUrl.origin;
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
+  return isAllowedRequestOrigin({ protocol: req.protocol, host: req.get("host") }, origin);
 }
 
 export function requireSameOriginAuthRequest(req: Request, res: Response, next: () => void): void {

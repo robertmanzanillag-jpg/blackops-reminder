@@ -88,15 +88,47 @@ export function createFactoryBuilderAdapter(deps: FactoryBuilderDependencies = {
   };
 }
 
-/** Trusted image must already contain git, build tools and dependencies. No downloads. */
-export function createDockerFactoryRunner(options: { image: string; executable?: string; timeoutMs?: number }) {
+/** Digest-pinned runtime; the source and dependencies are mounted separately.
+ * Read-only checks run on a writable tmpfs copy, never on the exported source. */
+export function createDockerFactoryRunner(options: { image: string; executable?: string; timeoutMs?: number; dependenciesPath?: string }) {
   if (!/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(options.image)) throw new Error('A digest-pinned image is required');
-  return async ({ workspace, argv, readOnlySource = true, signal }: IsolatedCommand): Promise<void> => {
+  const executable = options.executable || 'docker';
+  const dependenciesPath = options.dependenciesPath || path.resolve('node_modules');
+  const env = { PATH: process.env.PATH || '/usr/bin:/bin', LANG: 'C.UTF-8' };
+  const preflight = async (signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    try {
+      const dependencies = await lstat(dependenciesPath);
+      if (!dependencies.isDirectory() || dependencies.isSymbolicLink()) throw new Error();
+    } catch {
+      throw new Error('ISOLATED_DEPENDENCIES_UNAVAILABLE');
+    }
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(executable, ['image', 'inspect', options.image], { env, shell: false, stdio: 'ignore' });
+      const abort = () => child.kill('SIGKILL');
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('ISOLATED_RUNNER_UNAVAILABLE')); }, 10000);
+      signal?.addEventListener('abort', abort, { once: true });
+      child.on('error', () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(new Error('ISOLATED_RUNNER_UNAVAILABLE')); });
+      child.on('close', code => { clearTimeout(timer); signal?.removeEventListener('abort', abort); if (signal?.aborted) reject(new Error('ISOLATED_RUNNER_UNAVAILABLE')); else if (code === 0) resolve(); else reject(new Error('ISOLATED_IMAGE_UNAVAILABLE')); });
+    });
+  };
+  const run = async ({ workspace, argv, readOnlySource = true, signal }: IsolatedCommand): Promise<void> => {
+    if (!path.isAbsolute(workspace) || /[\r\n,]/.test(workspace) || !argv.length || argv.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('ISOLATED_INPUT_INVALID');
+    if (readOnlySource && (!path.isAbsolute(dependenciesPath) || /[\r\n,]/.test(dependenciesPath))) throw new Error('ISOLATED_DEPENDENCIES_INVALID');
     await new Promise<void>((resolve, reject) => {
       const name = `factory-${randomUUID()}`;
-      const executable = options.executable || '/usr/local/bin/docker';
-      const env = { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
-      const args = ['run', '--rm', '--name', name, '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128', '--memory=1g', '--cpus=1', `--user=${process.getuid?.() ?? 65534}:${process.getgid?.() ?? 65534}`, '--tmpfs=/tmp:rw,noexec,nosuid,size=128m', '--mount', `type=bind,src=${workspace},dst=/workspace${readOnlySource ? ",readonly" : ""}`, '--workdir=/workspace', options.image, ...argv];
+      const uid = process.getuid?.() ?? 65534, gid = process.getgid?.() ?? 65534;
+      const args = ['run', '--rm', '--init', '--name', name, '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128', '--memory=3g', '--cpus=2', `--user=${uid}:${gid}`, '--tmpfs=/tmp:rw,nosuid,exec,size=256m', '--mount', `type=bind,src=${workspace},dst=/workspace${readOnlySource ? ',readonly' : ''}`];
+      if (readOnlySource) {
+        args.push('--tmpfs', `/candidate:rw,nosuid,size=512m,mode=1777,uid=${uid},gid=${gid}`);
+        args.push('--mount', `type=bind,src=${dependenciesPath},dst=/factory-dependencies,readonly`);
+      }
+      args.push('--env=HOME=/tmp', '--env=CI=true', '--workdir=/workspace', options.image);
+      if (readOnlySource) {
+        args.push('sh', '-c', 'set -eu; cp -R /workspace/. /candidate/; ln -s /factory-dependencies /candidate/node_modules; cd /candidate; exec "$@"', 'factory-check', ...argv);
+      } else {
+        args.push(...argv);
+      }
       const child = spawn(executable, args, { env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
       let bytes = 0, stopped = false;
       let cleanup: Promise<boolean> = Promise.resolve(true);
@@ -126,6 +158,7 @@ export function createDockerFactoryRunner(options: { image: string; executable?:
       });
     });
   };
+  return Object.assign(run, { preflight });
 }
 
 /** Bridge for the durable pipeline. Configuration and attestations come from the

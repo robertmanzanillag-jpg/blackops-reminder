@@ -10,6 +10,12 @@ export const ASISTENTE_REPOSITORY = "robertmanzanillag-jpg/blackops-reminder";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const engineering = new Set(["code", "github", "app-qa", "mechanic", "mecanico", "agent-factory", "claude-reviewer"]);
 const hasActiveEngineering = (order: CompanyOrder) => order.assignees.some(a => engineering.has(a.agentId) && a.status !== "hecha");
+const reportIntent = /\b(?:reports?|informes?|res[uú]menes?|briefs?|diagn[oó]sticos?|an[aá]lisis|analysis|status\s+updates?)\b/i;
+const repairIntent = /\b(?:fix|repair|correct|implement|change|update|add|remove|refactor|arregla|corrige|repara|implementa|cambia|actualiza|agrega|a[nñ]ade|elimina|refactoriza)\b/i;
+function reportFlowReason(text: string): "report_only_order" | "mixed_report_and_repair_order" | undefined {
+  if (!reportIntent.test(text)) return undefined;
+  return repairIntent.test(text) ? "mixed_report_and_repair_order" : "report_only_order";
+}
 // Order text that names this repo's own office/factory surface (where KONG appears only as a status label).
 const OWN_SURFACE_TEXT = /\b(oficinas?|office|f[aá]brica|factory|blackops|panel de agentes|asistente)\b/i;
 /** True when a Kong mention keeps the order out of this repo: Kong work belongs to Kong's
@@ -28,6 +34,7 @@ export function companyOrderJob(order: CompanyOrder, project: FactoryProject, re
   if (project.repo !== ASISTENTE_REPOSITORY) throw Error("FACTORY_COMPANY_REPOSITORY_MISMATCH");
   if (!order.id || order.doneAt || !order.text.trim() || order.text.length > 500
     || !Number.isFinite(Date.parse(order.createdAt))
+    || reportFlowReason(order.text)
     || order.assignees.some(a => isKongCompanyAgent(a.agentId))
     || isOutOfScopeKongText(order)
     || !hasActiveEngineering(order)) {
@@ -46,7 +53,8 @@ export function companyOrderRootKey(projectId: string, orderId: string, revision
 }
 
 export type CompanyOrderAdmissionReason = "eligible" | "done" | "empty_text" | "text_too_long" | "invalid_created_at" | "kong_assignee" | "kong_text"
-  | "no_active_engineering_assignee" | "domain_paused" | "explicitly_mapped" | "before_since" | "self_heal_order" | "auto_admit_disabled";
+  | "no_active_engineering_assignee" | "domain_paused" | "explicitly_mapped" | "before_since" | "self_heal_order" | "auto_admit_disabled"
+  | "report_only_order" | "mixed_report_and_repair_order";
 
 /** Read-only admission diagnosis for one order: the first rule that keeps it
  * out of automatic admission, mirroring companyOrderJob and the operator's
@@ -56,6 +64,8 @@ export function classifyCompanyOrderAdmission(order: CompanyOrder, auto: { enabl
   if (!order.text?.trim()) return "empty_text";
   if (order.text.length > 500) return "text_too_long";
   if (!Number.isFinite(Date.parse(order.createdAt))) return "invalid_created_at";
+  const reportReason = reportFlowReason(order.text);
+  if (reportReason) return reportReason;
   if (order.assignees.some(a => isKongCompanyAgent(a.agentId))) return "kong_assignee";
   if (isOutOfScopeKongText(order)) return "kong_text";
   if (!hasActiveEngineering(order)) return "no_active_engineering_assignee";
