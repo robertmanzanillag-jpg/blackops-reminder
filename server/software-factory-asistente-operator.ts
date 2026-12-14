@@ -18,6 +18,8 @@ import { companyOrderRetryAttempt, isZeroCostInfrastructureChain } from "./softw
 import { createFactoryCompanyOrderScheduler } from "./software-factory-company-scheduler";
 import { createTrustedFactoryProposalWorkerOptions } from "./software-factory-runtime";
 import { createAsistenteFactoryBuild } from "./software-factory-asistente-build";
+import { createDockerFactoryRunner } from "./software-factory-builder";
+import { createAsistenteFactoryDockerChecks, FACTORY_ASISTENTE_BROWSER_IMAGE, FACTORY_ASISTENTE_NODE_IMAGE } from "./software-factory-asistente-docker";
 import { createAsistenteIndependentReview } from "./software-factory-asistente-review";
 import { createAsistenteReviewSourceLoader } from "./software-factory-asistente-source";
 import { createFactoryAsistenteGitHubClient, FACTORY_ASISTENTE_BASE_BRANCHES } from "./software-factory-github-client";
@@ -327,7 +329,11 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const routesFor = (openAiModel: typeof model): FactoryModelRoute[] | undefined => deps.provider === "anthropic" ? [claudeRoute!]
         : claudeRoute ? [{ provider: "openai", ledger: credits.ledger, model: openAiModel }, claudeRoute] : undefined;
     const draftsToday = async (at: Date, signal?: AbortSignal) => { signal?.throwIfAborted(); return countDraftPullRequestsToday(await store.list(owner), at, ownerKey); };
-    const build = createAsistenteFactoryBuild({ ledger: credits.ledger, githubRequest: deps.githubRequest, model: buildModel, baseBranch: config.baseBranch, writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder, dailyDraftLimit: { maxPerDay: config.maxDraftPullRequestsPerDay, countToday: draftsToday }, checks: config.checks, maxOutputTokens: config.maxOutputTokens, readAcceptance, now, routes: routesFor(buildModel) });
+    const dockerChecks = createAsistenteFactoryDockerChecks({
+        nodeRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_NODE_IMAGE, timeoutMs: 300000 }),
+        browserRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_BROWSER_IMAGE, timeoutMs: 300000, shmSize: "256m" }),
+    });
+    const build = createAsistenteFactoryBuild({ ledger: credits.ledger, githubRequest: deps.githubRequest, model: buildModel, baseBranch: config.baseBranch, writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder, dailyDraftLimit: { maxPerDay: config.maxDraftPullRequestsPerDay, countToday: draftsToday }, checks: config.checks, dockerChecks, maxOutputTokens: config.maxOutputTokens, readAcceptance, now, routes: routesFor(buildModel) });
     const review = createAsistenteIndependentReview({ ledger: credits.ledger, model, load: createAsistenteReviewSourceLoader(client, { writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder }), now, maxOutputTokens: Math.min(config.maxOutputTokens, 4096), routes: routesFor(model) });
     const selectFiles = createFactoryOrderFileSelector({ ledger: credits.ledger, model, routes: routesFor(model), roots: config.writeRoots, maxFiles: config.maxFilesPerOrder, maxOutputTokens: config.maxOutputTokens,
         listPaths: (baseSha, signal) => listFactorySelectablePaths(client, baseSha, config.writeRoots, signal),

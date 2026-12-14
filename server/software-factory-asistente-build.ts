@@ -9,8 +9,10 @@ import { factoryModelProviderArtifact, runFactoryModelCall, type FactoryModelRou
 import type { createSharedOpenAiCreditLedger } from "./shared-openai-credit-ledger";
 import type { FactoryActionsProfile } from "./software-factory-actions";
 import type { FactoryPipelineDependencies } from "./software-factory-pipeline";
-import { COMPANY_ORDER_CHECKS_ID, companyOrderChecksAcceptance } from "./software-factory-company-auto";
+import { COMPANY_ORDER_CHECKS_ID, isFactoryTestPath } from "./software-factory-company-auto";
 import { FACTORY_DEFAULT_WRITE_ROOTS, FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY, FACTORY_MAX_FILES_PER_ORDER, utcDayStart, validateFactoryOrderPaths, validateFactoryWriteRoots } from "./software-factory-write-scope";
+import type { createAsistenteFactoryDockerChecks } from "./software-factory-asistente-docker";
+import type { FactoryRemoteCheckResult } from "./software-factory-remote-builder";
 
 /** Concrete build-to-PR adapter. Does not install itself, enable a scheduler,
  * deploy, or claim low risk. Credentials stay in the two trusted transports. */
@@ -28,6 +30,8 @@ export function createAsistenteFactoryBuild(options: {
   /** Durable owner-wide cap checked before export, model credit or publication. */
   dailyDraftLimit?: { maxPerDay: number; countToday(now: Date, signal: AbortSignal): Promise<number> };
   checks: FactoryActionsProfile;
+  /** Automatic company orders use the Replit-hosted isolated Docker runner. */
+  dockerChecks?: ReturnType<typeof createAsistenteFactoryDockerChecks>;
   maxOutputTokens: number;
   now: () => Date;
   maxPolls?: number;
@@ -62,6 +66,8 @@ export function createAsistenteFactoryBuild(options: {
       if (!Number.isSafeInteger(used) || used < 0 || used >= limit.maxPerDay) return { status: "blocked", costCents: 0, reason: "FACTORY_DAILY_DRAFT_PR_LIMIT", deferUntil: tomorrow };
     }
     const client=clientFor(context.signal,paths);
+    const usesDockerChecks = state.finding?.regressionScenarioId === COMPANY_ORDER_CHECKS_ID;
+    if (usesDockerChecks && !options.dockerChecks) return { status: "blocked", costCents: 0, reason: "FACTORY_DOCKER_CHECKS_UNAVAILABLE" };
     const exportSource:ReturnType<typeof createFactoryAsistenteGitHubSourceExporter>=async(repo,sha,destination)=>{
       const signal=AbortSignal.any([context.signal,AbortSignal.timeout(90000)]);
       return createFactoryAsistenteGitHubSourceExporter(clientFor(signal,paths),{sourcePaths:paths,signal})(repo,sha,destination);
@@ -79,20 +85,27 @@ export function createAsistenteFactoryBuild(options: {
         return call.result;
       },
     });
-    // Scenario is code-owned and persisted at discovery: automatic orders are
-    // accepted by the authenticated isolated checks on the exact head; mapped
-    // role-work orders keep their measured backend artifact reader.
-    const readAcceptance = state.finding?.regressionScenarioId === COMPANY_ORDER_CHECKS_ID ? companyOrderChecksAcceptance : options.readAcceptance;
+    // Automatic company orders are verified by the local Docker runner on the
+    // exact candidate head. Mapped role-work orders retain their separate
+    // authenticated backend artifact reader.
+    const readAcceptance = options.readAcceptance;
     const publisher=createGitHubFactoryCandidatePublisher({client,repositories:{[repository]:profile.baseBranch}});
     const checks=createGitHubFactoryChecks({client,repositories:{[repository]:profile.checks},readAcceptance,now:options.now,maxPolls:options.maxPolls,wait:options.wait});
     const build = createFactoryRemotePipelineBuilder({ exportSource,generatePatch,
-      prepareCandidate:publisher.prepare,finalizeCandidate:publisher.finalize,verifyCandidate:checks.verifyCandidate,
+      prepareCandidate:publisher.prepare,finalizeCandidate:publisher.finalize,
       preflight:async(project,baseSha,context)=>{
         const [owner,repo]=repository.split("/");
         const ref=await client.git.getRef({owner,repo,ref:`heads/${profile.baseBranch}`});
         if(ref.data.ref!==`refs/heads/${profile.baseBranch}` || ref.data.object.sha!==baseSha)return {allowed:false};
+        if (usesDockerChecks) { await options.dockerChecks!.preflight(context.signal); return { allowed: true }; }
         return {allowed:await checks.preflight(project.repo,baseSha,context.signal)};
-      },publicationCostCents:0,now:options.now });
+      },verifyCandidate: usesDockerChecks ? async (project,candidate,checkContext):Promise<FactoryRemoteCheckResult> => {
+        const result=await options.dockerChecks!.verifyCandidate({client,candidate,testPaths:paths.filter(isFactoryTestPath),signal:checkContext.signal});
+        if ("failed" in result) return {status:"failed",costCents:0,reason:"FACTORY_DOCKER_CHECK_FAILED"};
+        return {status:"passed",costCents:0,projectId:project.id,baseSha:candidate.baseSha,headSha:candidate.headSha,
+          testPassed:true,buildPassed:true,actorId:"factory-asistente-docker",artifactIds:result.artifactIds,
+          createdAt:options.now().toISOString(),regressionScenarioIds:[COMPANY_ORDER_CHECKS_ID]};
+      } : checks.verifyCandidate,publicationCostCents:0,now:options.now });
     const built = await build(project, state, context);
     // With provider routes configured, record which provider produced the patch
     // in the persisted test evidence (single-provider evidence is unchanged).

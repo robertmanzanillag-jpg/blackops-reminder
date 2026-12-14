@@ -32,9 +32,12 @@ test('Docker command envelope excludes host credentials and enables isolation',a
   await createDockerFactoryRunner({image:'node@sha256:'+'a'.repeat(64),executable})({workspace:dir,argv:['npm','test']});
   const record=JSON.parse(await readFile(report,'utf8'));
   assert.equal(record.env.FACTORY_TEST_SECRET,undefined);
-  for(const flag of ['--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=1g','--pids-limit=128'])assert.ok(record.args.includes(flag));
+  for(const flag of ['--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=6g','--pids-limit=128','--env=NODE_OPTIONS=--max-old-space-size=4608'])assert.ok(record.args.includes(flag));
   assert.deepEqual(record.args.slice(-2),['npm','test']);
   assert.ok(record.args.some((arg:string)=>arg.endsWith('dst=/workspace,readonly')));
+  assert.ok(record.args.some((arg:string)=>arg.endsWith('dst=/candidate/node_modules,readonly')));
+  assert.ok(record.args.some((arg:string)=>arg.includes('/candidate/node_modules/.vite-temp')));
+  assert.equal(record.args.some((arg:string)=>arg.includes('/factory-dependencies')),false);
  } finally {if(prior===undefined)delete process.env.FACTORY_TEST_SECRET;else process.env.FACTORY_TEST_SECRET=prior;await rm(dir,{recursive:true,force:true});}
 });
 test('timed out containers are removed before the runner returns',async()=>{
