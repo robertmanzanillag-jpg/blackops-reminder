@@ -29,7 +29,7 @@ test("expired pricing, aliases and cancelled work cannot generate",async()=>{
 });
 
 test("documented undated snapshots retain exact identity and all budget gates",async()=>{
- for(const snapshot of ["gpt-6-astra","gpt-6.1-sol"]) {
+ for(const snapshot of ["gpt-6-astra","gpt-6.1-sol","gpt-6.2-sol"]) {
  for(const responseModel of [snapshot,snapshot+"-latest"]){
   let calls=0;const generate=createOpenAiFactoryTextProvider({...config,model:snapshot,apiPrice:{...apiPrice,model:snapshot},request:async(_url,init)=>{
    assert.equal(JSON.parse(String(init.body)).model,snapshot);return ++calls===1?count():json({...result(),model:responseModel});
@@ -37,10 +37,10 @@ test("documented undated snapshots retain exact identity and all budget gates",a
   assert.equal((await generate(input())).status,responseModel===snapshot?"completed":"unknown");assert.equal(calls,2);
  }
  }
- for(const alias of ["gpt-6-astra-latest","gpt-6.1-sol-latest","gpt-6-sol","gpt-4.1"]){
+ for(const alias of ["gpt-6-astra-latest","gpt-6.1-sol-latest","gpt-6.2-sol-latest","gpt-6-sol","gpt-4.1"]){
   assert.throws(()=>createOpenAiFactoryTextProvider({...config,model:alias,apiPrice:{...apiPrice,model:alias},request:async()=>count()}),/CONFIGURATION/);
  }
- for(const snapshot of ["gpt-6-astra","gpt-6.1-sol"]) {
+ for(const snapshot of ["gpt-6-astra","gpt-6.1-sol","gpt-6.2-sol"]) {
   let calls=0;const capped=createOpenAiFactoryTextProvider({...config,model:snapshot,outputNanoUsdPerToken:1000000,apiPrice:{...apiPrice,model:snapshot,outputNanoUsdPerToken:1000000},request:async()=>{calls++;return count();}});
   assert.equal((await capped(input())).status,"blocked");assert.equal(calls,1);
  }
