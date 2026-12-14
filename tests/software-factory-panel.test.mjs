@@ -56,10 +56,12 @@ test('Office > Factory owner can request a report and see its OpenAI response ID
   const context=await browser.newContext({viewport:{width:390,height:844}});
   await context.addCookies([{name:LOCAL_AUTH_USER_COOKIE_NAME,value:memberCookie,url:origin}]);
   const page=await context.newPage();
-  const consoleErrors=[],requestErrors=[];
+  const consoleErrors=[],requestErrors=[],reportApi=[];
  page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(message.type()==='error')consoleErrors.push(message.text());});
   page.on('requestfailed',request=>requestErrors.push(`${request.url()}:${request.failure()?.errorText||'failed'}`));
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/software-factory/ceo-report')reportApi.push(`${request.method()} ${new URL(request.url()).pathname}`);});
+  page.on('response',response=>{if(new URL(response.url()).pathname==='/api/software-factory/ceo-report')reportApi.push(`${response.status()} ${new URL(response.url()).pathname}`);});
  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   await page.goto(origin+'/agents-office');
   await page.getByRole('heading',{name:'Oficina',exact:true}).waitFor();
@@ -72,7 +74,7 @@ test('Office > Factory owner can request a report and see its OpenAI response ID
   assert.equal(reportRuns,0);
   await page.getByRole('button',{name:'Solicitar informe CEO'}).click();
    try{await page.getByText('Informe CEO completo de prueba.',{exact:false}).waitFor();}
-   catch(error){const body=(await page.locator('body').innerText().catch(()=>'' )).slice(-1200);throw new Error(`CEO_REPORT_PANEL_TIMEOUT:${body}:${[...errors,...consoleErrors,...requestErrors].join('|')}`);}
+   catch(error){const body=(await page.locator('body').innerText().catch(()=>'' )).slice(-1200);throw new Error(`CEO_REPORT_PANEL_TIMEOUT:runs=${reportRuns},reads=${reportReads},api=${reportApi.join(',')},body=${body},errors=${[...errors,...consoleErrors,...requestErrors].join('|')}`);}
   assert.match(await page.getByRole('region',{name:'Informe CEO'}).innerText(),/Recibo|Coste liquidado|receipt/i);
   await page.getByText('resp_panel_fixture',{exact:true}).waitFor();
   assert.equal(reportRuns,1);
