@@ -208,7 +208,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         throw Error("FACTORY_OPERATOR_ORDERS_INVALID"); return rows; };
     const admissionWindow = config.autoAdmit ? {
         since: Date.parse(config.autoAdmit.since),
-        historicalOrderIds: new Set(config.autoAdmit.historicalOrderIds ?? []),
+        historicalOrderIds: new Set<string>(config.autoAdmit.historicalOrderIds ?? []),
     } : undefined;
     const admittedWithinWindow = (order: CompanyOrder) => !admissionWindow ||
         Date.parse(order.createdAt) >= admissionWindow.since || admissionWindow.historicalOrderIds.has(order.id);
@@ -574,7 +574,9 @@ async function installed(store: Store) {
     }
     const selected = await resolveFactoryModelCredits({ env, now, cooldowns, requiredMicroUsd: (config.reservations.build + config.reservations.review) * 10000, log: message => console.error(message),
         loadOpenAi: async () => {
-            const credits = await loadSharedCreditRuntime(env, now);
+            const credits = env.REPL_ID && !env.OPENAI_SHARED_CREDIT_CONFIG && env.AGENT_COUNCIL_STORAGE === "postgres"
+                ? await (await import("./shared-openai-credit-runtime")).loadSharedCreditRuntimeForFactoryReport((await import("./software-factory-ceo-report")).factoryCeoReportCreditEnv(env), now)
+                : await loadSharedCreditRuntime(env, now);
             // Monetary gate price: the operator catalog when configured, else the
             // shared-credit pricing (cached input conservatively at the full rate).
             const { configuredFactoryApiPrice, apiEvidenceHash } = await import("./factory-api-invocation");
@@ -658,7 +660,7 @@ export async function createFactoryOfficeAdmission({ owner, store }: {
 /** Startup validation only: no order admission, provider call or configuration mutation. */
 export async function preflightFactoryOperator({ store }: {
     store: Store;
-}) { const composition = await installed(store); const options = await composition.createFactoryWorkerOptions(); return { owner: composition.owner, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode }; }
+}) { const composition = await installed(store); await composition.preflight(); const options = await composition.createFactoryWorkerOptions(); return { owner: composition.owner, projectId: "asistente", releaseMode: options.releaseMode, discoveryMode: options.discoveryMode }; }
 
 /** Read-only report limits from the existing operator policy. It deliberately
  * does not initialize the code worker, read repository files, or call GitHub. */

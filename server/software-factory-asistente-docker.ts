@@ -292,7 +292,7 @@ export function createAsistenteFactoryDockerChecks(options: {
             createHash("sha256").update(packageLock).digest("hex") !== localDeps.lockSha256) {
           throw Error("FACTORY_DOCKER_DEPENDENCY_LOCK_MISMATCH");
         }
-        await verifiedSourceFiles(sourceRoot, input.harnessSha256, dockerScriptSha256);
+        await verifiedSourceFiles(sourceRoot, harnessSha256, dockerScriptSha256);
       }
       signal.throwIfAborted();
       await options.browserRunner.preflight(signal);

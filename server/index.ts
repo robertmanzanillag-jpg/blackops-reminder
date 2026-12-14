@@ -445,6 +445,13 @@ app.use((req, res, next) => {
     () => {
       log(`serving on ${host}:${port}`);
       void startOfficeWebSourceExporter().catch(()=>log("Office source exporter unavailable; saved sources must not be treated as fresh.","scheduler"));
+      if (process.env.NODE_ENV === "production" && process.env.SOFTWARE_FACTORY_ENABLED === "true") {
+        void import("./software-factory-asistente-runtime").then(runtime => {
+          if (!httpServer.listening) return;
+          httpServer.once("close", runtime.stopSoftwareFactoryOperator);
+          return runtime.startSoftwareFactoryOperator();
+        }).catch(() => log("Factory operator startup failed", "factory"));
+      }
       startReminderScheduler();
       startHealthCheckScheduler();
       // CEO alerts from the office self-heal ledger: only new failures and "resuelto" messages.
