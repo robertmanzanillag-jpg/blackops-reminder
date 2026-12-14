@@ -21,10 +21,23 @@ function paths(xs:unknown):xs is string[]{return Array.isArray(xs)&&xs.length<=6
 const checks=()=>createAsistenteFactoryDockerChecks({nodeRunner:createDockerFactoryRunner({image:FACTORY_ASISTENTE_NODE_IMAGE,timeoutMs:300000}),browserRunner:createDockerFactoryRunner({image:FACTORY_ASISTENTE_BROWSER_IMAGE,timeoutMs:300000,shmSize:'256m'})});
 type Payload={kind:string;baseSha?:string;testPaths?:string[];candidate?:Parameters<Checks['verifyCandidate']>[0]['candidate'];tests?:Parameters<Checks['simulateCandidate']>[0]['tests'];job?:string};
 async function isolated(p:Payload){
- const local=checks();const signal=AbortSignal.timeout(900000);
+ const local=checks();const signal=AbortSignal.timeout(480000);
  if(p.kind==='preflight')return local.preflight(signal);
  const request=await createReplitAsistenteGitHubTransport();
  const client=createFactoryAsistenteGitHubClient({baseBranch:branch,allowDispatch:false,writePaths:[],request:(u,i)=>{if((i.method||'GET')!=='GET')throw Error('READ_ONLY');return request(u,{...i,signal:AbortSignal.any([signal,...(i.signal?[i.signal]:[])])});}});
+  // Git objects are immutable. Only use an exact blob requested by the verified tree.
+ const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');
+ const {createHash}=await import('node:crypto');const readBlob=client.git.getBlob;
+ client.git.getBlob=async input=>{
+   signal.throwIfAborted();
+   if(input.owner!=='robertmanzanillag-jpg'||input.repo!=='blackops-reminder'||!sha.test(input.file_sha))throw Error('INVALID_BLOB');
+   try{
+    const {stdout:b}=await promisify(execFile)('git',['--no-replace-objects','cat-file','blob',input.file_sha],{encoding:'buffer',signal,maxBuffer:4194304,timeout:3000,env:{PATH:process.env.PATH,GIT_NO_LAZY_FETCH:'1'}});
+    const id=createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+    if(id===input.file_sha)return {data:{sha:id,encoding:'base64' as const,size:b.length,content:b.toString('base64')}};
+   }catch{signal.throwIfAborted()}
+   return readBlob(input);
+ };
  const ref=(await client.git.getRef({owner:'robertmanzanillag-jpg',repo:'blackops-reminder',ref:'heads/'+branch})).data;
  const baseSha=ref.object.sha;
  if(!sha.test(baseSha)||ref.ref!=='refs/heads/'+branch)throw Error('INVALID_BASE');
@@ -60,7 +73,7 @@ export function registerDevelopmentDocker(app:Express,key:string){
 export function replitDockerRelay(origin:string,key:string):Checks{
  if(!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.replit\.dev$/.test(origin)||!keyOk(key))throw Error('ISOLATED_RUNNER_UNAVAILABLE');
  async function call<T>(payload:Payload,signal:AbortSignal):Promise<T>{
-  const deadline=AbortSignal.any([signal,AbortSignal.timeout(910000)]);
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(495000)]);
   for(;;){
    const message={id:randomUUID(),at:Date.now(),payload};
    const response=await fetch(origin+route,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,signature:mac(key,'request',message)}),signal:AbortSignal.any([deadline,AbortSignal.timeout(12000)])});

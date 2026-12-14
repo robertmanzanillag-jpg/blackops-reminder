@@ -33,6 +33,7 @@ const DOCKER_CLIENT_ASSET_EXTENSIONS = /\.(?:svg|png|jpe?g|webp|gif|ico|woff2?|t
 const DOCKER_TEST_SUPPORT_EXTENSIONS = /\.(?:[cm]?[jt]sx?|json|ya?ml|txt|html|css|svg)$/i;
 
 export function isFactoryAsistenteDockerSourcePath(file: string, testPaths: readonly string[] = []) {
+  if (/^script\/[a-zA-Z0-9_./-]+\.(?:[cm]?[jt]s|json)$/.test(file) && !file.includes('..') && !file.includes('/.')) return true;
   if (DOCKER_BUILD_ROOT_FILES.has(file) || DOCKER_BUILD_SCRIPT_FILES.has(file) ||
       FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS.includes(file as typeof FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS[number]) ||
       testPaths.includes(file)) return true;
