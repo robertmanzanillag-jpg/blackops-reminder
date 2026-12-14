@@ -23,6 +23,8 @@ export interface FactoryBuildResult {
 }
 export interface IsolatedCommand {
   workspace: string; argv: string[]; readOnlySource?: boolean; signal?: AbortSignal;
+  /** Optional separate writable mount for evidence emitted by a trusted runner. */
+  artifactDirectory?: string;
 }
 export interface FactoryIsolatedRunEvidence {
   image: string; commandSha256: string; outputSha256: string; exitCode: 0;
@@ -118,9 +120,18 @@ export function createDockerFactoryRunner(options: { image: string; executable?:
       child.on('close', code => { clearTimeout(timer); signal?.removeEventListener('abort', abort); if (signal?.aborted) reject(new Error('ISOLATED_RUNNER_UNAVAILABLE')); else if (code === 0) resolve(); else reject(new Error('ISOLATED_IMAGE_UNAVAILABLE')); });
     });
   };
-  const run = async ({ workspace, argv, readOnlySource = true, signal }: IsolatedCommand): Promise<FactoryIsolatedRunEvidence> => {
+  const run = async ({ workspace, argv, readOnlySource = true, signal, artifactDirectory }: IsolatedCommand): Promise<FactoryIsolatedRunEvidence> => {
     if (!path.isAbsolute(workspace) || /[\r\n,]/.test(workspace) || !argv.length || argv.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('ISOLATED_INPUT_INVALID');
     if (readOnlySource && (!path.isAbsolute(dependenciesPath) || /[\r\n,]/.test(dependenciesPath))) throw new Error('ISOLATED_DEPENDENCIES_INVALID');
+    if (artifactDirectory !== undefined) {
+      const relative = path.relative(workspace, artifactDirectory);
+      if (!path.isAbsolute(artifactDirectory) || /[\r\n,]/.test(artifactDirectory) ||
+          relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+        throw new Error("ISOLATED_ARTIFACT_DIRECTORY_INVALID");
+      }
+      const info = await lstat(artifactDirectory).catch(() => undefined);
+      if (!info?.isDirectory() || info.isSymbolicLink()) throw new Error("ISOLATED_ARTIFACT_DIRECTORY_INVALID");
+    }
     return new Promise<FactoryIsolatedRunEvidence>((resolve, reject) => {
       const name = `factory-${randomUUID()}`;
       const uid = process.getuid?.() ?? 65534, gid = process.getgid?.() ?? 65534;
@@ -130,6 +141,7 @@ export function createDockerFactoryRunner(options: { image: string; executable?:
         args.push('--mount', `type=bind,src=${dependenciesPath},dst=/candidate/node_modules,readonly`);
         args.push('--tmpfs', `/candidate/node_modules/.vite-temp:rw,nosuid,size=64m,mode=1777,uid=${uid},gid=${gid}`);
       }
+      if (artifactDirectory) args.push('--mount', `type=bind,src=${artifactDirectory},dst=/artifacts`);
       if (options.shmSize) args.push(`--shm-size=${options.shmSize}`);
       args.push('--env=HOME=/tmp', '--env=CI=true', '--env=NODE_OPTIONS=--max-old-space-size=4608', '--workdir=/workspace', options.image);
       if (readOnlySource) {
