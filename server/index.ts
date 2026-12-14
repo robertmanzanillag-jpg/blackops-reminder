@@ -1,4 +1,5 @@
 import "./env-loader";
+import {registerDevelopmentDocker} from './software-factory-docker-relay';
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { registerBlackRoomControlRoutes } from "./blackroom-control-routes";
@@ -322,6 +323,9 @@ if (sessionMiddleware) {
 
 // Also protect authentication failures before the owner-bound route runs.
 app.use("/api/marketing-command-center", (_req,res,next)=>{res.setHeader("Cache-Control","no-store");next();});
+if (process.env.NODE_ENV === 'development' && process.env.REPLIT_DEPLOYMENT !== '1' && process.env.SOFTWARE_FACTORY_DEV_DOCKER === 'true' && process.env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY) {
+  registerDevelopmentDocker(app, process.env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY);
+}
 app.use(requireAppUser);
 // Partners (socios) only reach the explicit Black Room / read-only office allowlist; see server/workspace-access.ts.
 app.use(enforceWorkspaceAccess());

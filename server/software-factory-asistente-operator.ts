@@ -660,7 +660,10 @@ async function installed(store: Store) {
     }
     // Claude spend also counts against the factory's monthly API authority (same reserve/settle path as OpenAI).
     const anthropicApiAuthority = { store: configuredSoftwareFactoryStore, owner: () => config.owner };
-    return createAsistenteOperatorComposition(config, { store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
+    const dockerChecks = env.SOFTWARE_FACTORY_DOCKER_ORIGIN && env.NODE_ENV === 'production'
+        ? (await import('./software-factory-docker-relay')).replitDockerRelay(env.SOFTWARE_FACTORY_DOCKER_ORIGIN,env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY || '')
+        : undefined;
+    return createAsistenteOperatorComposition(config, { dockerChecks, store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
         ...("apiPrice" in selected && selected.apiPrice ? {apiPrice:selected.apiPrice}:{}),
         ...("fallback" in selected && selected.fallback ? { fallback: selected.fallback } : {}), ...("priorLedgers" in selected ? { priorLedgers: selected.priorLedgers } : {}),
         // Claude admission rows (any month) count as history even when the
