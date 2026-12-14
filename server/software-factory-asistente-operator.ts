@@ -582,13 +582,31 @@ export async function preflightFactoryOperator({ store }: {
 
 /** Read-only report limits from the existing operator policy. It deliberately
  * does not initialize the code worker, read repository files, or call GitHub. */
+export const FACTORY_CEO_REPORT_ONLY_POLICY = Object.freeze({
+    reservationCents: 35,
+    maxInputTokens: 60_000,
+    maxOutputTokens: 4_096,
+});
+
 export async function loadFactoryCeoReportPolicy(owner: string, env: NodeJS.ProcessEnv = process.env) {
+    if (env.AGENT_COUNCIL_STORAGE !== "postgres") throw Error("FACTORY_CEO_REPORT_POSTGRES_REQUIRED");
+    const inline = env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON?.trim();
+    const privatePath = env.SOFTWARE_FACTORY_OPERATOR_CONFIG?.trim();
+    if (!inline && !privatePath) {
+        const defaultOwner = env.DEFAULT_USER_ID?.trim();
+        const configuredOwner = env.SOFTWARE_FACTORY_OWNER_ID?.trim();
+        if (!defaultOwner || owner !== defaultOwner || (configuredOwner && configuredOwner !== owner)) {
+            throw Error("FACTORY_OPERATOR_OWNER_MISMATCH");
+        }
+        return { ...FACTORY_CEO_REPORT_ONLY_POLICY };
+    }
+
     let raw: string;
-    if (env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON?.trim()) {
-        raw = env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON.trim();
+    if (inline) {
+        raw = inline;
         if (Buffer.byteLength(raw) > 65_536) throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
     } else {
-        raw = await privateFile(env.SOFTWARE_FACTORY_OPERATOR_CONFIG, 65_536);
+        raw = await privateFile(privatePath, 65_536);
     }
     let config: ReturnType<typeof validateAsistenteOperatorConfig>;
     try {

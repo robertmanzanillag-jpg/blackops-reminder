@@ -38,6 +38,7 @@ const exactUsd = (microUsd: number) => `$${(microUsd / 1_000_000).toFixed(6)}`;
 type CeoReportState = {
   orderId: string;
   status: "not_started" | "pending" | "running" | "unknown" | "blocked" | "failed" | "completed";
+  storagePostgres?: boolean;
   jobId?: string;
   reasonCode?: string;
   orderClosed?: boolean;
@@ -71,6 +72,7 @@ function CeoReportSection({ enabled }: { enabled: boolean }) {
     {query.isError && <p role="alert" className="mt-2 text-sm">No se pudo comprobar el estado. Actualiza antes de volver a solicitarlo.</p>}
     {state && <div className="mt-2 space-y-2 text-sm">
       <p>Estado: <strong>{statuses[state.status] ?? state.status}</strong></p>
+      <p>Almacenamiento PostgreSQL: <strong>{state.storagePostgres === true ? "Listo" : "No confirmado"}</strong></p>
       {state.reasonCode && <p className="break-all text-xs text-muted-foreground">Código: {state.reasonCode}</p>}
       {state.status === "unknown" && <p role="alert">No repitas la llamada. El resultado requiere reconciliación manual.</p>}
       {state.status === "completed" && state.report && <>

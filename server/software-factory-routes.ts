@@ -64,8 +64,9 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
   app.get("/api/software-factory/ceo-report", async (req, res) => {
     const owner = requireOwner(req, res);
     if (!owner) return;
-    try { res.json(await ceoReport.read(owner)); }
-    catch { res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE" }); }
+    const storagePostgres = process.env.AGENT_COUNCIL_STORAGE === "postgres";
+    try { res.json({ ...await ceoReport.read(owner), storagePostgres }); }
+    catch { res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE", storagePostgres }); }
   });
   app.post("/api/software-factory/ceo-report", async (req, res) => {
     const owner = requireOwner(req, res);
@@ -74,11 +75,14 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
     if (!ceoReportRequestSchema.safeParse(req.body ?? {}).success) {
       return res.status(400).json({ error: "La solicitud del informe no admite parámetros personalizados." });
     }
+    if (process.env.AGENT_COUNCIL_STORAGE !== "postgres") {
+      return res.json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_POSTGRES_REQUIRED", storagePostgres: false });
+    }
     try {
       const result: CeoReportResponse = await ceoReport.run(owner);
-      res.json(result);
+      res.json({ ...result, storagePostgres: true });
     } catch {
-      res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE" });
+      res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE", storagePostgres: true });
     }
   });
   app.post("/api/software-factory/company-orders", async (req, res) => {

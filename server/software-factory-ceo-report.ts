@@ -21,9 +21,11 @@ import {
 } from "./software-factory-ceo-report-evidence";
 import { getSystemUserId } from "./user-context";
 import { getAgentCouncil } from "./agent-council";
+import { AI_MODEL_DEFAULTS, AI_MODEL_PRICING_VALID_UNTIL, aiModelPrice } from "../shared/ai-model-policy";
 
 export const CEO_REPORT_ORDER_ID = "ord-mxltmmpt-yihs";
 export const CEO_REPORT_JOB_KEY = `ceo-report:${CEO_REPORT_ORDER_ID}`;
+const CEO_REPORT_DEFAULT_MODEL = AI_MODEL_DEFAULTS.code.openai;
 const CEO_REPORT_WORKER_ID = "factory-ceo-report-request";
 const CEO_REPORT_MAX_CONTEXT_BYTES = 240_000;
 const CEO_REPORT_CALL_TIMEOUT_MS = 120_000;
@@ -42,12 +44,38 @@ type FactoryReportRuntime = {
 type ReportPolicy = { reservationCents: number; maxInputTokens: number; maxOutputTokens: number };
 type ReceiptIdentity = { accountScope: string; grantId: string; grantVerificationEvidenceId: string };
 
+/** Use code-owned official pricing only when no operator credit/pricing config exists.
+ * Partial explicit pricing remains explicit and fails closed in deriveConfig. */
+export function factoryCeoReportCreditEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env.OPENAI_SHARED_CREDIT_CONFIG?.trim() || env.OPENAI_SHARED_CREDIT_CONFIG_JSON?.trim()) return env;
+  const explicitRates = [
+    "OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION",
+    "OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION",
+    "OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL",
+  ].some(key => env[key]?.trim());
+  if (explicitRates) return env;
+
+  const model = env.OFFICE_SHARED_CREDIT_PRICING_MODEL?.trim()
+    || env.OFFICE_OPENAI_MODEL?.trim()
+    || CEO_REPORT_DEFAULT_MODEL;
+  const price = aiModelPrice("openai", model);
+  if (!price) throw Error("FACTORY_CEO_REPORT_PRICING_UNVERIFIED");
+  return {
+    ...env,
+    OFFICE_SHARED_CREDIT_PRICING_MODEL: model,
+    OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION: String(price.input / 1_000),
+    OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION: String(price.output / 1_000),
+    OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL: AI_MODEL_PRICING_VALID_UNTIL,
+  };
+}
+
 export type CeoReportPublicReceipt = Pick<FactoryCeoReportReceipt,
   "provider" | "model" | "responseId" | "requestSha256" | "settlementEvidenceId" | "reservedMicroUsd" |
   "actualMicroUsd" | "settledAt" | "inputTokens" | "outputTokens" | "costCents"> & { status: "settled" };
 export type CeoReportResponse = {
   orderId: string;
   status: "not_started" | "pending" | "running" | "unknown" | "blocked" | "failed" | "completed";
+  storagePostgres?: boolean;
   jobId?: string;
   reasonCode?: string;
   orderClosed?: boolean;
@@ -155,15 +183,35 @@ async function createDefaultRuntime(owner: string, job: FactoryJob): Promise<Fac
   const policy = await (await import("./software-factory-asistente-operator")).loadFactoryCeoReportPolicy(owner, env);
   if (policy.reservationCents !== job.reservedCents) throw Error("FACTORY_CEO_REPORT_RESERVATION_CHANGED");
   const now = () => new Date();
-  const credits = await (await import("./shared-openai-credit-runtime")).loadSharedCreditRuntimeForFactoryReport(env, now);
+  const credits = await (await import("./shared-openai-credit-runtime")).loadSharedCreditRuntimeForFactoryReport(factoryCeoReportCreditEnv(env), now);
   const { assertFactoryCreditReady } = await import("./software-factory-diagnostics");
   assertFactoryCreditReady(await credits.ledger.status(), job.reservedCents * 10_000, credits.pricing.validUntil, now().getTime());
   const apiKey = env.OPENAI_API_KEY?.trim() || env.SOFTWARE_FACTORY_OPENAI_API_KEY?.trim() || "";
   const { configuredFactoryApiPrice, apiEvidenceHash } = await import("./factory-api-invocation");
-  const basePrice = { ...credits.pricing, cachedInputNanoUsdPerToken: credits.pricing.inputNanoUsdPerToken };
+  const officialPrice = aiModelPrice("openai", credits.pricing.model);
+  if (!officialPrice || credits.pricing.inputNanoUsdPerToken < officialPrice.input
+    || credits.pricing.outputNanoUsdPerToken < officialPrice.output) {
+    throw Error("FACTORY_CEO_REPORT_PRICING_UNVERIFIED");
+  }
   const apiPrice = env.FACTORY_API_PRICING_CONFIG
     ? configuredFactoryApiPrice("openai", credits.pricing.model, env.FACTORY_API_PRICING_CONFIG)
-    : { ...basePrice, evidenceSha256: apiEvidenceHash(basePrice) };
+    : (() => {
+      // OpenAI's GPT-6.1 Sol page lists $2/$10 per 1M input/output tokens,
+      // $0.10 cached input, and $2.50 cache writes. The shared catalog applies
+      // its documented conservative $5/M long-cache write rate.
+      const validUntil = Date.parse(credits.pricing.validUntil) <= Date.parse(AI_MODEL_PRICING_VALID_UNTIL)
+        ? credits.pricing.validUntil
+        : AI_MODEL_PRICING_VALID_UNTIL;
+      const price = {
+        ...credits.pricing,
+        cachedInputNanoUsdPerToken: officialPrice.cachedInput,
+        cacheWrite30mNanoUsdPerToken: officialPrice.cacheWrite30m,
+        cacheWrite12hNanoUsdPerToken: officialPrice.cacheWrite12h,
+        maxInputTokens: policy.maxInputTokens,
+        validUntil,
+      };
+      return { ...price, evidenceSha256: apiEvidenceHash(price) };
+    })();
   const [{ createFactoryOpenAiTransport }, { createFactoryOpenAiCountTransport, routeFactoryOpenAiRequests }] = await Promise.all([
     import("./software-factory-openai-transport"),
     import("./software-factory-openai-count"),
