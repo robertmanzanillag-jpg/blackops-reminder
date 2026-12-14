@@ -19,7 +19,7 @@ import { createFactoryCompanyOrderScheduler } from "./software-factory-company-s
 import { createTrustedFactoryProposalWorkerOptions } from "./software-factory-runtime";
 import { createAsistenteFactoryBuild } from "./software-factory-asistente-build";
 import { createDockerFactoryRunner } from "./software-factory-builder";
-import { createAsistenteFactoryDockerChecks, FACTORY_ASISTENTE_BROWSER_IMAGE, FACTORY_ASISTENTE_NODE_IMAGE } from "./software-factory-asistente-docker";
+import { createAsistenteFactoryDockerChecks, FACTORY_ASISTENTE_BROWSER_IMAGE, FACTORY_ASISTENTE_NODE_IMAGE, readAsistenteDockerCandidateIdentity } from "./software-factory-asistente-docker";
 import { createAsistenteIndependentReview } from "./software-factory-asistente-review";
 import { createAsistenteReviewSourceLoader } from "./software-factory-asistente-source";
 import { createFactoryAsistenteGitHubClient, FACTORY_ASISTENTE_BASE_BRANCHES } from "./software-factory-github-client";
@@ -147,6 +147,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     apiPrice?: FactoryApiPrice;
     download: typeof fetch;
     readUi: OperatorUiReader;
+    /** Test seam for the trusted isolated Docker checks; production uses pinned runners. */
+    dockerChecks?: ReturnType<typeof createAsistenteFactoryDockerChecks>;
     recoveryPrevious?: import('./software-factory-pipeline').FactoryPipelineDependencies['recoveryPrevious'];
     /** Optional office handoff (operator flag). Enqueues one read-only office
      * review per verified draft PR head; no factory provider call. */
@@ -329,7 +331,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const routesFor = (openAiModel: typeof model): FactoryModelRoute[] | undefined => deps.provider === "anthropic" ? [claudeRoute!]
         : claudeRoute ? [{ provider: "openai", ledger: credits.ledger, model: openAiModel }, claudeRoute] : undefined;
     const draftsToday = async (at: Date, signal?: AbortSignal) => { signal?.throwIfAborted(); return countDraftPullRequestsToday(await store.list(owner), at, ownerKey); };
-    const dockerChecks = createAsistenteFactoryDockerChecks({
+    const dockerChecks = deps.dockerChecks ?? createAsistenteFactoryDockerChecks({
         nodeRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_NODE_IMAGE, timeoutMs: 300000 }),
         browserRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_BROWSER_IMAGE, timeoutMs: 300000, shmSize: "256m" }),
     });
@@ -401,9 +403,21 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         return schedule(requestOwner);
     };
     return { owner, store, reservationCents: config.reservations.discover, readMainOrder, admitWithinCredits, reviewSweep,
-        async createFactoryWorkerOptions() { await project(); return createTrustedFactoryProposalWorkerOptions({ owner, store, now, recoveryPrevious:deps.recoveryPrevious, reservations: config.reservations, scheduleCompanyOrders: scheduleWithReviews, stages: { discover, build, review, simulate: async (p, state, context) => { if (!state.candidate || p.id !== config.projectId)
-                    throw Error("FACTORY_OPERATOR_CANDIDATE_REQUIRED"); const tests = state.evidence.filter(e => e.kind === "tests" && e.passed && e.headSha === state.candidate!.headSha && e.baseSha === state.candidate!.baseSha); const urls = tests.flatMap(e => e.artifactIds).filter(id => /^https:\/\/github\.com\/robertmanzanillag-jpg\/blackops-reminder\/actions\/runs\/[1-9][0-9]*$/.test(id)); if (urls.length !== 1)
-                    throw Error("FACTORY_OPERATOR_RUN_UNVERIFIED"); return { costCents: 0, evidence: await deps.readUi({ projectId: p.id, baseSha: state.candidate.baseSha, headSha: state.candidate.headSha, runId: Number(urls[0].split("/").pop()), signal: context.signal }) }; } } }); }
+        async createFactoryWorkerOptions() { await project(); return createTrustedFactoryProposalWorkerOptions({ owner, store, now, recoveryPrevious:deps.recoveryPrevious, reservations: config.reservations, scheduleCompanyOrders: scheduleWithReviews, stages: { discover, build, review, simulate: async (p, state, context) => {
+            if (!state.candidate || p.id !== config.projectId || p.repo !== ASISTENTE_REPOSITORY) throw Error("FACTORY_OPERATOR_CANDIDATE_REQUIRED");
+            const tests = state.evidence.filter(e => e.kind === "tests" && e.passed && e.warnings.length === 0 &&
+                e.projectId === p.id && e.headSha === state.candidate!.headSha && e.baseSha === state.candidate!.baseSha);
+            if (tests.length !== 1 || !Array.isArray(state.candidate.changedFiles)) throw Error("FACTORY_OPERATOR_DOCKER_EVIDENCE_REQUIRED");
+            const preparedCandidate = readAsistenteDockerCandidateIdentity(tests[0].artifactIds, {
+                repository: p.repo, baseSha: state.candidate.baseSha, headSha: state.candidate.headSha,
+                changedFiles: state.candidate.changedFiles,
+            });
+            return { costCents: 0, evidence: await dockerChecks.simulateCandidate({
+                client, candidate: preparedCandidate, tests: tests[0], projectId: p.id,
+                workflowSha256: config.checks.workflowSha256, harnessSha256: config.ui.harnessSha256,
+                signal: context.signal, now,
+            }) };
+        } } }); }
     };
 }
 /** Startup OpenAI credit conditions that switch the run to Claude: the credit
@@ -522,7 +536,7 @@ async function installed(store: Store) {
     const { createCreditPacer, councilPacerHistory } = await import("./credit-pacer-runtime");
     const pacer = createCreditPacer({ readSnapshot: () => credits.ledger.paceSnapshot(), env, now: () => now().getTime(),
         readHistory: councilPacerHistory(async () => { const raw = await (await getCouncilStore()).read(config.owner); return raw ? JSON.parse(raw) : {}; }) });
-    const githubRequest = createAsistenteGitHubTransport(env.SOFTWARE_FACTORY_GITHUB_TOKEN || "");
+    const githubRequest = env.SOFTWARE_FACTORY_GITHUB_TOKEN || !env.REPL_ID ? createAsistenteGitHubTransport(env.SOFTWARE_FACTORY_GITHUB_TOKEN || "") : await (await import("./software-factory-github-transport")).createReplitAsistenteGitHubTransport();
     const readUi = createOfficeUiArtifactReader({ apiRequest: githubRequest, download: fetch, archiveHosts: config.archiveHosts, allowGitHubResultsAzureHosts: config.allowGitHubResultsAzureHosts, ...config.ui, now });
     let recoveryPool: import('pg').Pool | undefined;
     const recoveryPrevious=async(ownerKey:string,failedId:string,jobId:string)=>{

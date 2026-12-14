@@ -22,22 +22,36 @@ const sha = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
 const DOCKER_ATTESTATION_PREFIX = "factory-asistente-docker-v1:";
 const DOCKER_ATTESTATION_KINDS = ["selected-tests", "typecheck", "build", "browser-regressions", "browser-learning-ui", "office-ui-simulation"] as const;
-const artifact = (kind: string, candidate: PreparedFactoryCandidate, run: FactoryIsolatedRunEvidence) => {
-  if (!run || run.exitCode !== 0 || !digest.test(run.commandSha256) || !digest.test(run.outputSha256) ||
+type PreparedIdentity = Pick<PreparedFactoryCandidate, "repository" | "baseSha" | "headSha" | "patchSha256" | "treeSha" | "branch" | "changedFiles">;
+function validPreparedIdentity(candidate: PreparedIdentity) {
+  return candidate.repository === FACTORY_ASISTENTE_REPOSITORY && sha.test(candidate.baseSha) &&
+    sha.test(candidate.headSha) && candidate.baseSha !== candidate.headSha &&
+    digest.test(candidate.patchSha256) && sha.test(candidate.treeSha) &&
+    candidate.branch === `factory/${candidate.baseSha}-${candidate.patchSha256}` &&
+    Array.isArray(candidate.changedFiles) && candidate.changedFiles.length > 0 &&
+    new Set(candidate.changedFiles).size === candidate.changedFiles.length &&
+    candidate.changedFiles.every(file => typeof file === "string" && file.length > 0);
+}
+
+export const createAsistenteDockerAttestation = (kind: string, candidate: PreparedFactoryCandidate, run: FactoryIsolatedRunEvidence) => {
+  if (!validPreparedIdentity(candidate) || !run || run.exitCode !== 0 || !digest.test(run.commandSha256) || !digest.test(run.outputSha256) ||
       !/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(run.image)) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
   if (!(DOCKER_ATTESTATION_KINDS as readonly string[]).includes(kind)) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
+  const preparedCandidate = { ...candidate, changedFiles: [...candidate.changedFiles] };
   const payload = { version: 1, kind, repository: candidate.repository, baseSha: candidate.baseSha,
-    headSha: candidate.headSha, image: run.image, commandSha256: run.commandSha256,
+    headSha: candidate.headSha, preparedCandidate, image: run.image, commandSha256: run.commandSha256,
     outputSha256: run.outputSha256, exitCode: run.exitCode };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const fingerprint = createHash("sha256").update(JSON.stringify([
-    kind, candidate.repository, candidate.baseSha, candidate.headSha, run.image, run.commandSha256, run.outputSha256, run.exitCode,
+    kind, candidate.repository, candidate.baseSha, candidate.headSha, preparedCandidate,
+    run.image, run.commandSha256, run.outputSha256, run.exitCode,
   ])).digest("hex");
   return `${DOCKER_ATTESTATION_PREFIX}${encoded}:${fingerprint}`;
 };
 
 export function verifyAsistenteDockerArtifact(value: string, expected: {
   kind: typeof DOCKER_ATTESTATION_KINDS[number]; repository: string; baseSha: string; headSha: string;
+  candidate?: PreparedIdentity;
 }) {
   const match = new RegExp(`^${DOCKER_ATTESTATION_PREFIX}([A-Za-z0-9_-]+):([a-f0-9]{64})$`).exec(value);
   if (!match) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
@@ -47,20 +61,46 @@ export function verifyAsistenteDockerArtifact(value: string, expected: {
     if (bytes.toString("base64url") !== match[1]) throw Error();
     payload = JSON.parse(bytes.toString("utf8"));
   } catch { throw Error("FACTORY_DOCKER_ATTESTATION_INVALID"); }
-  if (!payload || Object.keys(payload).sort().join(",") !== "baseSha,commandSha256,exitCode,headSha,image,kind,outputSha256,repository,version" ||
+  if (!payload || Object.keys(payload).sort().join(",") !== "baseSha,commandSha256,exitCode,headSha,image,kind,outputSha256,preparedCandidate,repository,version" ||
       payload.version !== 1 || payload.kind !== expected.kind || payload.repository !== expected.repository ||
       payload.baseSha !== expected.baseSha || payload.headSha !== expected.headSha || payload.exitCode !== 0 ||
       !digest.test(payload.commandSha256) || !digest.test(payload.outputSha256) ||
-      !/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(payload.image)) {
+      !/^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(payload.image) ||
+      !validPreparedIdentity(payload.preparedCandidate) ||
+      (expected.candidate && JSON.stringify(payload.preparedCandidate) !== JSON.stringify(expected.candidate))) {
     throw Error("FACTORY_DOCKER_ATTESTATION_IDENTITY");
   }
   const fingerprint = createHash("sha256").update(JSON.stringify([
-    payload.kind, payload.repository, payload.baseSha, payload.headSha, payload.image,
+    payload.kind, payload.repository, payload.baseSha, payload.headSha, payload.preparedCandidate, payload.image,
     payload.commandSha256, payload.outputSha256, payload.exitCode,
   ])).digest("hex");
   if (fingerprint !== match[2]) throw Error("FACTORY_DOCKER_ATTESTATION_INVALID");
   return payload as { version: 1; kind: typeof DOCKER_ATTESTATION_KINDS[number]; repository: string;
-    baseSha: string; headSha: string; image: string; commandSha256: string; outputSha256: string; exitCode: 0 };
+    baseSha: string; headSha: string; preparedCandidate: PreparedIdentity; image: string;
+    commandSha256: string; outputSha256: string; exitCode: 0 };
+}
+
+/** Reconstructs the original prepared candidate only from complete, matching
+ * Docker attestations already stored in the tests evidence artifactIds. */
+export function readAsistenteDockerCandidateIdentity(artifactIds: readonly string[], expected: {
+  repository: string; baseSha: string; headSha: string; changedFiles: readonly string[];
+}): PreparedIdentity {
+  const kinds = ["selected-tests", "typecheck", "build", "browser-regressions", "browser-learning-ui"] as const;
+  const matches = kinds.map(kind => {
+    const rows = artifactIds.map(id => {
+      try { return verifyAsistenteDockerArtifact(id, { kind, ...expected }); }
+      catch { return undefined; }
+    }).filter((row): row is NonNullable<typeof row> => !!row);
+    if (rows.length !== 1) throw Error("FACTORY_DOCKER_CANDIDATE_EVIDENCE_INVALID");
+    return rows[0]!;
+  });
+  const identity = matches[0]!.preparedCandidate;
+  if (!validPreparedIdentity(identity) ||
+      JSON.stringify(identity.changedFiles) !== JSON.stringify([...expected.changedFiles]) ||
+      matches.some(row => JSON.stringify(row.preparedCandidate) !== JSON.stringify(identity))) {
+    throw Error("FACTORY_DOCKER_CANDIDATE_EVIDENCE_INVALID");
+  }
+  return identity;
 }
 
 export function createAsistenteFactoryDockerChecks(options: {
@@ -140,7 +180,7 @@ export function createAsistenteFactoryDockerChecks(options: {
         if (result.commandSha256 !== createHash("sha256").update(JSON.stringify(argv)).digest("hex")) {
           throw Error("FACTORY_DOCKER_COMMAND_ATTESTATION_INVALID");
         }
-        return artifact(kind, candidate, result);
+        return createAsistenteDockerAttestation(kind, candidate, result);
       };
       const artifacts: string[] = [];
       artifacts.push(await run(options.browserRunner, "selected-tests", [
@@ -186,9 +226,10 @@ export function createAsistenteFactoryDockerChecks(options: {
       throw Error("FACTORY_DOCKER_SIMULATION_EVIDENCE_REQUIRED");
     }
     const requiredKinds = ["selected-tests", "typecheck", "build", "browser-regressions", "browser-learning-ui"] as const;
-    const checkedArtifacts = tests.artifactIds.map(id => {
+    const dockerArtifactIds = tests.artifactIds.filter(id => id.startsWith(DOCKER_ATTESTATION_PREFIX));
+    const checkedArtifacts = dockerArtifactIds.map(id => {
       const candidates = requiredKinds.map(kind => {
-        try { return verifyAsistenteDockerArtifact(id, { kind, repository: candidate.repository, baseSha: candidate.baseSha, headSha: candidate.headSha }); }
+        try { return verifyAsistenteDockerArtifact(id, { kind, repository: candidate.repository, baseSha: candidate.baseSha, headSha: candidate.headSha, candidate }); }
         catch { return undefined; }
       }).filter(Boolean);
       if (candidates.length !== 1) throw Error("FACTORY_DOCKER_SIMULATION_EVIDENCE_REQUIRED");
@@ -212,6 +253,16 @@ export function createAsistenteFactoryDockerChecks(options: {
     await mkdir(workspace, { recursive: true, mode: 0o700 });
     await mkdir(evidenceDirectory, { recursive: true, mode: 0o700 });
     try {
+      const commit = (await input.client.git.getCommit({
+        owner: FACTORY_ASISTENTE_REPOSITORY.split("/")[0],
+        repo: FACTORY_ASISTENTE_REPOSITORY.split("/")[1],
+        commit_sha: candidate.headSha,
+      })).data;
+      if (commit.sha !== candidate.headSha || commit.tree?.sha !== candidate.treeSha ||
+          !Array.isArray(commit.parents) || commit.parents.length !== 1 || commit.parents[0]?.sha !== candidate.baseSha ||
+          commit.message !== `Factory candidate ${candidate.patchSha256}`) {
+        throw Error("FACTORY_DOCKER_CANDIDATE_IDENTITY_UNVERIFIED");
+      }
       const exporter = createGitHubFactorySourceExporter({
         repositories: [FACTORY_ASISTENTE_REPOSITORY],
         client: { rest: { git: {
@@ -266,7 +317,7 @@ export function createAsistenteFactoryDockerChecks(options: {
         workflowSha256: input.workflowSha256, harnessSha256: input.harnessSha256,
         source: "docker", dockerImage: FACTORY_ASISTENTE_BROWSER_IMAGE, now: input.now(),
       });
-      evidence.artifactIds.push(artifact("office-ui-simulation", candidate, run));
+      evidence.artifactIds.push(createAsistenteDockerAttestation("office-ui-simulation", candidate, run));
       return evidence;
     } finally {
       await rm(root, { recursive: true, force: true });

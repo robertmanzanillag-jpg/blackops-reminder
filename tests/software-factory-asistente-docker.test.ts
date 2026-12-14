@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
-import { createAsistenteFactoryDockerChecks, FACTORY_ASISTENTE_BROWSER_IMAGE, FACTORY_ASISTENTE_NODE_IMAGE } from "../server/software-factory-asistente-docker";
+import { createAsistenteFactoryDockerChecks, FACTORY_ASISTENTE_BROWSER_IMAGE, FACTORY_ASISTENTE_NODE_IMAGE, readAsistenteDockerCandidateIdentity } from "../server/software-factory-asistente-docker";
 import type { FactoryIsolatedRunEvidence } from "../server/software-factory-builder";
 
 const gitHash = (type: string, bytes: Buffer) => createHash("sha1").update(`${type} ${bytes.length}\0`).update(bytes).digest("hex");
@@ -45,8 +45,9 @@ async function fixture(failAt?: string) {
     nodeRunner: makeRunner(FACTORY_ASISTENTE_NODE_IMAGE),
     browserRunner: makeRunner(FACTORY_ASISTENTE_BROWSER_IMAGE),
   });
-  const candidate: any = { repository, baseSha, headSha, patchSha256: "e".repeat(64), treeSha,
-    branch: "factory/test", changedFiles: ["tests/sample.test.ts"] };
+  const patchSha256 = "e".repeat(64);
+  const candidate: any = { repository, baseSha, headSha, patchSha256, treeSha,
+    branch: `factory/${baseSha}-${patchSha256}`, changedFiles: ["tests/sample.test.ts"] };
   return { checks, client, candidate, runs, get preflights() { return preflights; } };
 }
 
@@ -57,7 +58,11 @@ test("Asistente Docker checks bind test, typecheck, build and browser evidence t
   assert.ok("artifactIds" in result);
   if (!("artifactIds" in result)) return;
   assert.equal(result.artifactIds.length, 5);
-  assert.ok(result.artifactIds.every(value => /^factory-asistente-docker-v1:[a-f0-9]{64}$/.test(value)));
+  assert.ok(result.artifactIds.every(value => /^factory-asistente-docker-v1:[A-Za-z0-9_-]+:[a-f0-9]{64}$/.test(value)));
+  assert.deepEqual(readAsistenteDockerCandidateIdentity(result.artifactIds, {
+    repository: f.candidate.repository, baseSha: f.candidate.baseSha, headSha: f.candidate.headSha,
+    changedFiles: f.candidate.changedFiles,
+  }), f.candidate);
   assert.deepEqual(f.runs.map(run => run.argv), [
     ["node", "--import", "tsx", "--test", "tests/sample.test.ts"],
     ["npm", "run", "check", "--", "--tsBuildInfoFile", "/tmp/factory-tsbuildinfo"],

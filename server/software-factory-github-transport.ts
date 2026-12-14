@@ -179,5 +179,5 @@ export async function createReplitAsistenteGitHubTransport() {
   const { ReplitConnectors } = await import("@replit/connectors-sdk");
   const connectors = new ReplitConnectors();
   return createAsistenteGitHubConnectorTransport((path, init) =>
-    connectors.proxy("github", path, init));
+    connectors.proxy("github", path, { method: init.method, headers: Object.fromEntries(new Headers(init.headers).entries()), signal: init.signal, ...(typeof init.body === "string" ? { body: JSON.parse(init.body) } : {}) }));
 }
