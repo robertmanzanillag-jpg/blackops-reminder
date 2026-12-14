@@ -18,8 +18,8 @@ async function closeServerBeforeBrowser(server) {
 }
 
 test('Office > Factory owner can request a report and see its OpenAI response ID', async t => {
-  const savedEnv={NODE_ENV:process.env.NODE_ENV,DEFAULT_USER_ID:process.env.DEFAULT_USER_ID,SESSION_SECRET:process.env.SESSION_SECRET,ALLOW_DEV_USER_FALLBACK:process.env.ALLOW_DEV_USER_FALLBACK,PUBLIC_APP_URL:process.env.PUBLIC_APP_URL};
-  Object.assign(process.env,{NODE_ENV:'test',DEFAULT_USER_ID:'factory-owner',SESSION_SECRET:'factory-panel-fixture-secret',ALLOW_DEV_USER_FALLBACK:'true'});
+  const savedEnv={NODE_ENV:process.env.NODE_ENV,DEFAULT_USER_ID:process.env.DEFAULT_USER_ID,SESSION_SECRET:process.env.SESSION_SECRET,ALLOW_DEV_USER_FALLBACK:process.env.ALLOW_DEV_USER_FALLBACK,PUBLIC_APP_URL:process.env.PUBLIC_APP_URL,AGENT_COUNCIL_STORAGE:process.env.AGENT_COUNCIL_STORAGE};
+  Object.assign(process.env,{NODE_ENV:'test',DEFAULT_USER_ID:'factory-owner',SESSION_SECRET:'factory-panel-fixture-secret',ALLOW_DEV_USER_FALLBACK:'true',AGENT_COUNCIL_STORAGE:'postgres'});
   const temp = await mkdtemp(path.join(os.tmpdir(),'factory-panel-'));
   let server, browser;
   t.after(async()=>{
