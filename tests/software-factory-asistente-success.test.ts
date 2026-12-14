@@ -34,7 +34,10 @@ test("Asistente exact source to tested draft PR charges shared credit once and n
   await ledger.settle({ key: "office:review", actualMicroUsd: 20_000, evidenceId: "office-response" });
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
   const build = createAsistenteFactoryBuild({ ledger, baseBranch, maxFilesPerOrder: 6, maxOutputTokens: 1000, now, maxPolls: 1,
-    dockerChecks: { preflight: async () => ({}), verifyCandidate: async ({ candidate, testPaths, signal }) => {
+    dockerChecks: { verifyBaseFingerprint: async ({baseSha,testPaths,signal}) => {
+      assert.equal(baseSha,base); assert.deepEqual(testPaths,["tests/agent-search.test.ts"]); assert.equal(signal.aborted,false);
+      return {fingerprintSha256:createHash("sha256").update(base).digest("hex")};
+    }, preflight: async () => ({}), verifyCandidate: async ({ candidate, testPaths, signal }) => {
       calls.push("docker"); assert.equal(signal.aborted, false); assert.equal(candidate.baseSha, base); assert.equal(candidate.headSha, head);
       assert.deepEqual(testPaths, ["tests/agent-search.test.ts"]); return { artifactIds: ["factory-asistente-docker-v1:tests", "factory-asistente-docker-v1:build"] };
     } },

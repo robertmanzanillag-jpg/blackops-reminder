@@ -396,6 +396,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         const ref = (await client.git.getRef({ owner: "robertmanzanillag-jpg", repo: "blackops-reminder", ref: `heads/${config.baseBranch}` })).data;
         if (ref.ref !== `refs/heads/${config.baseBranch}` || !sha.safeParse(ref.object?.sha).success)
             throw Error("FACTORY_OPERATOR_GITHUB_PREFLIGHT_FAILED");
+        await dockerChecks.verifyBaseFingerprint({ client, baseSha: ref.object.sha, testPaths: [], signal });
         const minimumCredit = (config.reservations.build + config.reservations.review) * 10000;
         assertFactoryCreditReady(await credits.ledger.status(), minimumCredit, credits.pricing.validUntil, now().getTime());
         signal.throwIfAborted();
