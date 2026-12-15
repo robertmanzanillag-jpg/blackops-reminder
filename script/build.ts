@@ -181,6 +181,24 @@ async function buildAll() {
     external: externals,
     logLevel: "error",
   });
+  // Bounded office executor for the signed office wake (server/office-wake-child.ts).
+  await esbuild({
+    entryPoints: ["script/office-worker-once.ts"],
+    platform: "node", bundle: true, format: "cjs",
+    outfile: "dist/office-worker-once.cjs",
+    // The entry imports script/office-windows-worker.mjs, whose own run-as-main guard reads
+    // import.meta.url. CommonJS output leaves import.meta empty (the guard would throw on load), so pin
+    // a URL that can never equal the launched file: the bundle only ever runs the once-entry's main().
+    define: { "process.env.NODE_ENV": '"production"', "import.meta.url": '"file:///bundled/office-worker-once-entry"' },
+    minify: true, external: externals, logLevel: "error",
+  });
+  await esbuild({
+    entryPoints: ["script/shared-credit-config-from-db.ts"],
+    platform: "node", bundle: true, format: "cjs",
+    outfile: "dist/shared-credit-config-from-db.cjs",
+    define: { "process.env.NODE_ENV": '"production"' },
+    minify: true, external: externals, logLevel: "error",
+  });
   await esbuild({
     entryPoints: ["script/software-factory-worker.ts"],
     platform: "node", bundle: true, format: "cjs",

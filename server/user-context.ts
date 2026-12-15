@@ -168,6 +168,10 @@ export function isPublicApiRequest(req: Request): boolean {
   if (path === "/api/integrations/kong/mirror-reports") {
     return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
   }
+  // Office wake from the always-on caller: the handler requires the HMAC signature and a fresh timestamp.
+  if (path === "/api/integrations/office/wake") {
+    return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
+  }
   return isPublicApiPath(path);
 }
 
