@@ -1,3 +1,4 @@
+import { djCampaignDesks } from "@shared/kong-dj-campaign-desks";
 import { buildOfficeKongCentralSignals, type OfficeKongCentralSignal } from "./office-kong-central-agents";
 import type { AgentLiveStatus } from "./agent-live-status";
 import { isOnDutyWindow, ON_DUTY_DAY_MS, onDutyStatus } from "@shared/office-on-duty";
@@ -36,9 +37,9 @@ export function createKongRingAssignment(cities: OfficeCityRoom[], now: number):
 const centralGroups = [
   { id: "kong-direction", name: "Dirección KONG", color: "#fbbf24", ids: ["chief_of_staff", "city_operations", "legacy_ceo"] },
   { id: "kong-operations", name: "Operaciones KONG", color: "#a3e635", ids: ["customer_operations", "venue_deals", "promoters_partnerships", "restaurant_secretary", "restaurant_deals"] },
-  { id: "kong-growth", name: "Crecimiento KONG", color: "#38bdf8", ids: ["growth_analytics", "finance_risk"] },
+  { id: "kong-growth", name: "Crecimiento KONG", color: "#38bdf8", ids: ["growth_analytics", "finance_risk", ...djCampaignDesks.map(desk => desk.id)] },
 ];
-const names: Record<string, string> = { chief_of_staff: "Coordinación KONG", city_operations: "Operaciones de ciudades", legacy_ceo: "CEO bajo demanda", customer_operations: "Atención al cliente", venue_deals: "Venues", promoters_partnerships: "Promotores y mesas", restaurant_secretary: "Secretaría de restaurantes", restaurant_deals: "Acuerdos de restaurantes", growth_analytics: "Crecimiento y analítica", finance_risk: "Finanzas y riesgo", product_reliability: "Producto y fiabilidad", kong_ai_chat: "KONG AI" };
+const names: Record<string, string> = { ...Object.fromEntries(djCampaignDesks.map(desk => [desk.id, desk.name])), chief_of_staff: "Coordinación KONG", city_operations: "Operaciones de ciudades", legacy_ceo: "CEO bajo demanda", customer_operations: "Atención al cliente", venue_deals: "Venues", promoters_partnerships: "Promotores y mesas", restaurant_secretary: "Secretaría de restaurantes", restaurant_deals: "Acuerdos de restaurantes", growth_analytics: "Crecimiento y analítica", finance_risk: "Finanzas y riesgo", product_reliability: "Producto y fiabilidad", kong_ai_chat: "KONG AI" };
 
 type KongCentralAgent = NonNullable<OfficeKongAuditResult["evidence"]>["agents"][number];
 const WAITING_FIRST_RUN = /esperando (su )?primera ejecuci[oó]n/i;
@@ -91,7 +92,7 @@ export function buildKongOfficeWing(evidence: OfficeKongAuditResult["evidence"] 
     }
     const status = kongDeskStatus(fresh ? source : undefined, Boolean(source && evidence && !fresh), now);
     if (source && fresh) { status.problems = [...new Set([source.state === "attention" ? source.blocker : null, ...source.issues].filter((item): item is string => Boolean(item)))]; status.activity = [source.responsibility, source.nextAction].filter(Boolean); }
-    return { id: `kong:${id}`, name: source?.name || names[id] || id, role: source?.owner || "KONG", description: source?.responsibility || "Puesto KONG; esperando evidencia del backend.", color: "#a3e635", status };
+    return { id: `kong:${id}`, name: source?.name || names[id] || id, role: source?.owner || "KONG", description: source?.responsibility || djCampaignDesks.find(desk => desk.id === id)?.job || "Puesto KONG; esperando evidencia del backend.", color: "#a3e635", status };
   });
   agents.push(
     { id: KONG_INVITATION_AGENT_ID, name: KONG_INVITATION_NAME, role: "Coordinador externo autorizado", description: "Valida contactos individuales y prepara cohortes. El único envío permanece en Apps Script; registra revisiones, admisiones y recibos separados.", color: "#a3e635", status: kongInvitationStatus(invitationReceipt, now) },
