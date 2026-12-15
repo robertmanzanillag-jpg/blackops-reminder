@@ -65,6 +65,7 @@ import { registerClippersOrchestraRoutes } from "./clippers-orchestra-routes";
 import { registerClippersStreamerRoutes } from "./clippers-streamers-status";
 import { getClipperWorkerRuntimeStatus } from "./clippers-runtime-status";
 import { registerOfficeRoutes } from "./office-routes";
+import { registerOfficeWakeRoutes, stopOfficeWake } from "./office-wake-routes";
 import { registerOfficeBusinessRoutes } from "./office-business-routes";
 import { registerSoftwareFactoryRoutes } from "./software-factory-routes";
 import { registerSoftwareFactoryAgentsRoutes } from "./software-factory-agents-routes";
@@ -322,6 +323,8 @@ export async function registerRoutes(
 ): Promise<Server> {
   app.use(ceoDomainRouteGuard);
   registerOfficeRoutes(app);
+  registerOfficeWakeRoutes(app);
+  httpServer.once("close", stopOfficeWake);
   registerKongRepairRoutes(app);
   registerKongMirrorRoutes(app);
   registerOfficeBusinessRoutes(app);

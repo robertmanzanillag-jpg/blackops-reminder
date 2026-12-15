@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T03:51:56Z",
+  "generatedAt": "2026-12-14T04:48:37+00:00",
   "repoRoot": ".",
   "packageName": "rest-express",
   "scripts": {
@@ -126,18 +126,25 @@
     "test:social-hub": "node --import tsx --test tests/social-hub.test.ts"
   },
   "totals": {
-    "filesVisible": 1662,
-    "filesIndexed": 1490,
-    "imports": 6457,
-    "routes": 1124,
-    "symbols": 35663
+    "filesVisible": 1668,
+    "filesIndexed": 1496,
+    "imports": 6491,
+    "routes": 1125,
+    "symbols": 35864
   },
   "directories": {
-    "tests": {
-      "files": 430,
-      "indexed": 425,
+    "server": {
+      "files": 332,
+      "indexed": 325,
       "kinds": {
-        "test": 430
+        "server": 332
+      }
+    },
+    "tests": {
+      "files": 432,
+      "indexed": 427,
+      "kinds": {
+        "test": 432
       }
     },
     ".": {
@@ -351,13 +358,6 @@
       "indexed": 1,
       "kinds": {
         "script": 4
-      }
-    },
-    "server": {
-      "files": 328,
-      "indexed": 321,
-      "kinds": {
-        "server": 328
       }
     },
     "server/blackroom-team": {
@@ -32440,6 +32440,7 @@
         "./revenue-engine",
         "./routes",
         "./session-config",
+        "./software-factory-docker-relay",
         "./static",
         "./storage",
         "./telegram-chat",
@@ -37549,6 +37550,155 @@
       "routes": []
     },
     {
+      "path": "server/office-wake-child.ts",
+      "kind": "server",
+      "imports": [
+        "./office-wake",
+        "node:child_process",
+        "node:fs",
+        "node:os",
+        "node:path"
+      ],
+      "exports": [
+        "OFFICE_CHILD_ENTRY",
+        "OFFICE_CHILD_KILL_AFTER_MS",
+        "OFFICE_CHILD_TERM_MS",
+        "OFFICE_CREDIT_ENTRY",
+        "OFFICE_CREDIT_TERM_MS",
+        "OfficeChildOptions",
+        "buildCreditChildEnv",
+        "buildOfficeChildEnv",
+        "parseOfficeFailureCode",
+        "parseOfficeResult",
+        "runOfficeChild"
+      ],
+      "symbols": [
+        "BASICS",
+        "Env",
+        "OFFICE_CHILD_ENTRY",
+        "OFFICE_CHILD_KILL_AFTER_MS",
+        "OFFICE_CHILD_TERM_MS",
+        "OFFICE_CREDIT_ENTRY",
+        "OFFICE_CREDIT_TERM_MS",
+        "PASSTHROUGH",
+        "Spawn",
+        "TAIL_BYTES",
+        "buildCreditChildEnv",
+        "buildOfficeChildEnv",
+        "child",
+        "creditEntry",
+        "creditFile",
+        "cwd",
+        "derived",
+        "entry",
+        "exists",
+        "fallback",
+        "keepTail",
+        "killAfterMs",
+        "line",
+        "lines",
+        "matches",
+        "model",
+        "parseOfficeFailureCode",
+        "parseOfficeResult",
+        "privateDir",
+        "read",
+        "result",
+        "revision",
+        "run",
+        "runNode",
+        "runOfficeChild",
+        "settle",
+        "spawn",
+        "termTimer",
+        "terminate",
+        "value"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/office-wake-routes.ts",
+      "kind": "server",
+      "imports": [
+        "./office-wake",
+        "./office-wake-child",
+        "express"
+      ],
+      "exports": [
+        "handleOfficeWake",
+        "registerOfficeWakeRoutes",
+        "stopOfficeWake"
+      ],
+      "symbols": [
+        "Wake",
+        "defaultWake",
+        "env",
+        "handleOfficeWake",
+        "operator",
+        "registerOfficeWakeRoutes",
+        "result",
+        "stopOfficeWake"
+      ],
+      "routes": []
+    },
+    {
+      "path": "server/office-wake.ts",
+      "kind": "server",
+      "imports": [
+        "node:crypto"
+      ],
+      "exports": [
+        "OFFICE_WAKE_FACTORY_INTERVAL_MS",
+        "OFFICE_WAKE_MAX_BODY_BYTES",
+        "OFFICE_WAKE_MAX_SKEW_MS",
+        "OFFICE_WAKE_MIN_INTERVAL_MS",
+        "OFFICE_WAKE_PATH",
+        "OfficeCycleResult",
+        "OfficeWakeAction",
+        "OfficeWakeDeps",
+        "OfficeWakeFactoryView",
+        "OfficeWakeLast",
+        "OfficeWakeRequest",
+        "OfficeWakeTarget",
+        "OfficeWakeView",
+        "createOfficeWake",
+        "officeWakeEnabled",
+        "officeWakeSecret",
+        "signOfficeWake",
+        "verifyOfficeWake"
+      ],
+      "symbols": [
+        "Env",
+        "OFFICE_WAKE_FACTORY_INTERVAL_MS",
+        "OFFICE_WAKE_MAX_BODY_BYTES",
+        "OFFICE_WAKE_MAX_SKEW_MS",
+        "OFFICE_WAKE_MIN_INTERVAL_MS",
+        "OFFICE_WAKE_PATH",
+        "SAFE_CODE",
+        "body",
+        "chosen",
+        "createOfficeWake",
+        "expected",
+        "factoryDue",
+        "finish",
+        "log",
+        "message",
+        "now",
+        "officeWakeEnabled",
+        "officeWakeSecret",
+        "received",
+        "run",
+        "safeCode",
+        "secret",
+        "signOfficeWake",
+        "startOffice",
+        "startedAt",
+        "verifyOfficeWake",
+        "view"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/office-web-role-live.ts",
       "kind": "server",
       "imports": [
@@ -39436,6 +39586,7 @@
         "./office-routes",
         "./office-runtime",
         "./office-source-document-sync",
+        "./office-wake-routes",
         "./portfolio-agent",
         "./promo-video-agent",
         "./public-local-news",
@@ -41812,6 +41963,7 @@
         "model",
         "publisher",
         "readAcceptance",
+        "reason",
         "ref",
         "repository",
         "result",
@@ -41840,21 +41992,30 @@
       ],
       "exports": [
         "FACTORY_ASISTENTE_BROWSER_IMAGE",
+        "FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS",
         "FACTORY_ASISTENTE_NODE_IMAGE",
         "FactoryAsistenteDockerRunner",
         "createAsistenteDockerAttestation",
         "createAsistenteFactoryDockerChecks",
+        "isFactoryAsistenteDockerSourcePath",
         "readAsistenteDockerCandidateIdentity",
         "verifyAsistenteDockerArtifact"
       ],
       "symbols": [
         "DOCKER_ATTESTATION_KINDS",
         "DOCKER_ATTESTATION_PREFIX",
+        "DOCKER_BUILD_ROOT_FILES",
+        "DOCKER_BUILD_SCRIPT_FILES",
+        "DOCKER_CLIENT_ASSET_EXTENSIONS",
+        "DOCKER_CODE_EXTENSIONS",
+        "DOCKER_TEST_SUPPORT_EXTENSIONS",
         "FACTORY_ASISTENTE_BROWSER_IMAGE",
+        "FACTORY_ASISTENTE_DOCKER_FIXED_TEST_PATHS",
         "FACTORY_ASISTENTE_NODE_IMAGE",
         "PreparedIdentity",
         "argv",
         "base",
+        "baseFingerprint",
         "baseRoot",
         "bytes",
         "candidates",
@@ -41865,6 +42026,8 @@
         "dependencyFingerprint",
         "digest",
         "dockerArtifactIds",
+        "dockerBaseFingerprintPaths",
+        "dockerBuildSourceFilter",
         "dockerScriptSha256",
         "encoded",
         "evidence",
@@ -41873,32 +42036,43 @@
         "exporter",
         "files",
         "fingerprint",
+        "fingerprintSourcePaths",
         "harnessSha256",
         "head",
         "identity",
+        "info",
+        "isFactoryAsistenteDockerSourcePath",
         "kinds",
         "localDeps",
+        "localFingerprint",
         "localHarnessFiles",
         "localHarnessSha256",
         "match",
         "matches",
         "name",
+        "parentInfo",
+        "parts",
         "payload",
         "preflight",
         "preparedCandidate",
+        "protectedTestPath",
         "readAsistenteDockerCandidateIdentity",
         "reportBytes",
         "requiredKinds",
         "result",
         "root",
+        "rootInfo",
         "rows",
         "run",
         "screenshots",
         "sha",
         "simulateCandidate",
+        "sourcePaths",
+        "target",
         "validPreparedIdentity",
         "verifiedSourceFiles",
         "verifyAsistenteDockerArtifact",
+        "verifyBaseFingerprint",
         "verifyCandidate",
         "workflowSha256",
         "workspace"
@@ -42667,6 +42841,57 @@
       "routes": []
     },
     {
+      "path": "server/software-factory-docker-relay.ts",
+      "kind": "server",
+      "imports": [
+        "./software-factory-asistente-docker",
+        "./software-factory-builder",
+        "./software-factory-github-client",
+        "./software-factory-github-transport",
+        "express",
+        "node:crypto",
+        "node:timers/promises"
+      ],
+      "exports": [
+        "registerDevelopmentDocker",
+        "replitDockerRelay"
+      ],
+      "symbols": [
+        "Checks",
+        "Payload",
+        "baseSha",
+        "branch",
+        "c",
+        "call",
+        "checks",
+        "client",
+        "deadline",
+        "head",
+        "id",
+        "isolated",
+        "job",
+        "keyOk",
+        "local",
+        "mac",
+        "maxAge",
+        "message",
+        "msg",
+        "paths",
+        "ref",
+        "registerDevelopmentDocker",
+        "replitDockerRelay",
+        "repo",
+        "request",
+        "response",
+        "route",
+        "seen",
+        "send",
+        "sha",
+        "valid"
+      ],
+      "routes": []
+    },
+    {
       "path": "server/software-factory-encrypted-state.ts",
       "kind": "server",
       "imports": [
@@ -42959,6 +43184,7 @@
         "commit",
         "createGitHubFactorySourceExporter",
         "encoded",
+        "include",
         "info",
         "limit",
         "maxFiles",
@@ -42976,6 +43202,7 @@
         "segments",
         "selected",
         "sha",
+        "sourcePathFilter",
         "target",
         "tree"
       ],
@@ -42990,6 +43217,7 @@
       "exports": [
         "FACTORY_IDLE_POLL_MS",
         "FactoryLoopClock",
+        "notifyFactoryOrderSaved",
         "runSoftwareFactoryLoop"
       ],
       "symbols": [
@@ -42998,6 +43226,9 @@
         "finish",
         "maintain",
         "maintenanceStop",
+        "notifyFactoryOrderSaved",
+        "orderSaved",
+        "pending",
         "report",
         "runSoftwareFactoryLoop",
         "stop",
@@ -43758,6 +43989,7 @@
         "o",
         "p",
         "patchSha256",
+        "preflight",
         "project",
         "protectedName",
         "published",
@@ -60390,6 +60622,56 @@
       "routes": []
     },
     {
+      "path": "tests/office-wake.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/office-wake",
+        "../server/office-wake-child",
+        "../server/office-wake-routes",
+        "../server/user-context",
+        "node:assert/strict",
+        "node:events",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "CHILD_ENV",
+        "Call",
+        "ENV",
+        "NOW",
+        "SECRET",
+        "aborted",
+        "again",
+        "call",
+        "child",
+        "controller",
+        "creditFile",
+        "derived",
+        "fakeChild",
+        "fallback",
+        "first",
+        "flush",
+        "fs",
+        "h",
+        "harness",
+        "neverAborted",
+        "none",
+        "only",
+        "request",
+        "scripted",
+        "second",
+        "signed",
+        "spawn",
+        "started",
+        "status",
+        "stuck",
+        "unconfirmed",
+        "verify",
+        "wake"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/office-web-role-live.test.ts",
       "kind": "test",
       "imports": [
@@ -61730,6 +62012,7 @@
         "../server/shared-openai-credit-ledger",
         "../server/software-factory",
         "../server/software-factory-asistente-build",
+        "../server/software-factory-company-auto",
         "../server/software-factory-pipeline",
         "node:assert/strict",
         "node:crypto",
@@ -61771,8 +62054,10 @@
       "path": "tests/software-factory-asistente-docker.test.ts",
       "kind": "test",
       "imports": [
+        "../script/software-factory-ui-static.mjs",
         "../server/software-factory-asistente-docker",
         "../server/software-factory-builder",
+        "../server/software-factory-office-ui-evidence",
         "node:assert/strict",
         "node:crypto",
         "node:fs/promises",
@@ -61781,21 +62066,43 @@
       ],
       "exports": [],
       "symbols": [
+        "artifactIds",
+        "baseFingerprintFixture",
         "baseSha",
         "blob",
+        "cases",
         "checks",
         "content",
+        "digest",
+        "drift",
         "entries",
+        "evidence",
+        "evidenceDirectory",
         "f",
+        "file",
         "files",
         "fixture",
         "gitHash",
+        "hash",
+        "kinds",
         "makeRunner",
+        "manifest",
+        "manifestFiles",
+        "name",
+        "now",
         "packageJson",
         "patchSha256",
+        "paths",
+        "png",
+        "report",
         "repository",
         "result",
-        "testText"
+        "screenshots",
+        "segments",
+        "selectedTestPath",
+        "target",
+        "testText",
+        "verified"
       ],
       "routes": []
     },
@@ -62278,6 +62585,33 @@
       "routes": []
     },
     {
+      "path": "tests/software-factory-docker-relay.test.ts",
+      "kind": "test",
+      "imports": [
+        "../server/software-factory-docker-relay",
+        "express",
+        "node:assert/strict",
+        "node:crypto",
+        "node:events",
+        "node:test"
+      ],
+      "exports": [],
+      "symbols": [
+        "addr",
+        "app",
+        "base",
+        "baseSha",
+        "key",
+        "origin",
+        "original",
+        "proof",
+        "relay",
+        "server",
+        "signal"
+      ],
+      "routes": []
+    },
+    {
       "path": "tests/software-factory-encrypted-state.test.ts",
       "kind": "test",
       "imports": [
@@ -62452,7 +62786,9 @@
         "dir",
         "exporter",
         "f",
+        "filtered",
         "fixture",
+        "linked",
         "missing",
         "small",
         "tree",
@@ -63007,6 +63343,7 @@
         "/agents-office",
         "/api/software-factory",
         "/api/software-factory/:action",
+        "/api/software-factory/agents",
         "/api/workspace/me",
         "/panel.js"
       ]
@@ -64211,6 +64548,7 @@
     "tests/office-token-budget.test.ts",
     "tests/office-training-receipts.test.ts",
     "tests/office-verification.test.ts",
+    "tests/office-wake.test.ts",
     "tests/office-web-role-live.test.ts",
     "tests/office-web-role-sources.test.ts",
     "tests/office-web-role-store.test.ts",
@@ -64265,6 +64603,7 @@
     "tests/software-factory-company.test.ts",
     "tests/software-factory-db-cli.test.ts",
     "tests/software-factory-diagnostics.test.ts",
+    "tests/software-factory-docker-relay.test.ts",
     "tests/software-factory-encrypted-state.test.ts",
     "tests/software-factory-gcs.test.ts",
     "tests/software-factory-github-client.test.ts",

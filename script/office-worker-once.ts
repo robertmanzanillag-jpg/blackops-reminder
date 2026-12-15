@@ -93,6 +93,6 @@ async function main() {
     await lockPool.end().catch(() => undefined);
   }
 }
-if (process.argv[1]?.endsWith("office-worker-once.ts")) void main().catch(error => { console.error(`Office one-shot unavailable; no automatic replay. code=${safeFailureCode(error)}`); process.exitCode = 1; })
+if (/office-worker-once\.(ts|cjs)$/.test(process.argv[1] ?? "")) void main().catch(error => { console.error(`Office one-shot unavailable; no automatic replay. code=${safeFailureCode(error)}`); process.exitCode = 1; })
   // Shared database clients (council, queue) may keep the event loop alive after the bounded run.
   .finally(() => process.exit(process.exitCode ?? 0));

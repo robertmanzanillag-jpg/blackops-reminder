@@ -112,7 +112,7 @@ export async function run(argv: string[], env: Env, connect: () => Promise<Counc
 
 const main = () => run(process.argv.slice(2), process.env, createCouncilPool, line => console.log(line));
 
-if (process.argv[1]?.endsWith("shared-credit-config-from-db.ts")) {
+if (/shared-credit-config-from-db\.(ts|cjs)$/.test(process.argv[1] ?? "")) {
   void main().catch(error => {
     // Static codes only: never print driver errors, which can include connection details.
     const message = error instanceof Error && /^[A-Z_:]+[A-Za-z0-9_ :.-]*$/.test(error.message) ? error.message : "SHARED_CREDIT_CONFIG_FAILED";

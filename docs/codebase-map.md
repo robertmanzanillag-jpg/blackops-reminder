@@ -1,6 +1,6 @@
 # Codebase Map
 
-Generated: 2026-12-14T03:51:56Z
+Generated: 2026-12-14T04:48:37+00:00
 Repo: `.`
 Package: `rest-express`
 
@@ -13,7 +13,7 @@ Package: `rest-express`
 ## Totals
 | Git-visible files | Indexed files | Imports | Routes | Symbols |
 | ---: | ---: | ---: | ---: | ---: |
-| 1662 | 1490 | 6457 | 1124 | 35663 |
+| 1668 | 1496 | 6491 | 1125 | 35864 |
 
 ## Entrypoints
 - `client/src/App.tsx`
@@ -28,8 +28,8 @@ Package: `rest-express`
 ## Main Directories
 | Directory | Visible | Indexed | Main kinds |
 | --- | ---: | ---: | --- |
-| `tests` | 430 | 425 | test:430 |
-| `server` | 328 | 321 | server:328 |
+| `tests` | 432 | 427 | test:432 |
+| `server` | 332 | 325 | server:332 |
 | `client/src` | 172 | 170 | client-component:59, ui-component:55, client-page:29, client-lib:22 |
 | `script` | 177 | 159 | script:177 |
 | `docs` | 103 | 100 | docs:103 |
@@ -105,7 +105,7 @@ Package: `rest-express`
 - `tests/harness/agents-world-integrated.tsx`: `/agents-office`
 - `tests/kong-office-browser-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
 - `tests/kong-repair-status-panel.test.mjs`: `/`, `/api/agent-council/state`, `/api/auth/me`, `/api/kong-supervisor/state`, `/panel.js`
-- `tests/software-factory-panel.test.mjs`: `/`, `/agents-office`, `/api/software-factory`, `/api/software-factory/:action`, `/api/workspace/me`, `/panel.js`
+- `tests/software-factory-panel.test.mjs`: `/`, `/agents-office`, `/api/software-factory`, `/api/software-factory/:action`, `/api/software-factory/agents`, `/api/workspace/me`, `/panel.js`
 - `tests/user-context.test.ts`: `/api/auth/login`, `/api/github/status`
 - `tests/workspace-access.test.ts`: `/api/agent-company/orders`, `/api/blackroom-team`, `/api/github/repos/:owner/:repo/file`, `/api/investments`, `/api/portfolio/summary`, `/api/radio/slots`, `/api/workspace/me`, `/api/x`, `/blackroom`, `/owner`
 
@@ -326,6 +326,7 @@ Package: `rest-express`
 - `tests/office-token-budget.test.ts`
 - `tests/office-training-receipts.test.ts`
 - `tests/office-verification.test.ts`
+- `tests/office-wake.test.ts`
 - `tests/office-web-role-live.test.ts`
 - `tests/office-web-role-sources.test.ts`
 - `tests/office-web-role-store.test.ts`
@@ -380,6 +381,7 @@ Package: `rest-express`
 - `tests/software-factory-company.test.ts`
 - `tests/software-factory-db-cli.test.ts`
 - `tests/software-factory-diagnostics.test.ts`
+- `tests/software-factory-docker-relay.test.ts`
 - `tests/software-factory-encrypted-state.test.ts`
 - `tests/software-factory-gcs.test.ts`
 - `tests/software-factory-github-client.test.ts`
