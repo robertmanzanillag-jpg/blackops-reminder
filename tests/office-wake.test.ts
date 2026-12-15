@@ -16,8 +16,9 @@ const verify = (body: string, overrides: Partial<ReturnType<typeof signed>> = {}
 };
 
 test("a correctly signed wake is accepted and defaults to the auto target", () => {
-  assert.deepEqual(verify('{"action":"wake"}'), { action: "wake", target: "auto" });
-  assert.deepEqual(verify('{"action":"status","target":"both"}'), { action: "status", target: "both" });
+  assert.deepEqual(verify('{"action":"wake"}'), { action: "wake", target: "auto", wait: false });
+  assert.deepEqual(verify('{"action":"status","target":"both","wait":true}'), { action: "status", target: "both", wait: true });
+  assert.throws(() => verify('{"action":"status","wait":"yes"}'), /OFFICE_WAKE_BODY_INVALID/);
 });
 
 test("wrong secret, altered body, stale clock, extra keys and unknown targets are refused", () => {
@@ -128,6 +129,26 @@ test("the route answers 503 when off, 401 without a valid signature, and runs th
   assert.equal((started.body as { state: string }).state, "started");
   const status = await call(signed('{"action":"status"}'));
   assert.equal((status.body as { state: string }).state, "running");
+});
+
+test("a held status stays open while the cycle runs and returns as soon as it ends", async () => {
+  const h = harness();
+  await h.wake.request("office"); await h.flush();
+  const holds: number[] = [];
+  let release: () => void = () => {};
+  const call = (body: string, hold: (ms: number) => Promise<void>) => handleOfficeWake({ env: ENV, now: NOW, wake: h.wake, hold, ...signed(body) });
+  // Hold expires first: still running.
+  const expired = await call('{"action":"status","wait":true}', async ms => { holds.push(ms); });
+  assert.deepEqual([holds, (expired.body as { state: string }).state], [[15_000], "running"]);
+  // Cycle ends first: the same call returns the finished state without waiting for the hold.
+  const pending = call('{"action":"status","wait":true}', () => new Promise<void>(resolve => { release = resolve; }));
+  await h.finish({ reason: "idle", cycles: 1 });
+  assert.equal(((await pending).body as { state: string }).state, "idle");
+  release();
+  // Nothing running, or no wait asked: answers immediately and never holds.
+  await call('{"action":"status","wait":true}', async () => { throw Error("must not hold"); });
+  await h.wake.request("office"); await h.flush();
+  await call('{"action":"status"}', async () => { throw Error("must not hold"); });
 });
 
 test("only the exact POST without a query skips the session gate", () => {

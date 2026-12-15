@@ -3,7 +3,9 @@
 //
 // Why a wake instead of an in-process timer: this web app is published as Autoscale, which only runs
 // (and only bills) while a request is being served. The caller therefore starts a cycle with one signed
-// POST and keeps polling `status` while it is running; those polls are what keep this instance alive.
+// POST and then calls `status` with `wait: true` while it is running. Each of those calls is held open
+// for up to 15 seconds, so a request is in flight for practically the whole cycle: that is what keeps
+// this instance alive and with CPU while the office works.
 //
 // Safety: off unless OFFICE_WAKE_ENABLED=true and OFFICE_WAKE_SECRET has 32+ characters. A request is an
 // HMAC over "<timestamp>.<raw body>" with a five-minute clock window. A replayed request inside that
@@ -17,11 +19,13 @@ export const OFFICE_WAKE_MAX_BODY_BYTES = 1024;
 export const OFFICE_WAKE_MIN_INTERVAL_MS = 5 * 60_000;
 /** `auto` wakes nudge the factory at most this often (the cloud workflow used the same two-hour cadence). */
 export const OFFICE_WAKE_FACTORY_INTERVAL_MS = 2 * 60 * 60_000;
+/** A `status` call with `wait: true` is held this long while a cycle runs (below the 30 s proxy timeout). */
+export const OFFICE_WAKE_HOLD_MS = 15_000;
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type OfficeWakeTarget = "auto" | "office" | "factory" | "both";
 export type OfficeWakeAction = "wake" | "status";
-export interface OfficeWakeRequest { action: OfficeWakeAction; target: OfficeWakeTarget }
+export interface OfficeWakeRequest { action: OfficeWakeAction; target: OfficeWakeTarget; wait: boolean }
 
 const TARGETS: readonly OfficeWakeTarget[] = ["auto", "office", "factory", "both"];
 const SAFE_CODE = /^[A-Z][A-Z0-9_]{2,79}$/;
@@ -49,12 +53,13 @@ export function verifyOfficeWake(raw: unknown, signature: unknown, timestamp: un
   let parsed: unknown;
   try { parsed = JSON.parse(body); } catch { throw Error("OFFICE_WAKE_BODY_INVALID"); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("OFFICE_WAKE_BODY_INVALID");
-  const { action, target, ...rest } = parsed as Record<string, unknown>;
+  const { action, target, wait, ...rest } = parsed as Record<string, unknown>;
   if (Object.keys(rest).length > 0) throw Error("OFFICE_WAKE_BODY_INVALID");
   if (action !== "wake" && action !== "status") throw Error("OFFICE_WAKE_BODY_INVALID");
   const chosen = target === undefined ? "auto" : target;
   if (typeof chosen !== "string" || !TARGETS.includes(chosen as OfficeWakeTarget)) throw Error("OFFICE_WAKE_BODY_INVALID");
-  return { action, target: chosen as OfficeWakeTarget };
+  if (wait !== undefined && typeof wait !== "boolean") throw Error("OFFICE_WAKE_BODY_INVALID");
+  return { action, target: chosen as OfficeWakeTarget, wait: wait === true };
 }
 
 export interface OfficeCycleResult { reason: string; cycles?: number }
@@ -91,6 +96,7 @@ export function createOfficeWake(deps: OfficeWakeDeps) {
   let last: OfficeWakeLast | undefined;
   let lastFactoryPokeAt: number | undefined;
   let controller: AbortController | undefined;
+  let ended: Promise<void> | undefined;
 
   const view = (state: OfficeWakeView["state"], factory?: OfficeWakeFactoryView): OfficeWakeView => ({
     state,
@@ -110,7 +116,7 @@ export function createOfficeWake(deps: OfficeWakeDeps) {
       controller = undefined;
       log(`Office wake cycle ended: ${reason}`);
     };
-    void Promise.resolve().then(() => deps.runOffice(controller!.signal)).then(
+    ended = Promise.resolve().then(() => deps.runOffice(controller!.signal)).then(
       result => finish(result.reason !== "unconfirmed", SAFE_CODE.test(result.reason.toUpperCase()) ? result.reason : "unknown",
         Number.isSafeInteger(result.cycles) ? result.cycles : undefined),
       error => finish(false, safeCode(error, "OFFICE_WAKE_CYCLE_FAILED")),
@@ -138,6 +144,8 @@ export function createOfficeWake(deps: OfficeWakeDeps) {
       startOffice();
       return view("started", factory);
     },
+    /** Resolves when the running cycle ends; already resolved when none is running. */
+    whenIdle(): Promise<void> { return running && ended ? ended : Promise.resolve(); },
     /** Server shutdown: asks the running cycle to settle (SIGTERM to the child). */
     stop() { controller?.abort(); },
   };

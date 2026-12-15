@@ -1,20 +1,28 @@
 import type { Express } from "express";
-import { createOfficeWake, officeWakeEnabled, officeWakeSecret, verifyOfficeWake, OFFICE_WAKE_PATH, type OfficeWakeView } from "./office-wake";
+import { createOfficeWake, officeWakeEnabled, officeWakeSecret, verifyOfficeWake, OFFICE_WAKE_HOLD_MS, OFFICE_WAKE_PATH, type OfficeWakeView } from "./office-wake";
 import { runOfficeChild } from "./office-wake-child";
 
-type Wake = Pick<ReturnType<typeof createOfficeWake>, "request" | "status">;
+type Wake = Pick<ReturnType<typeof createOfficeWake>, "request" | "status" | "whenIdle">;
 
 /** Pure handler: signed body in, status code and JSON out. Never echoes request content. */
 export async function handleOfficeWake(input: {
   env: Readonly<Record<string, string | undefined>>; now: number; wake: Wake;
   rawBody: unknown; signature: unknown; timestamp: unknown;
+  /** Test seam for the held status call. */
+  hold?: (ms: number) => Promise<void>;
 }): Promise<{ status: number; body: OfficeWakeView | { code: string } }> {
   if (!officeWakeEnabled(input.env)) return { status: 503, body: { code: "OFFICE_WAKE_DISABLED" } };
   let request;
   try { request = verifyOfficeWake(input.rawBody, input.signature, input.timestamp, officeWakeSecret(input.env), input.now); }
   catch { return { status: 401, body: { code: "OFFICE_WAKE_UNAUTHORIZED" } }; }
   try {
-    return { status: 200, body: request.action === "status" ? input.wake.status() : await input.wake.request(request.target) };
+    if (request.action === "wake") return { status: 200, body: await input.wake.request(request.target) };
+    // Held status: keeps a request in flight (instance awake, CPU allocated) while the cycle runs.
+    if (request.wait && input.wake.status().state === "running") {
+      const hold = input.hold ?? ((ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref?.(); }));
+      await Promise.race([input.wake.whenIdle(), hold(OFFICE_WAKE_HOLD_MS)]);
+    }
+    return { status: 200, body: input.wake.status() };
   } catch { return { status: 409, body: { code: "OFFICE_WAKE_UNCONFIRMED" } }; }
 }
 

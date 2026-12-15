@@ -11,8 +11,11 @@ It is **off by default**. Nothing changes until `OFFICE_WAKE_ENABLED=true` and a
 
 This app is published as Autoscale: it only runs, and is only billed, while a request is being served.
 A background timer here stops whenever the instance goes idle. So the caller starts a cycle with one
-signed POST and then polls `status` every ~20 seconds while the cycle is `running`. Those polls keep
-the instance alive for exactly as long as there is work; when the office goes idle the caller stops.
+signed POST and then calls `status` with `"wait": true` while the cycle is `running`. Each of those
+calls is held open for up to 15 seconds (under the start proxy's 30-second timeout) and returns early
+when the cycle ends, so a request is in flight for practically the whole cycle. That keeps the
+instance alive, with CPU, for exactly as long as there is work; when the office goes idle the caller
+stops and the instance can sleep again.
 
 ## Request
 
@@ -23,7 +26,7 @@ x-office-wake-timestamp: <milliseconds since epoch, 13 digits>
 x-office-wake-signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>" with OFFICE_WAKE_SECRET>
 
 {"action":"wake","target":"auto"}      target: auto | office | factory | both
-{"action":"status"}
+{"action":"status","wait":true}        wait is optional; without it the answer is immediate
 ```
 
 Response: `{"state":"started|running|idle|cooldown","runId","startedAt","last":{"ok","reason","cycles","endedAt"},"factory":{"poked","operator"}}`.
@@ -100,7 +103,7 @@ stops with `PRICING_EXPIRED` whether it runs here or on GitHub.
 
 1. With the wake off: a signed `status` returns `503 OFFICE_WAKE_DISABLED`.
 2. Turn it on, send a signed `{"action":"wake","target":"office"}`: `state` is `started`, then `running`.
-3. Poll `status` until `idle`. `last.reason` is `idle` or `deadline` with `ok: true`. A value such as
+3. Call `status` (with `"wait": true`) until `idle`. `last.reason` is `idle` or `deadline` with `ok: true`. A value such as
    `OFFICE_WAKE_MISSING_OFFICE_DATABASE_URL`, `OFFICE_WAKE_ENTRY_MISSING` (build did not produce the
    bundle) or `CODE_28P01` (wrong database password) names what to fix.
 4. Agents Office shows a council round newer than the wake.
