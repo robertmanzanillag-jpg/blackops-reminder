@@ -69,7 +69,8 @@ Same names as the GitHub secrets/variables, so they are copied, not renamed.
 | `KONG_OFFICE_READ_TOKEN`, `STRIPE_READONLY_KEY` | secret | as in GitHub |
 | `OPENAI_SHARED_CREDIT_CONFIG_JSON` | secret | optional fallback only |
 
-Non-secret values, copied from the last healthy cloud run (2026-12-11):
+Non-secret values, copied from the last healthy cloud run (2026-12-11). They are already in `.replit`
+under `[userenv.production]`, so only the switch and the secrets above have to be added by hand:
 
 ```
 OFFICE_OPENAI_MODEL=gpt-6.1-sol

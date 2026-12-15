@@ -110,6 +110,28 @@ OFFICE_WEB_REVISION = "142da2354504ab22f722ec8bdc640048962e0db1"
 [userenv.production]
 SOFTWARE_FACTORY_AUTOSTART_SINCE = "2026-12-14T04:05:01Z"
 SOFTWARE_FACTORY_ENABLED = "true"
+# Office wake (docs/office-wake.md): non-secret settings copied from the last healthy cloud run (2026-12-11).
+# The wake itself stays off until OFFICE_WAKE_ENABLED=true and the OFFICE_WAKE_SECRET secret are set by the owner.
+OFFICE_WORKER_CLOUD_ENABLED = "true"
+OFFICE_OPENAI_MODEL = "gpt-6.1-sol"
+OFFICE_OPENAI_MONTHLY_TOKEN_LIMIT = "4500000"
+OFFICE_ANTHROPIC_FALLBACK_ENABLED = "true"
+OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD = "20"
+OFFICE_ACADEMY_PREPARATION_ENABLED = "true"
+OFFICE_ACADEMY_EXECUTION_ENABLED = "true"
+OFFICE_REVIEW_BENCHMARK_PROMOTION_ENABLED = "true"
+OFFICE_INTERNAL_WORK_ENABLED = "true"
+OFFICE_ROLE_WORK_ENABLED = "true"
+OFFICE_WEB_SOURCES_ENABLED = "true"
+OFFICE_WEB_SOURCE_ORIGIN = "https://robplanner.replit.app"
+OFFICE_ROLE_ACADEMY_ENABLED = "true"
+OFFICE_ROLE_ACADEMY_DAILY_PAIRS = "7"
+OFFICE_CAPABILITY_TRAINING_ENABLED = "true"
+OFFICE_CAPABILITY_MAX_CALLS_PER_DAY = "56"
+OFFICE_SHARED_CREDITS_REQUIRED = "true"
+OFFICE_SELF_HEAL_ENABLED = "true"
+OFFICE_CREDIT_OVERSPEND_ALERT_DAYS = "3"
+FACTORY_API_PRICING_CONFIG = '{"version":1,"prices":[{"provider":"openai","model":"gpt-6.1-sol","inputNanoUsdPerToken":2000,"outputNanoUsdPerToken":10000,"cachedInputNanoUsdPerToken":100,"cacheWrite30mNanoUsdPerToken":2500,"cacheWrite12hNanoUsdPerToken":5000,"maxInputTokens":272000,"validUntil":"2026-12-31T23:59:59.000Z","evidenceSha256":"125852ad0bd46d504b7e180c3f9a371fa0547d76267ea837262c0ebbeca9d1aa"}]}'
 
 [postMerge]
 path = "scripts/post-merge.sh"
