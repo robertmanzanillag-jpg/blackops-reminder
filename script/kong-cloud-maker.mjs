@@ -107,9 +107,9 @@ async function publish(github,src,file,patch,verify) {
   if (!sha.test(commit.sha) || commit.tree.sha!==tree.sha || commit.parents.length!==1 || commit.parents[0].sha!==src.baseSha) fail('INVALID_COMMIT');
   await verify();
   await github.git.createRef({...scope,ref:'refs/heads/'+branch,sha:commit.sha});
-  const body=['KONG repair key: '+src.repairKey,'Fixes #'+src.issueNumber,'KONG repair source digest: '+src.sourceDigest,
+  const body=['KONG repair key: '+src.repairKey,'Refs #'+src.issueNumber,'KONG repair source digest: '+src.sourceDigest,
     'Base SHA: '+src.baseSha,'Changed: '+file.filePath+' and '+testPath,
-    'Only syntax has been checked. Run the new regression test and the repository checks in isolated CI. Independent review and App QA are pending.',
+    'Independent review, repository checks and App QA remain required on this exact commit.',
     'Rollback by closing this draft. No deployment requested.'].join('\n\n');
   const {data:pr}=await github.pulls.create({...scope,base:BASE_BRANCH,head:branch,title:message,body,draft:true});
   if (!Number.isSafeInteger(pr.number) || pr.number<1) fail('UNKNOWN_PR');
@@ -125,8 +125,9 @@ async function publish(github,src,file,patch,verify) {
 
 // The atomic GitHub ref is shared with the subscription maker. Never remove
 // it, even if a provider, ref creation or PR acknowledgement is uncertain.
-export async function runKongCloudOnce({env,github,ready,generate,syntax}) {
+export async function runKongCloudOnce({env,github,ready,generate,syntax,direct}) {
   if (env.KONG_CLOUD_WORKER_ENABLED!=='true') return {state:'disabled'};
+  if (env.KONG_DIRECT_MODE==='true' && (!direct || !env.KONG_CLOUD_REPAIR_KEY)) fail('KONG_DIRECT_GATE_CLOSED');
   const pin=env.KONG_REPAIR_CHECKER_ENGINE_COMMIT;
   const key=env.KONG_CLOUD_REPAIR_KEY;
   if (!sha.test(pin) || (key && !/^kong-repair:[a-f0-9]{64}$/.test(key))) fail('INVALID_CONFIGURATION');
@@ -136,24 +137,30 @@ export async function runKongCloudOnce({env,github,ready,generate,syntax}) {
   const base=await ref(github,BASE_BRANCH);
   if(!sha.test(base)) fail('BASE_UNAVAILABLE');
   for await (const src of candidates(github,actors,pin,key)) {
+    if (direct && (src.issueUrl!==direct.issueUrl || src.sourceDigest!==direct.sourceDigest ||
+        src.baseSha!==env.KONG_DIRECT_SOURCE_SHA)) continue;
     const claim='codex/repair-claim/'+src.repairKey.split(':')[1];
     if (base!==src.baseSha || await ref(github,claim)) continue;
     const verify=async ()=>{
+      if (direct) await direct.verify();
       const {repository}=await github.graphql(single,{number:src.issueNumber});
       if (trusted(repository.issue,actors,pin).sourceDigest!==src.sourceDigest || await ref(github,BASE_BRANCH)!==base) fail('STALE_SOURCE');
     };
     let file;
     try { file=await readFile(github,src); }
     catch (error) { if(error.reason==='SOURCE_UNAVAILABLE' && !key) continue; throw error; }
+    if (direct) await direct.preflightModule(file);
     if (!await ready()) return {state:'budget_unavailable'};
     await verify();
     const {data:created}=await github.git.createRef({...scope,ref:'refs/heads/'+claim,sha:base});
     if (created.ref!=='refs/heads/'+claim || created.object.sha!==base) fail('UNKNOWN_CLAIM');
     let state='maker_unknown';
     try {
+      if (direct) await direct.verify();
       const raw=await generate({key:src.repairKey,prompt:file.prompt,signal:AbortSignal.timeout(120000)});
       state='maker_failed';
       const patch=await checkedPatch(raw,file,syntax);
+      if (direct) await direct.regression(file,patch);
       await verify();
       state='maker_unknown';
       return await publish(github,src,file,patch,verify);
