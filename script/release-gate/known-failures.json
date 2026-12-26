@@ -218,16 +218,6 @@
         "tests/legacy-publication-containment.test.ts"
       ]
     },
-    "tests/metricool-analytics-sync.test.ts": {
-      "reason": "Scheduler cases reach the real storage layer without a database ('Failed query: select ... automations'); pre-existing.",
-      "failing": [
-        "daily scheduler catches up after a Replit restart misses the exact configured minute",
-        "daily scheduler runs at the configured New York time and records a single run per date",
-        "scheduler contains manual-rejection failure without terminating HTTP service",
-        "scheduler contains manual-timeout failure without terminating HTTP service",
-        "scheduler contains scheduled-timeout failure without terminating HTTP service"
-      ]
-    },
     "tests/office-internal-work.test.ts": {
       "reason": "'internal artifact route refuses other users before loading private state' returns undefined instead of []; pre-existing.",
       "failing": [

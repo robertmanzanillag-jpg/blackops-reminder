@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import {reviewedDeliverySlot} from '../shared/clippers-reviewed-dispatch.mjs';
 import type { Express, Request } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -32,12 +33,12 @@ export function registerReviewedDerivativeRoutes(app:Pick<Express,'get'|'post'>,
   }
   app.get('/api/clippers/reviewed-derivatives/review',(req,res)=>{
     if(!guard(req,res))return;const nonce=randomBytes(20).toString('base64');res.set('Referrer-Policy','same-origin');
-    res.set('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; media-src 'self' blob: https://static.metricool.com; img-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
+    res.set('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; media-src 'self' blob:; img-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
     res.type('html').send(reviewedDerivativeReviewHtml(nonce));
   });
   app.get('/api/clippers/reviewed-derivatives',async(req,res)=>{
     if(!guard(req,res))return;
-    try{const s:any=parseStreamerStateStrict(await(await store()).read(STREAMER_STATE_NAMESPACE(owner())));if(!s)throw Error();res.json({records:Object.values(s.reviewedDerivatives?.records??{}),publishingEnabled:process.env.CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED==='true'});}
+    try{const s:any=parseStreamerStateStrict(await(await store()).read(STREAMER_STATE_NAMESPACE(owner())));if(!s)throw Error();res.json({records:Object.values(s.reviewedDerivatives?.records??{}),publishingEnabled:!METRICOOL_DISABLED && process.env.CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED==='true'});}
     catch{res.status(503).json({error:'DERIVATIVE_STATE_UNAVAILABLE'});}
   });
   app.post('/api/clippers/reviewed-derivatives/propose',async(req,res)=>{
@@ -59,6 +60,7 @@ export function registerReviewedDerivativeRoutes(app:Pick<Express,'get'|'post'>,
       const backend=await store();const state:any=parseStreamerStateStrict(await backend.read(STREAMER_STATE_NAMESPACE(actor)));
       const proposed=state?.reviewedDerivatives?.records&&Object.hasOwn(state.reviewedDerivatives.records,b.id)?state.reviewedDerivatives.records[b.id]:null;
       if(!proposed||proposed.manifestSha256!==b.expectedDigest)throw Error('derivative_proposal_missing');
+      if(METRICOOL_DISABLED && proposed.manifest.media.storageKind!=='private_council_v1')return res.status(503).json({error:'METRICOOL_DISABLED'});
       if(proposed.status!=='proposed')throw Error('derivative_owner_approval_required');
       let privateInspection:any;
       if(proposed.manifest?.media?.storageKind==='private_council_v1'){
@@ -78,6 +80,7 @@ export function registerReviewedDerivativeRoutes(app:Pick<Express,'get'|'post'>,
   });
   app.post('/api/clippers/reviewed-derivatives/reconcile',async(req,res)=>{
     const actor=guard(req,res,true);if(!actor)return;
+    if(METRICOOL_DISABLED)return res.status(503).json({error:'METRICOOL_DISABLED'});
     try{
       const b=req.body??{};if(Object.keys(b).some(k=>!['id','expectedDigest'].includes(k)))throw Error();
       const s:any=parseStreamerStateStrict(await(await store()).read(STREAMER_STATE_NAMESPACE(owner()))),r=s?.reviewedDerivatives?.records?.[b.id];

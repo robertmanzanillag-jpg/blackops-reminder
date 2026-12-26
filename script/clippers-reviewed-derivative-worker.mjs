@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 // Exact final-file lane: never downloads/renders Twitch or invents canonical producer ACKs.
 import {reviewedDispatchMode,reviewedHourWindowDueRecords,selectReviewedHourSlot,reviewedDeliverySlot} from '../shared/clippers-reviewed-dispatch.mjs';
 import {reconcileReviewedDerivativeCopies} from './clippers-reviewed-copy-reconcile.mjs';
@@ -49,6 +50,7 @@ export async function runReviewedDerivatives({owner,store,metricool,stager,confi
   loadFinal=loadSealedReviewedDerivative,loadPrivate=sealPrivateFinal,verifyFile=verifySealedDerivativeFile,verifyReceipt=verifyNativeDerivativeReceipt,
   loadTrack=loadApprovedDerivativeInstrumental,verifyAudio=verifyDerivativeAudioReplacement,liveCheck=checkDerivativeCampaign}={}){
   const report={status:'disabled',scheduled:0,held:[],verificationPending:0,assetsRemoved:0};
+  if(METRICOOL_DISABLED){report.held.push('METRICOOL_DISABLED');return report;}
   if(!config?.enabled||config.killSwitch||config.dryRun)return report;
   report.status='completed';if(!['exact','owner_hour_window'].includes(dispatchMode)){report.held.push('derivative_dispatch_mode_invalid');return report;}if(!metricool||!stager){report.held.push('derivative_dependencies_unavailable');return report;}
   const ns=STREAMER_STATE_NAMESPACE(owner);

@@ -1,4 +1,5 @@
-import { nativeReceiptDigest, nativeAssetMediaFields, approvedNativeMedia, verifyMetricoolNativeBytes, metricoolNativeUrl, reconcileExternalMetricoolSchedule, verifiedExternalSchedules } from '../script/clippers-native-media-receipts.mjs';
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
+import { resolveNativeMediaReceipt, nativeReceiptMatches, nativeReceiptDigest, nativeAssetMediaFields, approvedNativeMedia, verifyMetricoolNativeBytes, metricoolNativeUrl, reconcileExternalMetricoolSchedule, verifiedExternalSchedules } from '../script/clippers-native-media-receipts.mjs';
 import { buildClippersOrchestraReport } from '../script/clippers-orchestra-report.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -278,26 +279,82 @@ async function nativeFixture(t){
  f.adapter.nativeFetch=async(url,options)=>{assert.equal(url,NATIVE_URL);assert.equal(options.redirect,'error');assert.equal(Object.keys(options.headers).some(k=>/auth|token/i.test(k)),false);return new Response(bytes,{headers:{'content-type':'video/mp4','content-length':String(bytes.length)}});};
  return {...f,receipt,bytes};
 }
-test('typed native exact bytes prepare without Drive IDs, uploads or provider scheduling; replay stays immutable',{skip:!hasTools},async t=>{
- const f=await nativeFixture(t);const first=await f.run();assert.equal(first.prepared,1);assert.equal(first.uploaded,0);assert.equal(f.calls.upload,0);assert.equal(f.calls.folder,0);
+async function assertNativeBlocked(options){
+ const attempts=[];
+ const deny=()=>{attempts.push('transport');throw Error('unexpected provider call');};
+ const guarded={...options,adapter:{confirmSchedule:deny,schedule:deny},fetcher:deny};
+ for(let i=0;i<2;i++) await assert.rejects(reconcileExternalMetricoolSchedule(guarded),/^Error: METRICOOL_DISABLED$/);
+ assert.deepEqual(attempts,[]);
+ // Historical evidence remains readable even though new observations are forbidden.
+ const {external,assetId,now:observedAt}=options;
+ const record={schemaVersion:1,origin:external.origin??'external_owner_ui',kind:'external_schedule_observation',
+   assetId,destination:external.destination,sourceUrl:'https://example.com/owned',caption:external.caption,
+   metricoolId:external.metricoolId,scheduledAt:external.scheduledAt,mediaUrl:external.mediaUrl,
+   sha256:external.sha256,sizeBytes:external.sizeBytes,renderReceiptSha256:'a'.repeat(64),
+   observedAt:observedAt.toISOString(),confirmation:'exact_scheduler_get_and_native_bytes',
+   publicationState:'not_evaluated',paidSpendUsd:0};
+ const row={...record,proofSha256:nativeReceiptDigest(record)};
+ assert.deepEqual(verifiedExternalSchedules([row],observedAt),[row]);
+ assert.throws(()=>verifiedExternalSchedules([{...row,caption:'changed'}],observedAt),/ledger_invalid/);
+ for(const file of ['external-schedules.json','state.json'])
+   await assert.rejects(readFile(path.join(options.workspaceRoot,REPORT,file)),{code:'ENOENT'});
+}
+async function assertNoNativeRead(url,sha,size){
+ let calls=0;
+ const fetcher=async()=>{calls++;throw Error('unexpected fetch');};
+ await assert.rejects(verifyMetricoolNativeBytes(url,sha,size,{fetcher}),/^Error: METRICOOL_DISABLED$/);
+ assert.equal(calls,0);
+}
+
+test(METRICOOL_DISABLED ? 'offline preparation retains native evidence without publishing or falling back to Drive' : 'typed native exact bytes prepare without Drive IDs, uploads or provider scheduling; replay stays immutable',{skip:!hasTools},async t=>{
+ const f=await nativeFixture(t);
+ if(METRICOOL_DISABLED){
+   const {packet,rendered}=f.packets[0];
+   let reads=0;
+   f.adapter.nativeFetch=async()=>{reads++;throw Error('unexpected download');};
+   const asset={...packet.destination,id:packet.id,mediaSha256:packet.outputSha256,renderReceiptSha256:packet.renderReceiptSha256,
+     campaignId:packet.campaignId,draftFile:rendered.draftFile,
+     ...nativeAssetMediaFields({...f.receipt,nativeReceiptSha256:nativeReceiptDigest(f.receipt)})};
+   const rows=[{...f.receipt,...packet.destination,campaignId:packet.campaignId,draftFile:rendered.draftFile,nativeReceiptSha256:asset.mediaReceiptSha256}];
+   assert.equal(nativeReceiptMatches(f.receipt,asset,f.bytes.length,now),true);
+   assert.equal(approvedNativeMedia(asset,rows),true);
+   for(const change of [{assetId:'other'},{destination:DESTINATIONS[1]},{sha256:'a'.repeat(64)}]){
+     assert.equal(nativeReceiptMatches({...f.receipt,...change},asset,f.bytes.length,now),false);
+   }
+   assert.equal(approvedNativeMedia({...asset,mediaReceiptFileId:'forged-drive-id'},rows),false);
+   assert.equal(approvedNativeMedia({...asset,mediaReceiptSha256:'0'.repeat(64)},rows),false);
+   await assert.rejects(resolveNativeMediaReceipt(f.root,asset,f.bytes.length,{packet,now,fetcher:f.adapter.nativeFetch}),/^Error: METRICOOL_DISABLED$/);
+   for(let i=0;i<2;i++){
+     const report=await f.run();
+     assert.equal(report.prepared,0);assert.equal(report.uploaded,0);
+     assert.equal(report.outcomes[0].status,'held');
+   }
+   assert.equal(reads,0);
+   assert.deepEqual(f.calls,{folder:0,upload:0,public:0,verify:0});
+   assert.deepEqual(JSON.parse(await readFile(path.join(f.root,REPORT,'native-media-imports',packet.id+'.json'))),f.receipt);
+   await assert.rejects(readFile(path.join(f.root,CONFIG,'approved-input.json')),{code:'ENOENT'});
+   return;
+ }
+ const first=await f.run();assert.equal(first.prepared,1);assert.equal(first.uploaded,0);assert.equal(f.calls.upload,0);assert.equal(f.calls.folder,0);
  const input=JSON.parse(await readFile(path.join(f.root,CONFIG,'approved-input.json')));const asset=input.assets[0];assert.equal(asset.mediaProvider,'metricool');assert.equal(Object.hasOwn(asset,'mediaReceiptFileId'),false);assert.equal(asset.mediaReceiptSha256,digest(f.receipt));assert.equal(input.publish,false);
  const rows=JSON.parse(await readFile(path.join(f.root,REPORT,'portfolio-media-receipts.json')));assert.equal(approvedNativeMedia(asset,rows),true);assert.equal(Object.hasOwn(rows[0],'fileId'),false);
  assert.equal((await f.run()).prepared,1);assert.equal(f.calls.upload,0);
  const state={deliveries:[],observations:[],history:[],versions:{}};assert.ok(await validateApprovedClippersAsset(asset,f.root,now,rows,state));assert.equal(await validateApprovedClippersAsset({...asset,mediaReceiptFileId:'forged-drive-id'},f.root,now,rows,state),null);assert.equal(await validateApprovedClippersAsset({...asset,mediaReceiptSha256:'0'.repeat(64)},f.root,now,rows,state),null);
  for(const mutate of [x=>x.assetId='other',x=>x.destination=DESTINATIONS[1],x=>x.sha256='a'.repeat(64),x=>x.authorizedManifestSha256='b'.repeat(64),x=>x.renderRequestSha256='c'.repeat(64)]){const bad=structuredClone(f.receipt);mutate(bad);await f.write(`${REPORT}/native-media-imports/${asset.id}.json`,bad);const r=await f.run();assert.equal(r.prepared,0);assert.equal(f.calls.upload,0);}
 });
-test('native remote media refuses redirects, query credentials, response shape and mismatching exact bytes',async()=>{
+test(METRICOOL_DISABLED ? 'native URL grammar stays strict and valid bytes cannot trigger transport' : 'native remote media refuses redirects, query credentials, response shape and mismatching exact bytes',async()=>{
  const bytes=Buffer.from('original synthetic bytes'),h=hash(bytes);
- assert.equal(await verifyMetricoolNativeBytes(NATIVE_URL,h,bytes.length,{fetcher:async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}})}),true);
+ if(METRICOOL_DISABLED) await assertNoNativeRead(NATIVE_URL,h,bytes.length); else assert.equal(await verifyMetricoolNativeBytes(NATIVE_URL,h,bytes.length,{fetcher:async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}})}),true);
  for(const u of [NATIVE_URL+'?token=no',NATIVE_URL+'#x',NATIVE_URL.replace('static.metricool.com','evil.example'),NATIVE_URL.replace('https://','https://user:pass@'),[NATIVE_URL]])assert.equal(metricoolNativeUrl(u),null);
- for(const fetcher of [async()=>Response.redirect(NATIVE_URL),async()=>new Response(bytes,{headers:{'content-type':'text/html'}}),async()=>new Response(Buffer.concat([bytes,bytes]),{headers:{'content-type':'video/mp4'}}),async()=>new Response(Buffer.alloc(bytes.length),{headers:{'content-type':'video/mp4'}})])assert.equal(await verifyMetricoolNativeBytes(NATIVE_URL,h,bytes.length,{fetcher}),false);
+ if(!METRICOOL_DISABLED) for(const fetcher of [async()=>Response.redirect(NATIVE_URL),async()=>new Response(bytes,{headers:{'content-type':'text/html'}}),async()=>new Response(Buffer.concat([bytes,bytes]),{headers:{'content-type':'video/mp4'}}),async()=>new Response(Buffer.alloc(bytes.length),{headers:{'content-type':'video/mp4'}})])assert.equal(await verifyMetricoolNativeBytes(NATIVE_URL,h,bytes.length,{fetcher}),false);
 });
-test('external owner UI exact GET and bytes are observed separately, even after scheduled time; never make pipeline deliveries',{skip:!hasTools},async t=>{
+test(METRICOOL_DISABLED ? 'external owner UI cannot contact providers or record a schedule' : 'external owner UI exact GET and bytes are observed separately, even after scheduled time; never make pipeline deliveries',{skip:!hasTools},async t=>{
  const f=await nativeFixture(t),{packet}=f.packets[0];let reads=0;
  const external={destination:packet.destination,metricoolId:'123456',scheduledAt:packet.scheduledAt,caption:packet.caption,mediaUrl:NATIVE_URL,sha256:packet.outputSha256,sizeBytes:f.bytes.length};
  const observationTime=new Date('2026-11-18T18:00:00Z');
  const adapter={confirmSchedule:async(d,item)=>{reads++;assert.equal(item.caption,packet.caption);return{id:'123456',mediaUrl:NATIVE_URL};},schedule(){throw Error('no schedule');}};
  const options={workspaceRoot:f.root,assetId:packet.id,external,now:observationTime,adapter,fetcher:f.adapter.nativeFetch};
+ if(METRICOOL_DISABLED) return assertNativeBlocked(options);
  assert.equal((await reconcileExternalMetricoolSchedule(options)).learnerStateChanged,false);const old=await readFile(path.join(f.root,REPORT,'native-media-imports',packet.id+'.json'),'utf8');
  assert.equal((await reconcileExternalMetricoolSchedule({...options,now:new Date(+observationTime+1000)})).providerWrites,0);assert.equal(await readFile(path.join(f.root,REPORT,'native-media-imports',packet.id+'.json'),'utf8'),old);
  const rows=JSON.parse(await readFile(path.join(f.root,REPORT,'external-schedules.json')));assert.equal(rows.length,1);assert.equal(verifiedExternalSchedules(rows,new Date(+observationTime+1000)).length,1);await assert.rejects(readFile(path.join(f.root,REPORT,'state.json')),/ENOENT/);
@@ -305,18 +362,20 @@ test('external owner UI exact GET and bytes are observed separately, even after 
  await assert.rejects(reconcileExternalMetricoolSchedule({...options,external:{...external,caption:'different'}}),/binding/);assert.equal(reads,2);
 });
 
-test('external observation is durable before failed native import publication, and repeat repairs import only',{skip:!hasTools},async t=>{
+test(METRICOOL_DISABLED ? 'missing import cannot trigger repairs or a remote observation' : 'external observation is durable before failed native import publication, and repeat repairs import only',{skip:!hasTools},async t=>{
  const f=await nativeFixture(t),{packet}=f.packets[0],relative=`${REPORT}/native-media-imports/${packet.id}.json`;await rm(path.join(f.root,relative));await mkdir(path.join(f.root,relative),{mode:0o700});
  const options={workspaceRoot:f.root,assetId:packet.id,external:{destination:packet.destination,metricoolId:'999',scheduledAt:packet.scheduledAt,caption:packet.caption,mediaUrl:NATIVE_URL,sha256:packet.outputSha256,sizeBytes:f.bytes.length},now,fetcher:f.adapter.nativeFetch,adapter:{confirmSchedule:async()=>({id:'999',mediaUrl:NATIVE_URL})}};
+ if(METRICOOL_DISABLED) return assertNativeBlocked(options);
  await assert.rejects(reconcileExternalMetricoolSchedule(options));const rows=JSON.parse(await readFile(path.join(f.root,REPORT,'external-schedules.json')));assert.equal(verifiedExternalSchedules(rows,now).length,1);assert.equal(Object.hasOwn(rows[0],'weeklySourceProof'),true);
  await rm(path.join(f.root,relative),{recursive:true});assert.equal((await reconcileExternalMetricoolSchedule(options)).providerWrites,0);assert.equal((await f.run()).prepared,1);
 });
 
 
-test('external Metricool API observations retain honest origin and immutable first-observation evidence',{skip:!hasTools},async t=>{
+test(METRICOOL_DISABLED ? 'external API observations cannot contact providers or alter history' : 'external Metricool API observations retain honest origin and immutable first-observation evidence',{skip:!hasTools},async t=>{
  const f=await nativeFixture(t),{packet}=f.packets[0];
  const external={origin:'external_metricool_api',destination:packet.destination,metricoolId:'123456',scheduledAt:packet.scheduledAt,caption:packet.caption,mediaUrl:NATIVE_URL,sha256:packet.outputSha256,sizeBytes:f.bytes.length};
  const options={workspaceRoot:f.root,assetId:packet.id,external,now,adapter:{confirmSchedule:async()=>({id:'123456',mediaUrl:NATIVE_URL}),schedule(){throw Error('must not write provider');}},fetcher:f.adapter.nativeFetch};
+ if(METRICOOL_DISABLED) return assertNativeBlocked(options);
  const result=await reconcileExternalMetricoolSchedule(options);assert.equal(result.origin,'external_metricool_api');assert.equal(result.providerWrites,0);assert.equal(result.learnerStateChanged,false);
  const file=path.join(f.root,REPORT,'external-schedules.json'),before=await readFile(file,'utf8');
  assert.equal(JSON.parse(before)[0].origin,'external_metricool_api');assert.equal(verifiedExternalSchedules(JSON.parse(before),now).length,1);
@@ -328,11 +387,11 @@ test('external Metricool API observations retain honest origin and immutable fir
  assert.equal(out.externalOwnerUiObservations,0);assert.equal(out.externalMetricoolApiObservations,1);
 });
 
-test('actual planner CDN paths preserve exact-byte validation and do not treat embedded upload brand as rights',async()=>{
+test(METRICOOL_DISABLED ? 'planner CDN grammar stays strict and both valid and invalid digests avoid transport' : 'actual planner CDN paths preserve exact-byte validation and do not treat embedded upload brand as rights',async()=>{
  const bytes=Buffer.from('synthetic exact native bytes'),digest=hash(bytes);
  const url='https://static.metricool.com/planner/202611/6591612-file-5275329444612404299.mp4';
  assert.equal(metricoolNativeUrl(url),url);
- assert.equal(await verifyMetricoolNativeBytes(url,digest,bytes.length,{fetcher:async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}})}),true);
+ if(METRICOOL_DISABLED) await assertNoNativeRead(url,digest,bytes.length); else assert.equal(await verifyMetricoolNativeBytes(url,digest,bytes.length,{fetcher:async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}})}),true);
  for(const bad of [url+'?token=x',url+'#x',url.replace('/planner/','/arbitrary/'),url.replace('-file-','-file-../'),url.replace('6591612-file-','notabrand-file-')])assert.equal(metricoolNativeUrl(bad),null);
- assert.equal(await verifyMetricoolNativeBytes(url,'0'.repeat(64),bytes.length,{fetcher:async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}})}),false);
+ if(METRICOOL_DISABLED) await assertNoNativeRead(url,'0'.repeat(64),bytes.length); else assert.equal(await verifyMetricoolNativeBytes(url,'0'.repeat(64),bytes.length,{fetcher:async()=>new Response(bytes,{headers:{'content-type':'video/mp4'}})}),false);
 });

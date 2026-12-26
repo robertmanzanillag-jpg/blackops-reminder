@@ -49,11 +49,15 @@ test('shared refs prevent premature purge; revoked unused bytes retire only afte
  two.status='revoked';await register(store,[one,two]);result=await cleanupPrivateFinals({store,owner:'fixture-owner',now:NOW});assert.equal(result.retired,1);assert.equal(result.bytesReclaimed,bytes.length);assert.equal((await privateFinalStatus({store,owner:'fixture-owner',record:two})).ownerUsageBytes,0);assert.ok([...store.data.values()].some(raw=>raw.includes('"status":"purged"')));assert.equal(JSON.parse(store.data.get(STREAMER_STATE_NAMESPACE('fixture-owner'))).reviewedDerivatives.records.one.status,'revoked');
  const next=recordFor(bytes,'new-permission');await upload(store,next,bytes);assert.equal((await privateFinalStatus({store,owner:'fixture-owner',record:next})).ready,true);const meta=[...store.data.entries()].find(([k])=>k.endsWith(':meta'))[1];assert.equal(JSON.parse(meta).history.length,1);
 });
-test('unknown writes, unknown public uploads and missing owner records preserve private bytes; exact verifiednativecopy permits retirement',async()=>{
+test('unknown writes, unknown public uploads and missing owner records preserve private bytes; a receipt on a disabled host cannot retire the only accessible copy',async()=>{
  const store=memory(),bytes=Buffer.alloc(1536,0x46),r=recordFor(bytes);await upload(store,r,bytes);r.status='revoked';r.delivery={id:'unknown',status:'verification_pending',writeStartedAt:new Date(NOW).toISOString()};await register(store,[r]);assert.equal((await cleanupPrivateFinals({store,owner:'fixture-owner',now:NOW+1000})).retired,0);
  r.delivery={status:'held_staging_reconciliation',stageIntent:{name:'unknown-upload'}};await register(store,[r]);assert.equal((await cleanupPrivateFinals({store,owner:'fixture-owner',now:NOW+1000})).retired,0);
  await register(store,[]);assert.equal((await cleanupPrivateFinals({store,owner:'fixture-owner',now:NOW+1000})).retired,0);
- r.delivery={id:'known',status:'scheduled',writeStartedAt:new Date(NOW).toISOString(),copyVerifiedAt:new Date(NOW).toISOString(),confirmedMediaUrl:'https://static.metricool.com/private/final.mp4',confirmedMediaSha256:r.manifest.media.sha256,confirmedByteLength:bytes.length};await register(store,[r]);assert.equal((await cleanupPrivateFinals({store,owner:'fixture-owner',now:NOW+1000})).retired,1);
+ r.delivery={id:'known',status:'scheduled',writeStartedAt:new Date(NOW).toISOString(),copyVerifiedAt:new Date(NOW).toISOString(),confirmedMediaUrl:'https://static.metricool.com/private/final.mp4',confirmedMediaSha256:r.manifest.media.sha256,confirmedByteLength:bytes.length};await register(store,[r]);
+ const retained=await cleanupPrivateFinals({store,owner:'fixture-owner',now:NOW+1000});
+ assert.equal(retained.retired,0);
+ assert.equal(retained.bytesReclaimed,0);
+ assert.equal((await privateFinalStatus({store,owner:'fixture-owner',record:r})).ownerUsageBytes,bytes.length);
 });
 
 test('an index-only reservation lost before metadata commit can retire after irreversible revocation with tombstones, never a blind quota refund',async()=>{

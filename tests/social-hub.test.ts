@@ -152,7 +152,8 @@ test("uploads: only images/videos, served by id with byte ranges", async () => {
   assert.equal(part.headers["Content-Range"], "bytes 2-5/10");
 });
 
-test("metricool calendar: converts NY local time and skips drafts/published", async () => {
+test("NY time conversion survives a disabled calendar and scheduled reads stay offline", async () => {
+  const { METRICOOL_DISABLED } = await import("../shared/metricool-offline.mjs");
   const { zonedToIso, metricoolScheduled } = await import("../server/social-hub/metricool-calendar");
   assert.equal(zonedToIso("2026-11-25T11:00:00", "America/New_York"), "2026-11-25T16:00:00.000Z");
   assert.equal(zonedToIso("2026-07-01T11:00:00", "America/New_York"), "2026-07-01T15:00:00.000Z");
@@ -161,9 +162,15 @@ test("metricool calendar: converts NY local time and skips drafts/published", as
     { id: 2, publicationDate: { dateTime: "2026-11-25T12:00:00", timezone: "America/New_York" }, text: "b", draft: true, providers: [] },
     { id: 3, publicationDate: { dateTime: "2026-11-25T13:00:00", timezone: "America/New_York" }, text: "c", providers: [{ network: "facebook", status: "PUBLISHED" }] },
   ];
-  const f = (async () => new Response(JSON.stringify({ data: rows }), { status: 200 })) as any;
+  let reads = 0;
+  const f = async () => { reads++; return Response.json({ data: rows }); };
   const out = await metricoolScheduled(new Date("2026-11-25"), new Date("2026-11-26"), { token: "tttttttttttttt", userId: "1", fetcher: f });
-  assert.ok(out.items.length >= 1 && out.items.every((i) => i.id === "1"));
+  if (METRICOOL_DISABLED) {
+    assert.equal(reads, 0);
+    assert.deepEqual(out, { items: [], errors: ["METRICOOL_DISABLED"], configured: false });
+  } else {
+    assert.ok(out.items.length >= 1 && out.items.every((i) => i.id === "1"));
+  }
 });
 
 test("agent API rejects missing or short tokens and accepts the configured one", async () => {

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 // Private final bytes in the EXISTING council KV. Never accepts a path, URL, namespace or public upload.
 import {createHash} from 'node:crypto';
 import {mkdtemp,open,chmod,rm} from 'node:fs/promises';
@@ -137,6 +138,8 @@ export async function inspectPrivateFinalForApproval({store,owner,record,now=Dat
 function reclaimable(record,reference,meta,owner,now){
  if(!record||record.proposedBy!==owner||record.manifestSha256!==reference.digest||reviewedDerivativeDigest(record.manifest)!==reference.digest||record.manifest?.media?.privateFinalRef!==meta.ref||record.manifest.media.sha256!==meta.sha256||record.manifest.media.byteLength!==meta.byteLength)return false;
  const d=record.delivery;
+ // A previous remote receipt is not a usable preview while its only host is disabled.
+ if (METRICOOL_DISABLED && d?.writeStartedAt) return false;
  if(d?.writeStartedAt)return ['scheduled','held_nonpublishing_draft'].includes(d.status)&&Number.isFinite(Date.parse(d.copyVerifiedAt))&&Date.parse(d.copyVerifiedAt)<=now&&approvedNativeMediaUrl(d.confirmedMediaUrl)&&d.confirmedMediaSha256===meta.sha256&&d.confirmedByteLength===meta.byteLength;
  if(d&&(d.metricoolId||d.metricoolUuid||d.attemptedAt||d.asset||d.stageIntent||!['pending_stage','held_before_write'].includes(d.status)))return false;
  if(record.status==='revoked')return true;

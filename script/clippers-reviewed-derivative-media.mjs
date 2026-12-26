@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from '../shared/metricool-offline.mjs';
 // Fetch an already reviewed native final, never the original Twitch/VOD source.
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -32,6 +33,7 @@ export async function verifySealedDerivativeFile(file, media) {
   return true;
 }
 export async function loadSealedReviewedDerivative(media, { fetch: fetchImpl = globalThis.fetch, probe = probeReviewedDerivative } = {}) {
+  assertMetricoolEnabled();
   if (!approvedNativeMediaUrl(media?.url) || !Number.isSafeInteger(media.byteLength) || media.byteLength < 1024 || media.byteLength > MAX_BYTES) throw Error('derivative_final_url_invalid');
   const directory = await mkdtemp(path.join(tmpdir(), 'clippers-reviewed-final-'));
   const file = path.join(directory, 'sealed.mp4');
@@ -66,6 +68,7 @@ export async function loadSealedReviewedDerivative(media, { fetch: fetchImpl = g
 
 /** Read-back identity check for a native CDN receipt; no claim about its rights or audio profile. */
 export async function verifyNativeDerivativeReceipt(media, {fetch:fetchImpl=globalThis.fetch}={}) {
+  assertMetricoolEnabled();
   if(!approvedNativeMediaUrl(media?.mediaUrl)||!Number.isSafeInteger(media.byteLength)||media.byteLength<1024||media.byteLength>MAX_BYTES)throw Error('derivative_baseline_media_unverified');
   const r=await fetchImpl(media.mediaUrl,{redirect:'error',signal:AbortSignal.timeout(30000)});
   if(r.status!==200||!r.body?.getReader)throw Error('derivative_baseline_media_unverified');

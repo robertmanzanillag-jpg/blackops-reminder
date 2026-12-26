@@ -1,33 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { metricoolWriteRefusal, cloudOwnedBrands, isCloudRuntime, MAC_WRITE_REFUSED, DEFAULT_CLOUD_OWNED_BRANDS } from '../shared/clippers-metricool-writer.mjs';
+import { metricoolWriteRefusal, cloudOwnedBrands, isCloudRuntime, DEFAULT_CLOUD_OWNED_BRANDS } from '../shared/clippers-metricool-writer.mjs';
 import { createPortfolioMetricool } from '../script/clippers-portfolio-metricool.mjs';
 import { createMacLedgerGuard } from '../script/clippers-mac-ledger-guard.mjs';
 import { buildPublicationSchedule, marketplaceLaneQuota } from '../script/clippers-metricool-autopilot.mjs';
 
 const MEMES = { brandId: 6431685, network: 'tiktok', account: 'streamersus' };
 
-test('Mac (no Actions env) is refused on every cloud-owned brand by default, cloud is allowed', () => {
+test('offline policy takes precedence over Mac overrides, custom lists and cloud flags', () => {
   assert.deepEqual([...cloudOwnedBrands({})].sort(), [...DEFAULT_CLOUD_OWNED_BRANDS].sort());
-  for (const id of [6431685, 6431687, 6591612, 6595747]) {
-    assert.equal(metricoolWriteRefusal(id, {}), MAC_WRITE_REFUSED);
-    assert.equal(metricoolWriteRefusal(id, { GITHUB_ACTIONS: 'true' }), null);
-    assert.equal(metricoolWriteRefusal(id, { CLIPPERS_RUNTIME: 'cloud' }), null);
-  }
+  assert.deepEqual([...cloudOwnedBrands({ CLIPPERS_CLOUD_OWNED_BRANDS: 'garbage' })], DEFAULT_CLOUD_OWNED_BRANDS);
+  assert.deepEqual([...cloudOwnedBrands({ CLIPPERS_CLOUD_OWNED_BRANDS: 'none' })], []);
+  assert.deepEqual([...cloudOwnedBrands({ CLIPPERS_CLOUD_OWNED_BRANDS: '6431685' })], [6431685]);
   assert.equal(isCloudRuntime({ GITHUB_ACTIONS: 'false' }), false);
-  assert.equal(metricoolWriteRefusal(undefined, {}), MAC_WRITE_REFUSED, 'unknown brand fails closed');
-  assert.equal(metricoolWriteRefusal(1234, {}), null, 'non-Clippers brand untouched');
-  assert.equal(metricoolWriteRefusal(6431685, { CLIPPERS_MAC_METRICOOL_WRITES: 'owner_override' }), null);
-  assert.equal(metricoolWriteRefusal(6431685, { CLIPPERS_CLOUD_OWNED_BRANDS: 'none' }), null);
-  assert.equal(metricoolWriteRefusal(6431687, { CLIPPERS_CLOUD_OWNED_BRANDS: '6431685' }), null);
-  assert.equal(metricoolWriteRefusal(6431685, { CLIPPERS_CLOUD_OWNED_BRANDS: 'garbage' }), MAC_WRITE_REFUSED, 'bad list keeps default');
+  for (const id of [...DEFAULT_CLOUD_OWNED_BRANDS, undefined, 1234]) {
+    for (const env of [{}, {GITHUB_ACTIONS:'true'}, {CLIPPERS_RUNTIME:'cloud'},
+      {CLIPPERS_MAC_METRICOOL_WRITES:'owner_override'}, {CLIPPERS_CLOUD_OWNED_BRANDS:'none'},
+      {CLIPPERS_CLOUD_OWNED_BRANDS:'6431685'}, {CLIPPERS_CLOUD_OWNED_BRANDS:'garbage'}]) {
+      assert.equal(metricoolWriteRefusal(id,env), 'METRICOOL_DISABLED');
+    }
+  }
 });
 
-test('portfolio adapter schedule() on the Mac never reaches Metricool (drafts included)', async () => {
+test('portfolio refuses even to create a client for drafts, in cloud or on Mac', () => {
   let calls = 0;
-  const adapter = createPortfolioMetricool({ token: 'token-123456789', userId: '3558197', env: {}, fetcher: async () => { calls++; throw new Error('network'); } });
-  await assert.rejects(adapter.schedule(MEMES, { id: 'x', draft: true, caption: 'c', mediaUrl: 'https://x/y.mp4', scheduledAt: '2026-11-19T16:00:00.000Z' }), new RegExp(MAC_WRITE_REFUSED));
-  assert.equal(calls, 0);
+  for (const env of [{}, {GITHUB_ACTIONS:'true'}]) {
+    assert.throws(() => createPortfolioMetricool({ token:'fixture-token', userId:'1', env,
+      fetcher:async () => { calls++; throw Error('unexpected transport'); } }), /^Error: METRICOOL_DISABLED$/);
+  }
+  assert.equal(calls,0);
 });
 
 test('Mac ledger guard refuses cloud-owned brands before any ledger or calendar I/O', async () => {
@@ -35,7 +36,7 @@ test('Mac ledger guard refuses cloud-owned brands before any ledger or calendar 
   const guard = createMacLedgerGuard({ env: {}, workspaceRoot: '/nonexistent-clippers', metricool: { crossAccountPreflight: async () => { calendar++; return { ok: true }; } } });
   const r = await guard.reserve(MEMES, { id: 'a', sourceUrl: 'https://youtu.be/aaaaaaaaaaa', mediaSha256: 'a'.repeat(64), caption: 'the clip of the day and the best' });
   assert.equal(r.ok, false);
-  assert.equal(r.reason, MAC_WRITE_REFUSED);
+  assert.equal(r.reason, 'METRICOOL_DISABLED');
   assert.equal(calendar, 0);
 });
 

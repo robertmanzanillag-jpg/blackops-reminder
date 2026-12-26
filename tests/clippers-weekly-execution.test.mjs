@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, chmod } from 'node:fs/promises';
@@ -77,12 +78,12 @@ async function readyFixture(t,{sameDay=false}={}){
  const adapter={weeklyPreflight:async(d,item)=>{calls.preflight++;const evidence={destination:d,day:item.scheduledAt.slice(0,10),observedAt:NOW.toISOString(),source:'fresh_rest_calendar_and_account_analytics',scheduled:[],published:[]};return{day:evidence.day,confirmedCount:scheduledId?1:0,scheduledIds:scheduledId?[scheduledId]:[],publishedIds:[],evidence,evidenceSha256:digest(evidence)};},schedule:async(d,item)=>{calls.schedule++;scheduledId='actual-fake-get-receipt';return{id:scheduledId,mediaUrl:item.mediaUrl};},confirmSchedule:async(d,item)=>({id:scheduledId,mediaUrl:item.mediaUrl}),crossAccountPreflight:async()=>({checkedDays:[]})};
  return{...f,calls,adapter,p,packet};
 }
-test('actual FFmpeg preparation binds future exact-slot evergreen and weekly receipt replay is idempotent', {skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('actual FFmpeg preparation binds future exact-slot evergreen and weekly receipt replay is idempotent', {skip:!tools},async t=>{
  const f=await readyFixture(t);let report=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});
  assert.equal(report.scheduled,1);assert.equal(f.calls.schedule,1);const state=await f.read(`${REPORT}/state.json`);assert.equal(state.day,null);assert.equal(state.deliveries[0].status,'scheduled');assert.equal(state.deliveries[0].weeklySourceProof.startSeconds,0);assert.equal(state.deliveries[0].weeklySourceProof.endSeconds,5);
  report=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});assert.equal(report.scheduled,0);assert.equal(f.calls.schedule,1);
 });
-test('lost acknowledgement keeps pending reservation and suppresses every replay', {skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('lost acknowledgement keeps pending reservation and suppresses every replay', {skip:!tools},async t=>{
  const f=await readyFixture(t);f.adapter.schedule=async()=>{f.calls.schedule++;throw Error('lost ack');};
  const args={workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter};
  assert.equal((await runClippersWeeklyScheduling(args)).scheduled,0);assert.equal((await f.read(`${REPORT}/state.json`)).deliveries[0].status,'verification_pending');
@@ -92,7 +93,7 @@ test('request relabeling after render cannot produce rights/ready/upload evidenc
  const f=await readyFixture(t);f.p.request.weeklyAuthorization.scheduledAt='2026-11-21T17:00:00.000Z';await f.write(`${CONFIG}/render-requests/${f.p.request.id}.json`,f.p.request);
  const r=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});assert.equal(r.ready,0);assert.equal(r.scheduled,0);assert.equal(f.calls.schedule,0);
 });
-test('real adapter fresh daily coverage unions pending and published; documented page.next cannot bypass cap',async()=>{
+if (!METRICOOL_DISABLED) test('real adapter fresh daily coverage unions pending and published; documented page.next cannot bypass cap',async()=>{
  let posts=[],analytics=[];const fetcher=async resource=>{const u=new URL(resource);if(u.pathname==='/api/admin/simpleProfiles')return Response.json([{id:target.brandId,canPublish:true,tiktokUsername:target.account}]);return Response.json(u.pathname.includes('/analytics/')?analytics:posts);};
  const adapter=createPortfolioMetricool({token:'synthetic-test-token',userId:12,fetcher});const item={scheduledAt:'2026-11-18T17:00:00.000Z',caption:'new',mediaUrl:'https://drive.google.com/uc?id=one'};
  analytics=[{postId:'1234',publishedAt:'2026-11-18T14:00:00Z'}];let coverage=await adapter.weeklyPreflight(target,item,{now:NOW});assert.equal(coverage.confirmedCount,1);assert.deepEqual(coverage.publishedIds,['1234']);
@@ -113,7 +114,7 @@ test('rehashed owner inputs still cannot weaken real recency, window, expiry or 
   f=>{delete f.license.permissionExpiresAt;},
  ]){const f=pureFixture();mutate(f);seal(f);assert.equal(validateEvergreenAuthorization(f),false);}
 });
-test('same-day editorial approval after immutable render enables local interval proof without future exception', {skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('same-day editorial approval after immutable render enables local interval proof without future exception', {skip:!tools},async t=>{
  const f=await readyFixture(t,{sameDay:true});const configured=await f.read(`${CONFIG}/approved-input.json`);
  assert.equal(configured.assets[0].weeklyAuthorizationSha256,undefined);assert.equal(configured.assets[0].editorialPolicy,'evergreen_streamer_clip');
  const r=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});assert.equal(r.scheduled,1);assert.equal(f.calls.schedule,1);
@@ -132,7 +133,7 @@ test('report-only and disabled publishing never touch provider despite locally r
  const configured=await f.read(`${CONFIG}/approved-input.json`);configured.publish=false;await f.write(`${CONFIG}/approved-input.json`,configured);
  r=await runClippersWeeklyScheduling({...args,apply:true});assert.equal(r.ready,1);assert.equal(r.scheduled,0);assert.equal(r.outcomes[0].reason,'publisher_disabled');
 });
-test('POST acknowledgement without exact GET remains unknown and cannot be replayed', {skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('POST acknowledgement without exact GET remains unknown and cannot be replayed', {skip:!tools},async t=>{
  const f=await readyFixture(t);f.adapter.confirmSchedule=async()=>null;const args={workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter};
  assert.equal((await runClippersWeeklyScheduling(args)).scheduled,0);const state=await f.read(`${REPORT}/state.json`);assert.equal(state.deliveries[0].status,'verification_pending');assert.equal(state.deliveries[0].metricoolId,undefined);
  assert.equal((await runClippersWeeklyScheduling(args)).attempts,0);assert.equal(f.calls.schedule,1);
@@ -141,7 +142,7 @@ test('shared lock prevents weekly/daily concurrency without deleting the other o
  const f=await fixture(t);await writeFile(path.join(f.root,'reports/metricool-autopilot.lock'),'other-owner',{mode:0o600});
  const r=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true});assert.equal(r.reason,'metricool_worker_busy');assert.equal(await readFile(path.join(f.root,'reports/metricool-autopilot.lock'),'utf8'),'other-owner');
 });
-test('live coverage counts five pending plus real published once and holds opaque statuses',async()=>{
+if (!METRICOOL_DISABLED) test('live coverage counts five pending plus real published once and holds opaque statuses',async()=>{
  let rows=[],analytics=[];const fetcher=async resource=>{const u=new URL(resource);return Response.json(u.pathname==='/api/admin/simpleProfiles'?[{id:target.brandId,canPublish:true,tiktokUsername:target.account}]:u.pathname.includes('/analytics/')?analytics:rows);};
  const adapter=createPortfolioMetricool({token:'synthetic-fixture-token',userId:12,fetcher}),item={scheduledAt:'2026-11-18T17:00:00.000Z',caption:'new',mediaUrl:'https://drive.google.com/uc?id=new'};
  const row=(id,hour,status='PENDING')=>({id,providers:[{network:'tiktok',status}],publicationDate:`2026-11-18T${hour}:00:00Z`,text:id});
@@ -168,12 +169,12 @@ test('private readers reject FIFO without blocking and retain read-only legacy l
  assert.equal(child.status,0);assert.equal(child.error,undefined);
 });
 
-test('owner publishing revocation during preflight prevents POST even for a previously ready exact asset',{skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('owner publishing revocation during preflight prevents POST even for a previously ready exact asset',{skip:!tools},async t=>{
  const f=await readyFixture(t);const preflight=f.adapter.weeklyPreflight;f.adapter.weeklyPreflight=async(...args)=>{const c=await preflight(...args);const input=await f.read(`${CONFIG}/approved-input.json`);input.publish=false;await f.write(`${CONFIG}/approved-input.json`,input);return c;};
  const r=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});assert.equal(r.scheduled,0);assert.equal(f.calls.schedule,0);assert.equal(r.outcomes[0].reason,'weekly_approval_changed_during_preflight');
 });
 
-test('Office projection consumes actual weekly GET evidence without renewing receipt time or inventing daily report',{skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('Office projection consumes actual weekly GET evidence without renewing receipt time or inventing daily report',{skip:!tools},async t=>{
  const f=await readyFixture(t,{sameDay:true});await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});
  const at=new Date(+NOW+60000);let report=await buildClippersOrchestraReport({workspaceRoot:f.root,now:at});
  assert.equal(report.accounts[0].confirmedScheduledOrPublished,1);assert.equal(report.accounts[0].shortfall,4);assert.equal(report.accounts[1].confirmedScheduledOrPublished,null);assert.equal(report.accounts[1].shortfall,null);let role=report.roles.find(r=>r.stage==='publisher');assert.equal(role.outputs.confirmed,1);assert.equal(role.state,'completed');assert.equal(role.heartbeatAt,null);
@@ -188,7 +189,7 @@ test('legacy ledger rows under the old account name (streamersclips) still block
  const f=await readyFixture(t,{sameDay:true});await f.write('reports/metricool-autopilot-ledger.json',[{metricoolBlogId:target.brandId,account:'@StreamersClips',sourceUrl:'https://youtu.be/aaaaaaaaaaa',sha256:'different'}]);
  const r=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});assert.equal(r.scheduled,0);assert.equal(f.calls.schedule,0);assert.equal(r.outcomes[0].reason,'duplicate_or_overlapping_delivery');
 });
-test('calendar rows with unknown provider/brand identity cannot disappear into zero coverage',async()=>{
+if (!METRICOOL_DISABLED) test('calendar rows with unknown provider/brand identity cannot disappear into zero coverage',async()=>{
  let rows=[];const fetcher=async resource=>{const u=new URL(resource);return Response.json(u.pathname==='/api/admin/simpleProfiles'?[{id:target.brandId,canPublish:true,tiktokUsername:target.account}]:u.pathname.includes('/analytics/')?[]:rows);};
  const adapter=createPortfolioMetricool({token:'synthetic-fixture-token',userId:12,fetcher}),item={scheduledAt:'2026-11-18T17:00:00.000Z',caption:'new',mediaUrl:'https://drive.google.com/uc?id=new'};
  for(const providers of [undefined,[],[null],[{network:'tiktok'},{network:'tiktok'}],[{network:'TIKTOK'}]]){rows=[{id:'existing',publicationDate:'2026-11-18T18:00:00Z',text:'existing',...(providers===undefined?{}:{providers})}];await assert.rejects(adapter.weeklyPreflight(target,item,{now:NOW}),/schedule_unverified/);}
@@ -202,11 +203,11 @@ test('changing CLI subwindow does not reset stable-week attempt quota',{skip:!to
  await assert.rejects(runClippersWeeklyScheduling({workspaceRoot:f.root,window:{startDate:'2026-11-18',endDate:'2026-11-24'},now:NOW}),/weekly_window_invalid/);
 });
 
-test('Office daily coverage is account-local and retains outside pending/published rows from actual preflight',{skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('Office daily coverage is account-local and retains outside pending/published rows from actual preflight',{skip:!tools},async t=>{
  const f=await readyFixture(t,{sameDay:true}),preflight=f.adapter.weeklyPreflight;f.adapter.weeklyPreflight=async(...args)=>{const r=await preflight(...args);r.evidence.scheduled=[{id:'outside-pending',scheduledAt:'2026-11-18T18:00:00.000Z',status:'pending'}];r.evidence.published=[{id:'4444',publishedAt:'2026-11-18T14:00:00.000Z'}];r.confirmedCount=2;r.scheduledIds=['outside-pending'];r.publishedIds=['4444'];r.evidenceSha256=digest(r.evidence);return r;};
  await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});const report=await buildClippersOrchestraReport({workspaceRoot:f.root,now:new Date(+NOW+60000)});assert.equal(report.accounts[0].confirmedScheduledOrPublished,3);assert.equal(report.accounts[0].shortfall,2);assert.equal(report.accounts[1].confirmedScheduledOrPublished,null);
 });
-test('raw MCP scheduling follows authenticated native schema and sends public media in info, not picker attachments',async()=>{
+if (!METRICOOL_DISABLED) test('raw MCP scheduling follows authenticated native schema and sends public media in info, not picker attachments',async()=>{
  const fixture=JSON.parse(await readFile(new URL('./fixtures/metricool-create-post-schema-20261118.json',import.meta.url),'utf8'));
  assert.equal(fixture.inputSchemaSha256,'e8a8454f6d4de833250f35597c86086d37b685d9de75c8b9a895284e6a2c7cec');let posts=[],writes=0;
  const item={id:'actual-schema-fixture',scheduledAt:'2026-11-18T17:00:00.000Z',caption:'Approved source #TJR',mediaUrl:'https://drive.google.com/uc?export=download&id=fixture',thirdPartyCommercial:false};
@@ -221,7 +222,7 @@ test('raw MCP scheduling follows authenticated native schema and sends public me
  const adapter=createPortfolioMetricool({token:'synthetic-schema-token',userId:12,fetcher});const receipt=await adapter.schedule(target,item);assert.equal(writes,1);assert.equal(receipt.id,'native-schema-receipt');assert.equal(receipt.mediaUrl,item.mediaUrl);
 });
 
-test('known publishing reserves capacity; calendar published joins analytics exactly once without inventing publication time',async()=>{
+if (!METRICOOL_DISABLED) test('known publishing reserves capacity; calendar published joins analytics exactly once without inventing publication time',async()=>{
  let rows=[],analytics=[];const fetcher=async resource=>{const u=new URL(resource);return Response.json(u.pathname==='/api/admin/simpleProfiles'?[{id:target.brandId,canPublish:true,tiktokUsername:target.account}]:u.pathname.includes('/analytics/')?analytics:rows);};
  const adapter=createPortfolioMetricool({token:'synthetic-fixture-token',userId:12,fetcher}),item={scheduledAt:'2026-11-18T19:00:00.000Z',caption:'new distinct',mediaUrl:'https://static.metricool.com/video/123/202611/new.mp4'};
  const row={id:'123',providers:[{network:'tiktok',status:'PUBLISHED',publicUrl:'https://www.tiktok.com/@streamersclips/video/111'}],publicationDate:'2026-11-18T14:00:00Z',text:'original'};rows=[row];
@@ -231,7 +232,7 @@ test('known publishing reserves capacity; calendar published joins analytics exa
  rows=[row,{...row,id:'456'}];await assert.rejects(adapter.weeklyPreflight(target,item,{now:NOW}),/identity_conflict/);
 });
 
-test('Office never double counts a local scheduled ACK after the same calendar ID becomes published',{skip:!tools},async t=>{
+if (!METRICOOL_DISABLED) test('Office never double counts a local scheduled ACK after the same calendar ID becomes published',{skip:!tools},async t=>{
  const f=await readyFixture(t,{sameDay:true});await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,adapter:f.adapter});
  const state=await f.read(`${REPORT}/state.json`),delivery=state.deliveries[0],proof=delivery.preflightEvidence;proof.scheduled=[{id:delivery.metricoolId,scheduledAt:delivery.scheduledAt,status:'published',platformPostId:'111',publicationTimeVerified:false}];proof.published=[];proof.calendarPublished=[{id:delivery.metricoolId,platformPostId:'111'}];const {sha256,...p}=proof;proof.sha256=digest(p);await f.write(`${REPORT}/state.json`,state);
  let report=await buildClippersOrchestraReport({workspaceRoot:f.root,now:new Date(+NOW+3*3600000)});assert.equal(report.accounts[0].confirmedScheduledOrPublished,1);assert.equal(report.accounts[0].shortfall,4);
@@ -239,7 +240,7 @@ test('Office never double counts a local scheduled ACK after the same calendar I
 });
 
 
-test('weekly coverage separates definite drafts and other networks without losing hour/content/UUID guards', async () => {
+if (!METRICOOL_DISABLED) test('weekly coverage separates definite drafts and other networks without losing hour/content/UUID guards', async () => {
  const tt=DESTINATIONS.find(d=>d.brandId===6591612&&d.network==='tiktok'),fb=DESTINATIONS.find(d=>d.brandId===6591612&&d.network==='facebook');let rows=[];
  const row=(d,h,id,extra={})=>({id,uuid:`uuid-${id}`,text:`outside ${id}`,media:[`https://example.com/${id}.mp4`],draft:false,autoPublish:true,providers:[{network:d.network,status:'PENDING'}],publicationDate:{dateTime:`2026-11-23T${h}:00:00`,timezone:'America/New_York'},...extra});
  const adapter=createPortfolioMetricool({token:'synthetic-token',userId:12,fetcher:async resource=>new URL(resource).pathname.endsWith('/simpleProfiles')?Response.json([{id:6591612,canPublish:true,tiktok:tt.account,facebook:fb.account}]):Response.json(rows)});
@@ -252,3 +253,39 @@ test('weekly coverage separates definite drafts and other networks without losin
  const conflict={...row(fb,'19','other'),uuid:draft.uuid};rows.push(conflict);await assert.rejects(adapter.weeklyPreflight(fb,item,{now:NOW}),/identity_conflict/);rows.pop();
  delete draft.autoPublish;await assert.rejects(adapter.weeklyPreflight(fb,item,{now:NOW}),/schedule_unverified/);
 });
+
+if (METRICOOL_DISABLED) {
+ test('offline calendar refuses provider construction before reading or writing',()=>{
+  let requests=0;
+  const fetcher=async()=>{requests++;throw Error('unexpected transport');};
+  assert.throws(()=>createPortfolioMetricool({token:'synthetic-test-token',userId:12,fetcher}),{message:'METRICOOL_DISABLED'});
+  assert.equal(requests,0);
+ });
+ if(tools) for(const sameDay of [false,true]) test('offline apply never consumes a reviewed '+(sameDay?'same-day':'evergreen')+' slot, even with injected adapters',async t=>{
+  const f=await readyFixture(t,{sameDay});
+  const approved=await f.read(CONFIG+'/approved-input.json');
+  const receipts=await f.read(REPORT+'/portfolio-media-receipts.json');
+  assert.equal(approved.publish,true);
+  if (sameDay) {
+   assert.equal(approved.assets[0].weeklyAuthorizationSha256,undefined);
+   assert.equal(approved.assets[0].editorialPolicy,'evergreen_streamer_clip');
+  } else {
+   assert.equal(approved.assets[0].weeklyAuthorizationSha256,digest(f.p.authorization));
+  }
+  const touched=[];
+  const deny=new Proxy({}, {get(_,key){touched.push(String(key));throw Error('unexpected provider or claim');}});
+  for(const adapter of [deny,undefined]){
+   const result=await runClippersWeeklyScheduling({workspaceRoot:f.root,window:WINDOW,now:NOW,apply:true,env:{},adapter,ledgerGuard:deny});
+   assert.deepEqual(touched,[]);
+   assert.equal(result.ready,1);
+   assert.equal(result.attempts,0);
+   assert.equal(result.scheduled,0);
+   assert.equal(result.paidSpendUsd,0);
+   assert.equal(result.outcomes[0].status,'held');
+   assert.equal(result.outcomes[0].reason,'METRICOOL_DISABLED');
+   assert.deepEqual(await f.read(CONFIG+'/approved-input.json'),approved);
+   assert.deepEqual(await f.read(REPORT+'/portfolio-media-receipts.json'),receipts);
+   await assert.rejects(f.read(REPORT+'/state.json'),/ENOENT/);
+  }
+ });
+}
