@@ -23,11 +23,43 @@ export function councilOwnerKey(owner: string): string {
 export function createCouncilStore(pool: CouncilPool) {
   const key = councilOwnerKey;
   return {
+    // Keep the full council JSON out of the factory's startup and polling path.
+    async readCompanyOrders(owner: string): Promise<{ orders: unknown } | null> {
+      const client = await pool.connect();
+      try {
+        const result = await client.query("SELECT state #> '{company,orders}' AS orders FROM agent_council_state WHERE owner_key = $1", [key(owner)]);
+        return result.rows[0] ? { orders: result.rows[0].orders } : null;
+      } finally { client.release(); }
+    },
     async read(owner: string): Promise<string | null> {
       const client = await pool.connect();
       try {
         const result = await client.query("SELECT state FROM agent_council_state WHERE owner_key = $1", [key(owner)]);
         return result.rows[0] ? JSON.stringify(result.rows[0].state) : null;
+      } finally { client.release(); }
+    },
+    // The board also polls when the operator is blocked. Keep the three sections
+    // in a single owner-scoped snapshot, without decoding the entire council.
+    async readFactoryBoard(owner: string) {
+      const ownerKey = key(owner);
+      const client = await pool.connect();
+      try {
+        const { rows } = await client.query(
+          `SELECT state #> '{company,orders}' AS orders,
+                  state #> '{officeExecution,selfHeal}' AS self_heal,
+                  state #> '{officeExecution,roleWork}' AS role_work,
+                  (state #> '{officeExecution,selfHeal}') IS NOT NULL AS has_self_heal
+             FROM agent_council_state WHERE owner_key = $1`,
+          [ownerKey],
+        );
+        const row = rows[0];
+        if (!row) return undefined;
+        // A missing key means disabled by default. An explicit JSON null
+        // still counts as a key, as it did with the full document.
+        return {
+          company: { orders: row.orders },
+          officeExecution: { selfHeal: row.has_self_heal ? row.self_heal : undefined, roleWork: row.role_work },
+        };
       } finally { client.release(); }
     },
     async transact(owner: string, update: (raw: string | null) => Promise<string>): Promise<string> {

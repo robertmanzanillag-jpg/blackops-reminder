@@ -49,6 +49,13 @@ const OPERATOR_REASON: Record<string, string> = {
   FACTORY_OPERATOR_PRICING_EXPIRED: "La evidencia de precios venció.",
   FACTORY_ALL_PROVIDERS_CREDIT_EXHAUSTED: "No hay crédito disponible en los proveedores habilitados.",
   FACTORY_ANTHROPIC_FALLBACK_UNAVAILABLE: "No se pudo verificar el proveedor de respaldo.",
+  GRANT_EXPIRED: "La autorización de crédito compartido ya no está vigente.",
+  PRICING_EXPIRED: "Venció la tarifa configurada para el crédito compartido.",
+  FACTORY_OPERATOR_DATABASE_TIMEOUT: "Se agotó el tiempo de conexión a la base de datos.",
+  FACTORY_OPERATOR_DATABASE_DISCONNECTED: "Se interrumpió la conexión a la base de datos.",
+  FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH: "Los archivos del ejecutor no coinciden con la rama de fábrica.",
+  FACTORY_DOCKER_BASE_FINGERPRINT_UNVERIFIED: "No se pudo verificar la versión de los archivos del ejecutor.",
+  FACTORY_OPERATOR_PREFLIGHT_TIMEOUT: "Se agotó el tiempo de comprobación antes del arranque.",
   FACTORY_OPERATOR_PREFLIGHT_FAILED: "El preflight no se pudo confirmar.",
 };
 const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"]];

@@ -75,9 +75,16 @@ test("CEO report route is owner-only, same-origin, fixed-order, and returns the 
   assert.equal((await post({}, "https://attacker.example")).status, 403);
   assert.equal((await post({ orderId: "arbitrary-order" })).status, 400);
   assert.equal(runs, 0);
+  process.env.AGENT_COUNCIL_STORAGE = "fixture-non-postgres";
+  const blocked = await post({});
+  assert.equal(blocked.status, 200);
+  assert.deepEqual(await blocked.json(), { orderId: report.orderId, status: "blocked", reasonCode: "FACTORY_CEO_REPORT_POSTGRES_REQUIRED", storagePostgres: false });
+  assert.equal(runs, 0);
+  // Only the route guard sees this selector. The processor above is entirely in memory.
+  process.env.AGENT_COUNCIL_STORAGE = "postgres";
   const executed = await post({});
   assert.equal(executed.status, 200);
-  assert.equal((await executed.json()).report.text, report.report.text);
+  assert.deepEqual(await executed.json(), { ...report, storagePostgres: true });
   assert.equal(runs, 1);
 });
 
