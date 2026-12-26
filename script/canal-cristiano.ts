@@ -2,8 +2,8 @@
 // "Caminando con Dios" in the Social Hub, several per day (America/New_York), series and chapters in order.
 // Content comes from a separate private repo, checked out into CANAL_CRISTIANO_CONTENT_DIR:
 //   plan/partes.json     [{ id, libro, cap, parte, de_partes, titulo, personajes }]
-//   plan/captions.json   { "<id>": entry } or [{ id, ...entry }]; entry = "text" or
-//                        { caption|texto, title|titulo, youtube|tiktok|facebook: "text" | { caption, title } }
+//   plan/captions.json   { "<id>": { youtube_titulo, youtube_desc, tiktok, facebook, x, playlist } }
+//                        (x and playlist are not used: the hub cannot upload video to X or fill playlists)
 //   salida/<id>.mp4      vertical video, cover included as its first frame (the hub cannot set thumbnails)
 // Safety: dry run unless CANAL_CRISTIANO_DRY_RUN="false"; posts only to the channel's own accounts (never to the
 // accounts of another brand); a part recorded in the ledger is never queued again.
@@ -72,18 +72,11 @@ export function orderParts(parts: Part[], series: string[]): Part[] {
   return [...parts].sort((a, b) => order.indexOf(a.libro) - order.indexOf(b.libro) || a.cap - b.cap || a.parte - b.parte);
 }
 
-export function copyFor(captions: unknown, part: Part, network: Network): Copy | null {
-  const all: any = captions || {};
-  const entry: any = Array.isArray(all) ? all.find((e) => e?.id === part.id) : all[part.id];
-  if (!entry) return null;
-  const own: any = typeof entry === "string" ? null : entry[network];
-  const text = (v: any): string => String((typeof v === "string" ? v : v?.caption ?? v?.texto ?? v?.description) ?? "").trim();
-  const caption = text(own) || text(entry);
-  if (!caption) return null;
-  const book = part.libro.charAt(0).toUpperCase() + part.libro.slice(1);
-  const title = String(own?.title ?? own?.titulo ?? entry.title ?? entry.titulo ?? "").trim()
-    || `${book} ${part.cap}${part.de_partes && part.de_partes > 1 ? ` (${part.parte}/${part.de_partes})` : ""}: ${part.titulo || "Caminando con Dios"}`;
-  return { caption, title };
+export function copyFor(captions: any, part: Part, network: Network): Copy | null {
+  const entry = captions?.[part.id];
+  const caption = String((network === "youtube" ? entry?.youtube_desc : entry?.[network]) ?? "").trim();
+  const title = String(entry?.youtube_titulo ?? "").trim();
+  return caption && (network !== "youtube" || title) ? { caption, title } : null;
 }
 
 /** `count` times spread over the day's list. */

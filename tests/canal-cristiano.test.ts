@@ -29,13 +29,12 @@ test("Mateo goes first, chapters and parts in order", () => {
   assert.deepEqual(orderParts([p("e1", "enoc", 1, 1), p("m2", "mateo", 2, 1), p("m1b", "mateo", 1, 2), p("m1a", "mateo", 1, 1)], ["mateo", "enoc"]).map((x) => x.id), ["m1a", "m1b", "m2", "e1"]);
 });
 
-test("captions accept a per-network override and need text", () => {
-  const part = { id: "mateo-01-p01", libro: "mateo", cap: 1, parte: 1, de_partes: 5, titulo: "Una familia" };
-  const captions = { "mateo-01-p01": { caption: "general", tiktok: "corto", youtube: { title: "T" } } };
-  assert.equal(copyFor(captions, part, "tiktok")!.caption, "corto");
-  assert.deepEqual(copyFor(captions, part, "youtube"), { caption: "general", title: "T" });
-  assert.equal(copyFor(captions, part, "facebook")!.title, "Mateo 1 (1/5): Una familia");
-  assert.equal(copyFor({}, part, "facebook"), null);
+test("captions are read per network, and missing text is not guessed", () => {
+  const part = { id: "mateo-01-p01", libro: "mateo", cap: 1, parte: 1 };
+  const captions = { "mateo-01-p01": { youtube_titulo: "T", youtube_desc: "D", tiktok: "K" } };
+  assert.deepEqual(copyFor(captions, part, "youtube"), { caption: "D", title: "T" });
+  assert.equal(copyFor(captions, part, "tiktok")!.caption, "K");
+  assert.equal(copyFor(captions, part, "facebook"), null);
 });
 
 test("five New York slots a day, future only, taken ones skipped", () => {

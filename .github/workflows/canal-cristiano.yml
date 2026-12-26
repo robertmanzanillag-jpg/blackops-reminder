@@ -44,8 +44,18 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - if: vars.CANAL_CRISTIANO_RENDER == 'true'
-        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      # What the content repo's scripts/clips.py needs to draw the videos here (salida/ is not required in git).
+      - if: vars.CANAL_CRISTIANO_RENDER != 'false'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python3 -m pip install --user --break-system-packages playwright pillow
+          python3 -m playwright install --with-deps chromium
+          dir=/usr/share/fonts/truetype/google-fonts/ofl/firasans
+          sudo mkdir -p "$dir"
+          for weight in Regular Medium SemiBold Bold ExtraBold Black; do
+            sudo curl -fsSL -o "$dir/FiraSans-$weight.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/FiraSans-$weight.ttf"
+          done
       - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - run: npx tsx script/canal-cristiano.ts
         env:
@@ -53,7 +63,7 @@ jobs:
           SOCIAL_HUB_AGENT_TOKEN: ${{ secrets.SOCIAL_HUB_AGENT_TOKEN }}
           CANAL_CRISTIANO_CONTENT_DIR: contenido
           CANAL_CRISTIANO_DRY_RUN: ${{ (vars.CANAL_CRISTIANO_ENABLED == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)) && 'false' || 'true' }}
-          CANAL_CRISTIANO_RENDER: ${{ vars.CANAL_CRISTIANO_RENDER }}
+          CANAL_CRISTIANO_RENDER: ${{ vars.CANAL_CRISTIANO_RENDER != 'false' }}
           CANAL_CRISTIANO_NETWORKS: ${{ vars.CANAL_CRISTIANO_NETWORKS }}
           CANAL_CRISTIANO_PER_DAY: ${{ vars.CANAL_CRISTIANO_PER_DAY }}
           CANAL_CRISTIANO_YOUTUBE_CAP: ${{ vars.CANAL_CRISTIANO_YOUTUBE_CAP }}
