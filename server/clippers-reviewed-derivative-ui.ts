@@ -5,7 +5,6 @@ function stopPrivatePreview(){const active=activePrivatePreview;activePrivatePre
 async function request(path='',body){const response=await fetch(base+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw Error(result.error||'No se pudo completar');return result;}
 function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
 function nyTime(value){try{return new Intl.DateTimeFormat('es',{timeZone:'America/New_York',dateStyle:'medium',timeStyle:'short',hourCycle:'h23'}).format(new Date(value));}catch{return 'Fecha no disponible';}}
-function verifiedNativeCopy(record){const d=record.delivery,m=record.manifest.media;try{const url=new URL(d?.confirmedMediaUrl);if(!['scheduled','held_nonpublishing_draft'].includes(d.status)||d.confirmedMediaSha256!==m.sha256||d.confirmedByteLength!==m.byteLength||!Number.isFinite(Date.parse(d.copyVerifiedAt))||Date.parse(d.copyVerifiedAt)>Date.now()||url.protocol!=='https:'||url.hostname!=='static.metricool.com'||(url.port&&url.port!=='443')||url.username||url.password||url.search||url.hash||url.pathname.length<=5)return null;return url.href;}catch{return null;}}
 
 async function sha(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');}
 async function load(){try{
@@ -13,7 +12,7 @@ async function load(){try{
  const root=document.getElementById('records');root.replaceChildren();
  for(const r of data.records){
   const box=el('fieldset'),m=r.manifest,isPrivate=m.media.storageKind==='private_council_v1',privatePath='/private-finals/'+encodeURIComponent(m.id),hourWindow=m.dispatch?.mode==='owner_hour_window';
-  let privateReady=!isPrivate,previewLoaded=!isPrivate,approve,previewSourceKind='private';const nativeCopyUrl=isPrivate?verifiedNativeCopy(r):null;
+  let privateReady=!isPrivate,previewLoaded=!isPrivate,approve,previewSourceKind='private';const nativeCopyUrl=null;
   box.append(el('legend',m.id+' · '+r.status));
   box.append(el('p',r.delivery?.status==='held_nonpublishing_draft'?'Borrador confirmado en Metricool; no se publicará ni se repetirá.':r.delivery?.status==='scheduled'?'Programado en Metricool; la publicación final aún debe comprobarse.':r.delivery?.writeStartedAt?'Envío pendiente de conciliación; no se repetirá.':r.lastCheck?.status==='held'?'En espera de comprobar permisos, fuentes o disponibilidad.':'Pendiente de los controles antes del envío.'));
   const video=el('video');video.controls=true;video.preload='none';
@@ -30,7 +29,7 @@ async function load(){try{
     activePrivatePreview={video,url,stop:()=>{video.pause();video.removeAttribute('src');video.preload='none';video.load();previewLoaded=false;updateApproval();mediaNote.textContent='Vista previa cerrada. Puedes volver a cargarla con el botón.';}};
     video.preload='auto';video.src=url;video.load();
    };box.append(previewButton);}
-   if(r.status==='proposed'){
+   if(isPrivate&&r.status==='proposed'){
     const label=el('label','Archivo final privado para '+m.id),file=el('input');file.type='file';file.accept='video/mp4,.mp4';file.setAttribute('aria-label','Archivo final privado para '+m.id);label.append(file);box.append(label);
     const upload=el('button','Cargar y verificar archivo privado');upload.onclick=async()=>{
      upload.disabled=true;
@@ -48,7 +47,7 @@ async function load(){try{
      }catch(e){mediaNote.textContent=e.message;status.textContent=e.message;}finally{upload.disabled=false;}
     };box.append(upload);
    }
-  }else video.src=m.media.url;
+  }else mediaNote.textContent='Vista previa externa desactivada.';
   if(r.reconciliationRequired)box.append(el('p','Acción pendiente: revisar el envío iniciado o programado y detenerlo en Metricool.'));
   box.append(mediaNote,video,el('p',m.caption));
   if(hourWindow){
@@ -58,12 +57,12 @@ async function load(){try{
    box.append(el('p','Una ventana autorizada o una hora seleccionada no confirman programación ni publicación.'));
   }else box.append(el('p',m.destination.account+' · '+m.destination.network+' · '+m.scheduledAt));
   box.append(el('p','Titular: '+m.rights.holder+' · Revisión: '+m.qa.checker+' · Válido hasta: '+m.expiresAt),el('p','Fuente: '+m.source.url+' · Evidencia: '+m.qa.reportReference),el('p','Huella de aprobación: '+r.manifestSha256));
-  if(r.status==='proposed'){
+  if(isPrivate&&r.status==='proposed'){
    const operator=el('input');operator.placeholder='Operador autorizado';operator.setAttribute('aria-label','Operador autorizado');box.append(operator);const checks=[];
    for(const text of ['Confirmo permisos sobre las imágenes y el audio que quedan en el archivo final.','Confirmo revisión independiente del archivo y texto exactos.','Confirmo la atribución de fuentes y fechas del calendario.','Confirmo la membresía y el plazo operativo cuando son necesarios.']){const label=el('label'),input=el('input');input.type='checkbox';label.append(input,document.createTextNode(text));checks.push(input);box.append(label);}
    approve=el('button',hourWindow?'Aprobar este archivo para la hora propuesta':'Aprobar este archivo y horario');updateApproval();approve.onclick=async()=>{try{if(isPrivate&&(!privateReady||!previewLoaded))throw Error('Primero carga y revisa la vista previa privada.');await request('/approve',{id:m.id,expectedDigest:r.manifestSha256,operatorLabel:operator.value,attestRights:checks[0].checked,attestExternalQa:checks[1].checked,attestSourceBaseline:checks[2].checked,attestMembership:checks[3].checked});await load();}catch(e){status.textContent=e.message;}};box.append(approve);
   }
-  if(r.delivery?.writeStartedAt){const check=el('button','Comprobar envío en Metricool');check.onclick=async()=>{try{await request('/reconcile',{id:m.id,expectedDigest:r.manifestSha256});await load();}catch(e){status.textContent=e.message;}};box.append(check);}
+  if(r.delivery?.writeStartedAt)box.append(el('p','Conciliación con Metricool desactivada.'));
   if(isPrivate&&r.status==='revoked'){const cleanup=el('button','Liberar copia privada revocada');cleanup.onclick=async()=>{try{const result=await request(privatePath+'/cleanup',{expectedDigest:r.manifestSha256});await load();status.textContent=result.bytesReclaimed>0?'Se liberó la copia privada que ya no se necesita.':'La copia privada sigue protegida porque tiene referencias o envíos pendientes.';}catch(e){status.textContent=e.message;}};box.append(cleanup);}
   if(r.status!=='revoked'){const revoke=el('button','Revocar autorización');revoke.onclick=async()=>{try{await request('/revoke',{id:m.id,expectedDigest:r.manifestSha256});await load();}catch(e){status.textContent=e.message;}};box.append(revoke);}
   root.append(box);

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { canOpenSocialResult, METRICOOL_DISABLED } from "@shared/metricool-offline.mjs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -22790,22 +22791,22 @@ export default function ClippersPage() {
                         <div className="flex flex-wrap gap-2">
                           <Badge className={cn("w-fit border", connectionBadge(platformAccount.status))}>{platformAccount.status}</Badge>
                           {metricoolBridge && (
-                            <Badge className="w-fit border border-emerald-300/30 bg-emerald-300/10 text-emerald-200">Metricool bridge</Badge>
+                            <Badge className="w-fit border border-emerald-300/30 bg-emerald-300/10 text-emerald-200">{METRICOOL_DISABLED ? "Metricool desactivado" : "Metricool bridge"}</Badge>
                           )}
                         </div>
                       </div>
                       {metricoolBridge && (
                         <div className="mt-3 rounded-md border border-emerald-300/15 bg-emerald-950/10 p-2 text-xs leading-5 text-emerald-100">
-                          <p className="font-medium">Approval queue bridge verified</p>
+                          <p className="font-medium">{METRICOOL_DISABLED ? "Historial de aprobaciones guardado" : "Approval queue bridge verified"}</p>
                           <p className="mt-1 text-emerald-100/75">
                             {metricoolBridge.brandName}{metricoolBridge.blogId ? ` · blogId ${metricoolBridge.blogId}` : ""} · {metricoolBridge.publishGate}
                           </p>
-                          {metricoolBridge.profileUrl && (
+                          {canOpenSocialResult(metricoolBridge.profileUrl) && (
                             <a className="mt-1 block text-cyan-200 underline underline-offset-2" href={metricoolBridge.profileUrl} target="_blank" rel="noreferrer">
                               {metricoolBridge.handle ? `@${metricoolBridge.handle}` : metricoolBridge.profileUrl}
                             </a>
                           )}
-                          {platformAccount.status !== "ready" && (
+                          {!METRICOOL_DISABLED && platformAccount.status !== "ready" && (
                             <p className="mt-1 text-amber-100/90">Cuenta social full-go-live sigue pendiente; esto solo desbloquea revision manual por Metricool.</p>
                           )}
                         </div>
@@ -24395,7 +24396,7 @@ export default function ClippersPage() {
                       <Badge className={cn("w-fit border", metricoolPublishingBadge(status.metricoolPublishing.status))}>{status.metricoolPublishing.status}</Badge>
                     </div>
                     <div className="mt-3 grid gap-2 text-xs text-zinc-500 md:grid-cols-3 xl:grid-cols-6">
-                      <p>MCP: {status.metricoolPublishing.mcpReady ? "ready" : "missing"}</p>
+                      <p>MCP: {METRICOOL_DISABLED ? "desactivado" : status.metricoolPublishing.mcpReady ? "ready" : "missing"}</p>
                       <p>Plan: {status.metricoolPublishing.recommendedPlan}</p>
                       <p>Channels: {status.metricoolPublishing.totals.channels}</p>
                       <p>Profiles: {status.metricoolPublishing.totals.connectedProfiles}/{status.metricoolPublishing.totals.requiredProfiles}</p>

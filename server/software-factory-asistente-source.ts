@@ -21,18 +21,22 @@ export function createAsistenteReviewSourceLoader(client: FactoryPilotGitHubClie
     !candidate.changedFiles.length||candidate.changedFiles.length>64||new Set(candidate.changedFiles).size!==candidate.changedFiles.length||candidate.changedFiles.some(p=>!allowed.has(p)))throw Error("FACTORY_REVIEW_SCOPE_INVALID");
   const commits=await Promise.all([candidate.baseSha,candidate.headSha].map(commit_sha=>client.git.getCommit({...scope,commit_sha})));
   if(commits[0].data.sha!==candidate.baseSha||commits[1].data.sha!==candidate.headSha||commits[1].data.parents.length!==1||commits[1].data.parents[0].sha!==candidate.baseSha)throw Error("FACTORY_REVIEW_LINEAGE_INVALID");
-  const trees=await Promise.all(commits.map(c=>client.git.getTree({...scope,tree_sha:c.data.tree.sha,recursive:"1"})));
-  const maps=trees.map((t,i)=>{
-   if(t.data.sha!==commits[i].data.tree.sha||t.data.truncated||t.data.tree.length>20000)throw Error("FACTORY_REVIEW_TREE_INVALID");
+  // Avoid overlapping the two response buffers, JSON strings and parsed trees.
+  const readTree=async(tree_sha:string)=>{
+   signal.throwIfAborted();
+   const t=await client.git.getTree({...scope,tree_sha,recursive:"1"});
+   signal.throwIfAborted();
+   if(t.data.sha!==tree_sha||t.data.truncated||t.data.tree.length>20000)throw Error("FACTORY_REVIEW_TREE_INVALID");
    const seen=new Set<string>(),map=new Map<string,{sha:string;mode:string;type:string}>();
    for(const row of t.data.tree){
     const normalized=row.path.normalize("NFC").toLowerCase();
     if(seen.has(normalized)||!row.path||row.path.includes("\\")||row.path.split("/").some(p=>!p||p==="."||p===".."))throw Error("FACTORY_REVIEW_TREE_INVALID");
     seen.add(normalized);
-    if(row.type!=="tree")map.set(row.path,row);
+    if(row.type!=="tree")map.set(row.path,{sha:row.sha,mode:row.mode,type:row.type});
    }
    return map;
-  });
+  };
+  const maps=[await readTree(commits[0].data.tree.sha),await readTree(commits[1].data.tree.sha)];
   const changed=[...new Set([...maps[0].keys(),...maps[1].keys()])].filter(p=>{
    const a=maps[0].get(p),b=maps[1].get(p);return !a||!b||a.sha!==b.sha||a.mode!==b.mode||a.type!==b.type;
   }).sort();

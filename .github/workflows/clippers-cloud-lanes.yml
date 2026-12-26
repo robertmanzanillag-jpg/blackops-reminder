@@ -7,7 +7,7 @@ name: Clippers cloud lanes
 #     ledgers to Postgres after EACH lane.
 #   sleep (weekly, Sunday 00:00 NY): the 8 h sleep render + its delivery, its own job behind
 #     CLIPPERS_CLOUD_SLEEP_ENABLED (default off) until its runtime is measured.
-#   marketplace  (Mac 07:00): owner snapshot intake -> render -> Drive -> CEO -> Metricool -> reconcile.
+#   marketplace  (Mac 07:00): owner snapshot intake -> render -> private Drive workspace only.
 #     The logged-in marketplace refresh stays off in the cloud (owner snapshots via Drive).
 #   watchdog     (Mac 10:00): covered by clippers-streamers*.yml; it is only retired, nothing runs here.
 #
@@ -15,7 +15,7 @@ name: Clippers cloud lanes
 # by New York time: owned_content in 04:00-04:14, marketplace in 07:00-07:14. The script also skips a lane that
 # ran in the last CLIPPERS_CLOUD_LANES_MIN_INTERVAL_HOURS (20). Explicit dispatches bypass both.
 # Handover: a real (non-dry) run only runs lanes the owner retired on the Mac (script/clippers-mac-retire.sh);
-# otherwise the lane is held as mac_lane_not_retired. Dry runs render only: no lease, no upload, nothing persisted.
+# otherwise the lane is held as mac_lane_not_retired. Dry runs render only: no lease, no upload, only QA evidence recorded.
 # Each lane has its own time limit below the job limit, so a hung lane is still recorded (lane_timeout).
 # Missing secrets: recorded as missing_secret:<NAME> for the office; the job exits successfully with a notice.
 # Off unless the repository variable CLIPPERS_CLOUD_LANES_ENABLED = 'true'. Kill switch:
@@ -28,13 +28,13 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "owned_content or marketplace"
+        description: "owned_content, marketplace or sleep"
         required: true
         default: owned_content
         type: choice
         options: [owned_content, marketplace, sleep]
       dry_run:
-        description: "Render only (no lease, no YouTube/Metricool, nothing persisted)"
+        description: "Render only (no lease, no YouTube, only QA evidence recorded)"
         type: boolean
         default: true
 
@@ -45,6 +45,7 @@ jobs:
   gate:
     if: >-
       github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
+      github.ref == 'refs/heads/main' &&
       vars.CLIPPERS_CLOUD_LANES_ENABLED == 'true' &&
       vars.CLIPPERS_CLOUD_LANES_KILL_SWITCH != 'true'
     runs-on: ubuntu-24.04
@@ -60,6 +61,7 @@ jobs:
           SLEEP_ENABLED: ${{ vars.CLIPPERS_CLOUD_SLEEP_ENABLED || 'false' }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
+            case "$INPUT_JOB" in owned_content|marketplace|sleep) ;; *) exit 1 ;; esac
             if [ "$INPUT_JOB" = "sleep" ] && [ "$SLEEP_ENABLED" != "true" ]; then echo "job=" >> "$GITHUB_OUTPUT"; echo "::notice::Sleep job is off (CLIPPERS_CLOUD_SLEEP_ENABLED)."; exit 0; fi
             echo "job=$INPUT_JOB" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -72,7 +74,10 @@ jobs:
 
   lane:
     needs: gate
-    if: needs.gate.outputs.job != ''
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (needs.gate.outputs.job == 'owned_content' || needs.gate.outputs.job == 'marketplace' ||
+       (needs.gate.outputs.job == 'sleep' && vars.CLIPPERS_CLOUD_SLEEP_ENABLED == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     # owned_content and sleep share the content workspace (Drive + Postgres ledgers): one group, they queue.
@@ -84,7 +89,8 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ vars.OFFICE_SOURCE_REF || 'main' }}
+          # Execute the same revision as this workflow, never a variable or upstream branch.
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -125,12 +131,6 @@ jobs:
           CLIPPERS_YOUTUBE_CLOUD_UPLOAD_ENABLED: ${{ vars.CLIPPERS_YOUTUBE_CLOUD_UPLOAD_ENABLED || 'false' }}
           CLIPPERS_YOUTUBE_PUBLISH_AUTHORIZED: ${{ vars.CLIPPERS_YOUTUBE_PUBLISH_AUTHORIZED || 'false' }}
           CLIPPERS_YOUTUBE_API_PROJECT_AUDIT_VERIFIED: ${{ vars.CLIPPERS_YOUTUBE_API_PROJECT_AUDIT_VERIFIED || 'false' }}
-          METRICOOL_USER_TOKEN: ${{ secrets.METRICOOL_USER_TOKEN }}
-          METRICOOL_USER_ID: ${{ secrets.METRICOOL_USER_ID }}
-          CLIPPERS_METRICOOL_BLOG_ID: ${{ vars.CLIPPERS_METRICOOL_BLOG_ID }}
-          CLIPPERS_TIKTOK_ACCOUNT: ${{ vars.CLIPPERS_TIKTOK_ACCOUNT }}
-          CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: ${{ vars.CLIPPERS_MARKETPLACE_CLOUD_PUBLISH_ENABLED || 'false' }}
-          CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED: ${{ vars.CLIPPERS_MARKETPLACE_CLOUD_PUBLISH_ENABLED || 'false' }}
           CLIPPERS_MARKETPLACE_SNAPSHOT_MAX_AGE_HOURS: ${{ vars.CLIPPERS_MARKETPLACE_SNAPSHOT_MAX_AGE_HOURS }}
           CLIPPERS_CLOUD_LANES_MIN_INTERVAL_HOURS: ${{ vars.CLIPPERS_CLOUD_LANES_MIN_INTERVAL_HOURS }}
           CLIPPERS_CLOUD_MEDIA_HYDRATE_DAYS: ${{ vars.CLIPPERS_CLOUD_MEDIA_HYDRATE_DAYS }}

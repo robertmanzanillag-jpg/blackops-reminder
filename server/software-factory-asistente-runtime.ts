@@ -34,12 +34,41 @@ const SAFE_CODES = new Set([
   "FACTORY_OPERATOR_CREDIT_INSUFFICIENT", "FACTORY_OPERATOR_PRICING_EXPIRED",
   "FACTORY_ALL_PROVIDERS_CREDIT_EXHAUSTED", "FACTORY_ANTHROPIC_FALLBACK_UNAVAILABLE",
   "ISOLATED_DEPENDENCIES_OR_TEMP_MOUNT_UNAVAILABLE", "ISOLATED_RUNNER_UNAVAILABLE",
-  "ISOLATED_IMAGE_UNAVAILABLE",
+  "ISOLATED_IMAGE_UNAVAILABLE", "ISOLATED_CHECK_FAILED",
+  "FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH", "FACTORY_DOCKER_BASE_FINGERPRINT_UNVERIFIED",
+  "FACTORY_DOCKER_FINGERPRINT_ROOT_INVALID", "FACTORY_DOCKER_FINGERPRINT_PATH_INVALID",
+  "FACTORY_DOCKER_FINGERPRINT_FILE_INVALID", "FACTORY_OPERATOR_ORDERS_INVALID",
+  "FACTORY_FIXED_COST_RESERVATION_REQUIRED", "FACTORY_BUDGET_UNVERIFIED", "FACTORY_PIPELINE_UNAVAILABLE",
+  "CREDIT_POSTGRES_REQUIRED", "CREDIT_RUNTIME_CONFIGURATION_REQUIRED", "CREDIT_RUNTIME_CONFIGURATION_INVALID",
+  "CREDIT_STORAGE_NOT_PROVISIONED", "CREDIT_STORAGE_SCOPE_MISMATCH", "CREDIT_NOT_INITIALIZED",
+  "FACTORY_ANTHROPIC_CREDIT_UNAVAILABLE", "FACTORY_ANTHROPIC_CREDIT_UNCERTAIN",
+  "FACTORY_ANTHROPIC_CREDIT_EXPIRED", "FACTORY_ANTHROPIC_CREDIT_OVERRUN",
+  "FACTORY_ANTHROPIC_CREDIT_INSUFFICIENT", "FACTORY_ANTHROPIC_PRICING_EXPIRED",
 ]);
 
-function safeCode(error: unknown) {
-  const candidate = error instanceof Error ? error.message : "";
-  return SAFE_CODES.has(candidate) ? candidate : "FACTORY_OPERATOR_PREFLIGHT_FAILED";
+function safeCode(error: unknown, phase: "prepare" | "run") {
+  // Only fixed codes can reach status and logs. Never serialize paths, causes or provider responses.
+  try {
+    if (error instanceof Error) {
+      const candidate = Object.getOwnPropertyDescriptor(error, "message")?.value;
+      if (typeof candidate === "string" && SAFE_CODES.has(candidate)) return candidate;
+      if (phase === "prepare") {
+        // Database-derived credit configuration is validated before Docker.
+        // Preserve exact public codes, without enabling retries or a provider switch.
+        if (candidate === "GRANT_EXPIRED" || candidate === "PRICING_EXPIRED") return candidate;
+        if (candidate === "Connection terminated due to connection timeout" ||
+            candidate === "timeout exceeded when trying to connect") return "FACTORY_OPERATOR_DATABASE_TIMEOUT";
+        if (candidate === "Connection terminated unexpectedly") return "FACTORY_OPERATOR_DATABASE_DISCONNECTED";
+        if (error instanceof DOMException && error.name === "TimeoutError") return "FACTORY_OPERATOR_PREFLIGHT_TIMEOUT";
+        const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
+        if (code === "08006" || code === "57P01" || code === "57P02") return "FACTORY_OPERATOR_DATABASE_DISCONNECTED";
+        if (code === "ENOENT") return "FACTORY_OPERATOR_PATH_MISSING";
+        if (code === "EACCES") return "FACTORY_OPERATOR_ACCESS_DENIED";
+        if (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND") return "FACTORY_OPERATOR_MODULE_MISSING";
+      }
+    }
+  } catch { /* Malformed exceptions must still block the worker. */ }
+  return phase === "prepare" ? "FACTORY_OPERATOR_PREFLIGHT_FAILED" : "FACTORY_OPERATOR_WORKER_STOPPED";
 }
 
 export function createSoftwareFactoryOperatorRuntime<TWorker>(options: RuntimeOptions<TWorker>) {
@@ -75,11 +104,13 @@ export function createSoftwareFactoryOperatorRuntime<TWorker>(options: RuntimeOp
           const worker = await options.prepare();
           if (controller?.signal.aborted) return;
           setStatus("ready", "FACTORY_OPERATOR_READY");
-          void options.run(worker, controller!.signal).then(() => {
+          void Promise.resolve().then(() => {
+            if (!controller?.signal.aborted) return options.run(worker, controller!.signal);
+          }).then(() => {
             if (!controller?.signal.aborted) setStatus("blocked", "FACTORY_OPERATOR_REQUIRES_RECONCILIATION");
-          }).catch(error => setStatus("blocked", safeCode(error)));
+          }).catch(error => setStatus("blocked", safeCode(error, "run")));
         } catch (error) {
-          setStatus("blocked", safeCode(error));
+          setStatus("blocked", safeCode(error, "prepare"));
         }
       })();
       return startPromise;

@@ -895,7 +895,7 @@ test("mission inventory covers every explicit client route exactly once", () => 
   const catalog = __appQaAgentInternals.LOCAL_ROUTE_MAP;
   assert.deepEqual(catalog.map(r => r.path).sort(), paths.sort());
   assert.equal(new Set(QA_MISSIONS.flatMap(m => [...m.paths])).size, paths.length);
-  assert.deepEqual(routeMissionCoverage(catalog), {totalRoutes:26,classifiedRoutes:26,unclassifiedPaths:[],duplicatePaths:[],missingPaths:[]});
+  assert.deepEqual(routeMissionCoverage(catalog), {totalRoutes:paths.length,classifiedRoutes:paths.length,unclassifiedPaths:[],duplicatePaths:[],missingPaths:[]});
   assert.equal(analyzeImprovementIdeas([appProject()], catalog).findings.length,0);
   assert.equal(missionForRoute('/portfolio/AAPL?range=1'), 'business');
   assert.equal(missionForRoute('/news/article/example'), 'content');

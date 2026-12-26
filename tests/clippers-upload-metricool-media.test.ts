@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 
 import { buildGoogleDrivePublicDownloadUrl } from "../server/google-drive";
 import {
@@ -11,6 +12,34 @@ import {
   verifyPublicMetricoolMediaUrl,
 } from "../script/clippers-upload-metricool-media";
 import { loadClipperSelectedEnv } from "../script/clippers-selected-env.mjs";
+
+async function assertUploadRefused(dryRun: boolean, repeats = 1) {
+  const attempts: string[] = [];
+  const deny = (method: string): never => {
+    attempts.push(method);
+    throw new Error("Unexpected Drive or media activity");
+  };
+  const options = {
+    env: {
+      CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED: "true",
+      CLIPPERS_PUBLIC_MEDIA_PROVIDER: "google_drive",
+      CLIPPERS_METRICOOL_BLOG_ID: "6431687",
+    },
+    dryRun,
+    get workspaceRoot(): string { return deny("workspaceRoot"); },
+    dependencies: {
+      async ensureFolder() { return deny("ensureFolder"); },
+      async uploadFile() { return deny("uploadFile"); },
+      async makePublic() { return deny("makePublic"); },
+      async verifyPublicUrl() { return deny("verifyPublicUrl"); },
+    },
+  };
+  for (let i = 0; i < repeats; i++) {
+    const result = await runClipperMetricoolMediaUpload(options);
+    assert.deepEqual(result, { status: "blocked", reason: "METRICOOL_DISABLED", uploaded: 0 });
+    assert.deepEqual(attempts, []);
+  }
+}
 
 function createTestMp4(filePath: string) {
   const result = spawnSync("ffmpeg", [
@@ -79,24 +108,30 @@ test("builds a strict Google Drive public download URL", () => {
   assert.throws(() => buildGoogleDrivePublicDownloadUrl("../bad"));
 });
 
-test("rejects a Google Drive HTML interstitial as public Metricool media", async () => {
-  const accepted = await verifyPublicMetricoolMediaUrl("https://drive.example/video", async () => (
-    new Response("<html>warning</html>", {
+test(METRICOOL_DISABLED ? "rejects HTML without requesting the public URL" : "rejects a Google Drive HTML interstitial as public Metricool media", async () => {
+  let requests = 0;
+  const accepted = await verifyPublicMetricoolMediaUrl("https://drive.example/video", async () => {
+    requests++;
+    return new Response("<html>warning</html>", {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8" },
-    })
-  ) as Response);
+    });
+  });
+  assert.equal(requests, METRICOOL_DISABLED ? 0 : 1);
   assert.equal(accepted, false);
 });
 
-test("accepts a ranged public MP4 response for Metricool", async () => {
-  const accepted = await verifyPublicMetricoolMediaUrl("https://drive.example/video", async () => (
-    new Response(new Uint8Array([0]), {
+test(METRICOOL_DISABLED ? "rejects ranged MP4 without requesting the public URL" : "accepts a ranged public MP4 response for Metricool", async () => {
+  let requests = 0;
+  const accepted = await verifyPublicMetricoolMediaUrl("https://drive.example/video", async () => {
+    requests++;
+    return new Response(new Uint8Array([0]), {
       status: 206,
       headers: { "content-type": "video/mp4" },
-    })
-  ) as Response);
-  assert.equal(accepted, true);
+    });
+  });
+  assert.equal(requests, METRICOOL_DISABLED ? 0 : 1);
+  assert.equal(accepted, !METRICOOL_DISABLED);
 });
 
 test("selected env loader never imports unrelated AI credentials", async () => {
@@ -117,7 +152,8 @@ test("selected env loader never imports unrelated AI credentials", async () => {
   }
 });
 
-test("uploads only rights-verified MP4s and persists their public Metricool URL", async () => {
+test(METRICOOL_DISABLED ? "refuses authorized upload before workspace access or Drive calls" : "uploads only rights-verified MP4s and persists their public Metricool URL", async () => {
+  if (METRICOOL_DISABLED) return assertUploadRefused(false);
   const root = await mkdtemp(path.join(os.tmpdir(), "clippers-drive-media-"));
   const draftFile = "drafts/vyro/test/clip-01.mp4";
   const evidencePath = "evidence-drop/vyro/test.md";
@@ -251,7 +287,8 @@ test("does not upload media without explicit authorization", async () => {
   assert.equal(result.uploaded, 0);
 });
 
-test("persists a provisional receipt and reuses the same Drive file after publication fails", async () => {
+test(METRICOOL_DISABLED ? "refuses initial and repeated attempts before access to provisional receipts" : "persists a provisional receipt and reuses the same Drive file after publication fails", async () => {
+  if (METRICOOL_DISABLED) return assertUploadRefused(false, 2);
   const root = await mkdtemp(path.join(os.tmpdir(), "clippers-drive-retry-"));
   try {
     const { draftFile } = await createEligibleCampaignWorkspace(root);
@@ -305,7 +342,8 @@ test("persists a provisional receipt and reuses the same Drive file after public
   }
 });
 
-test("dry-run validates eligible media without Drive mutations", async () => {
+test(METRICOOL_DISABLED ? "refuses dry-run before workspace access or Drive calls" : "dry-run validates eligible media without Drive mutations", async () => {
+  if (METRICOOL_DISABLED) return assertUploadRefused(true);
   const root = await mkdtemp(path.join(os.tmpdir(), "clippers-drive-dry-run-"));
   try {
     await createEligibleCampaignWorkspace(root);

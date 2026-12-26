@@ -550,7 +550,10 @@ export async function resolveFactoryModelCredits(input: { env: NodeJS.ProcessEnv
 async function privateFile(value: string | undefined, max: number) {
     if (!value || !path.isAbsolute(value))
         throw Error("FACTORY_OPERATOR_PRIVATE_PATH_REQUIRED");
-    const resolved = await realpath(value), repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    // Both dist/*.cjs and the TypeScript source live one level below the repository.
+    // The CommonJS bundle has __dirname but no import.meta.url.
+    const moduleDir = typeof __dirname === "string" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+    const resolved = await realpath(value), repo = await realpath(path.resolve(moduleDir, ".."));
     if (resolved === repo || resolved.startsWith(repo + path.sep) || (await lstat(value)).isSymbolicLink())
         throw Error("FACTORY_OPERATOR_PRIVATE_PATH_INVALID");
     const stat = await lstat(resolved);
@@ -668,9 +671,11 @@ async function installed(store: Store) {
         ...("fallback" in selected && selected.fallback ? { fallback: selected.fallback } : {}), ...("priorLedgers" in selected ? { priorLedgers: selected.priorLedgers } : {}),
         // Claude admission rows (any month) count as history even when the
         // fallback is off or failed to load; read-only, never creates the row.
-        admissionHistory: selected.provider === "anthropic" ? [] : [async key => (await import("./software-factory-anthropic-ledger")).readAnthropicFactoryReservation(await getCouncilStore(), key)], download: fetch, recoveryPrevious, enqueueOfficeReview, scoreOfficeCareers, syncSelfHeal, pacer, log: message => console.error(message), now, readOrders: async (owner) => { const raw = await (await getCouncilStore()).read(owner); if (!raw)
-            throw Error("FACTORY_OPERATOR_COUNCIL_MISSING"); const state = JSON.parse(raw); if (!Array.isArray(state.company?.orders))
-            throw Error("FACTORY_OPERATOR_COUNCIL_INVALID"); return state.company.orders; } });
+        admissionHistory: selected.provider === "anthropic" ? [] : [async key => (await import("./software-factory-anthropic-ledger")).readAnthropicFactoryReservation(await getCouncilStore(), key)], download: fetch, recoveryPrevious, enqueueOfficeReview, scoreOfficeCareers, syncSelfHeal, pacer, log: message => console.error(message), now, readOrders: async (owner) => {
+            const row = await (await getCouncilStore()).readCompanyOrders(owner);
+            if (!row) throw Error("FACTORY_OPERATOR_COUNCIL_MISSING");
+            if (!Array.isArray(row.orders)) throw Error("FACTORY_OPERATOR_COUNCIL_INVALID");
+            return row.orders; } });
 }
 export async function createFactoryWorkerOptions({ store }: {
     store: Store;

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { resolveSocialPublishingProvider } from "../server/social-publishing/provider";
 import { emptyCalendarReceipts, publishedCalendarReceipts, type CalendarReceipts, type ManualClip } from "../server/blackroom-manual-observations";
 
@@ -5,6 +6,7 @@ import { emptyCalendarReceipts, publishedCalendarReceipts, type CalendarReceipts
  * bridge's duplicate preflight. No cookies, new grants or mutation requests. */
 export async function collectBlackRoomPublicationReceipts(clips: ManualClip[], previous = emptyCalendarReceipts(),
   { env = process.env, fetcher = fetch, now = new Date() }: { env?: NodeJS.ProcessEnv; fetcher?: typeof fetch; now?: Date } = {}): Promise<CalendarReceipts> {
+    if (METRICOOL_DISABLED) return { ...previous, lastError: "METRICOOL_DISABLED" };
   if (previous.version !== 1 || previous.brandId !== "6585226" || previous.source !== "authenticated-metricool-scheduler"
     || !Array.isArray(previous.receipts) || !previous.checkedDays) throw new Error("Invalid calendar receipt archive");
   // Publishing seam: these receipts come from the Metricool scheduler only; another/unknown provider => no read.

@@ -10,12 +10,6 @@
       "flaky": true,
       "timeoutMs": 180000
     },
-    "tests/app-qa-agent.test.ts": {
-      "reason": "'mission inventory covers every explicit client route exactly once': the App QA route inventory no longer matches client/src/App.tsx routes (pre-existing).",
-      "failing": [
-        "mission inventory covers every explicit client route exactly once"
-      ]
-    },
     "tests/clippers-agent.test.ts": {
       "reason": "Several cases need DEFAULT_USER_ID in the environment ('DEFAULT_USER_ID is required for system jobs'); the test does not set it (pre-existing).",
       "failing": [
@@ -216,22 +210,6 @@
       "reason": "Imports the bare package 'containment-handlers' that does not exist (ERR_MODULE_NOT_FOUND); the test cannot load (pre-existing).",
       "failing": [
         "tests/legacy-publication-containment.test.ts"
-      ]
-    },
-    "tests/metricool-analytics-sync.test.ts": {
-      "reason": "Scheduler cases reach the real storage layer without a database ('Failed query: select ... automations'); pre-existing.",
-      "failing": [
-        "daily scheduler catches up after a Replit restart misses the exact configured minute",
-        "daily scheduler runs at the configured New York time and records a single run per date",
-        "scheduler contains manual-rejection failure without terminating HTTP service",
-        "scheduler contains manual-timeout failure without terminating HTTP service",
-        "scheduler contains scheduled-timeout failure without terminating HTTP service"
-      ]
-    },
-    "tests/office-internal-work.test.ts": {
-      "reason": "'internal artifact route refuses other users before loading private state' returns undefined instead of []; pre-existing.",
-      "failing": [
-        "internal artifact route refuses other users before loading private state"
       ]
     },
     "tests/revenue-engine.test.ts": {

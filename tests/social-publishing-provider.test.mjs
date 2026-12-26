@@ -17,8 +17,8 @@ function fakeProvider() {
     async freeSlots() { return { provider: 'fake', slots: ['2026-12-01T10:00:00'] }; } } };
 }
 
-test('default provider is metricool and blackops-hub is not registered by default', () => {
-  assert.equal(resolveSocialPublishingProvider({}, undefined, { log: silent }).provider, metricoolPublishingProvider);
+test('default provider is disabled and blackops-hub is not registered by default', () => {
+  assert.equal(resolveSocialPublishingProvider({}, undefined, { log: silent }).reason, "METRICOOL_DISABLED");
   assert.deepEqual(Object.keys(SOCIAL_PUBLISHING_PROVIDERS), ['metricool']);
   assert.equal(resolveSocialPublishingProvider({ SOCIAL_PUBLISHING_PROVIDER: 'blackops-hub' }, undefined, { log: silent }).provider, null);
 });
@@ -70,12 +70,11 @@ test('invalid requests are refused before the provider', async () => {
   assert.deepEqual(validatePublishRequest(request()), []);
 });
 
-test('metricool adapter keeps the existing client and refuses cancel', async () => {
+test('metricool adapter refuses client creation, scheduling and cancel', async () => {
   assert.equal(typeof metricoolPublishingProvider.createClient, 'function');
-  assert.throws(() => metricoolPublishingProvider.createClient({ token: 'short', userId: 'x' }), /metricool_credentials_unavailable/);
+  assert.throws(() => metricoolPublishingProvider.createClient({ token: 'short', userId: 'x' }), /METRICOOL_DISABLED/);
   assert.equal((await metricoolPublishingProvider.cancel({ providerPostId: '1' })).status, 'refused');
-  const r = await metricoolPublishingProvider.schedulePost(request({ accountRef: { network: 'tiktok', handle: 'someoneelse', providerAccountId: '1' } }), {});
-  assert.equal(r.reason, 'destination_not_allowlisted');
+  await assert.rejects(metricoolPublishingProvider.schedulePost(request({ accountRef: { network: 'tiktok', handle: 'someoneelse', providerAccountId: '1' } }), {}), /METRICOOL_DISABLED/);
 });
 
 test('blackops-hub template speaks the documented contract', async () => {

@@ -47,7 +47,7 @@ function openAiLedger(availableMicroUsd = 5_000_000) {
   return { ledger, get state() { return state; } };
 }
 // OpenAI Responses fake. mode: "complete" | "refusal" | "count-fails"
-function openAiRequest(mode: "complete" | "refusal" | "count-fails") {
+function openAiRequest(mode: "complete" | "refusal" | "count-fails" | "missing-id") {
   let calls = 0;
   const request = async (url: string) => {
     calls++;
@@ -56,7 +56,7 @@ function openAiRequest(mode: "complete" | "refusal" | "count-fails") {
       return Response.json({ object: "response.input_tokens", input_tokens: 10 });
     }
     const content = mode === "refusal" ? [{ type: "refusal", refusal: "no" }] : [{ type: "output_text", text: "{\"ok\":true}" }];
-    return Response.json({ object: "response", model: "gpt-6-astra", status: "completed", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details:{cached_tokens:0,cache_write_tokens:0} },
+    return Response.json({ ...(mode === "missing-id" ? {} : { id: "resp_fixture" }), object: "response", model: "gpt-6-astra", status: "completed", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details:{cached_tokens:0,cache_write_tokens:0} },
       output: [{ type: "message", role: "assistant", status: "completed", content }] });
   };
   return { request, get calls() { return calls; } };
@@ -131,6 +131,14 @@ async function matrix(openAi: { request: ReturnType<typeof openAiRequest>; ledge
     { provider: "anthropic", ledger: claudeLedger, model: claudeConfig(claude.client) }];
   return { routes, claude, claudeLedger, oa };
 }
+test("selection: missing OpenAI response ID keeps the outcome unconfirmed and forbids a second submission", async () => {
+  const request = openAiRequest("missing-id");
+  const m = await matrix({ request });
+  await assert.rejects(runFactoryModelCall(m.routes, callOptions()), /CREDIT_EXECUTION_UNCONFIRMED/);
+  assert.equal(request.calls, 2); // one count and one generation
+  assert.equal(m.claude.calls.length, 0);
+  assert.ok((await m.oa.ledger.status()).reservedMicroUsd > 0);
+});
 test("selection: OpenAI success never touches Claude", async () => {
   const m = await matrix({ request: openAiRequest("complete") });
   const out = await runFactoryModelCall(m.routes, callOptions());

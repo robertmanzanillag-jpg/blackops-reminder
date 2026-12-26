@@ -19,6 +19,7 @@ import path from "node:path";
 import {
   BLACKROOM_METRICOOL_NETWORKS,
   BLACKROOM_TIMEZONE,
+  blackRoomMetricoolDisabled,
   BlackRoomMetricoolUncertainError,
   blackRoomMetricoolNetworks,
   buildBlackRoomFacebookCaption,
@@ -326,10 +327,11 @@ async function prepareDispatch(
     item.dispatch.dryRunPreview = { at: stamp, networks: item.payload.networks, captions: previewCaptions(item) };
     item.dispatch.lastError = metaNeeds(ctx.env).length
       ? `Meta no configurado: ${metaNeeds(ctx.env).join("; ")}`
-      : "La programacion directa en Meta no esta habilitada; usa el canal metricool.";
+      : "La programación directa en Meta no está habilitada para este publicador.";
     await save();
     return wrap({ ok: false, message: item.dispatch.lastError, item, sent: false });
   }
+  if (isLive(ctx.env) && blackRoomMetricoolDisabled()) return wrap({ ok: false, message: "METRICOOL_DISABLED", item, sent: false });
   if (mode === "schedule" && !(publicationTime(item) >= now.getTime() + BLACKROOM_PUBLISHER_MIN_LEAD_MS)) {
     item.dispatch.lastError = "La fecha de publicacion ya paso o esta muy cerca; cambia la fecha.";
     await save();
@@ -447,6 +449,11 @@ export function createBlackRoomPublisherAgent(deps: BlackRoomPublisherDeps = {})
     const state = await loadState(ctx);
     const c = counts(state.items);
     const live = isLive(ctx.env);
+    if (blackRoomMetricoolDisabled()) return {
+      id: ID, state: "blocked", label: "Metricool desactivado", lastRunAt: state.lastRunAt,
+      summary: "Solo borradores y simulaciones locales. Los envíos pendientes siguen en la cola.",
+      needs: [], pendingApprovals: c.pendientes, metrics: { ...c, metricool: "desactivado" },
+    };
     const metricoolMissing = metricoolNeeds(ctx.env);
     const metaMissing = metaNeeds(ctx.env);
     const metrics: Record<string, number | string> = {
@@ -481,6 +488,7 @@ export function createBlackRoomPublisherAgent(deps: BlackRoomPublisherDeps = {})
     const initial = await loadState(ctx);
     const now = ctx.now();
     const results: Array<{ id: string; ok: boolean; message: string }> = [];
+    const disabled = blackRoomMetricoolDisabled();
     const candidates = initial.items.filter((item) => item.status === "approved" && item.payload.channel === "metricool" && !isFrozen(item));
     for (const item of candidates) {
       const outcome = await dispatchItem(ctx, item.id, schedule, "schedule");
@@ -492,6 +500,7 @@ export function createBlackRoomPublisherAgent(deps: BlackRoomPublisherDeps = {})
     const overdue = state.items.filter((item) => item.status === "pending" && !(publicationTime(item) >= now.getTime())).length;
     const summary = [
       `Cola revisada: ${c.pendientes} por aprobar, ${c.programados} programados.`,
+      disabled ? "Metricool desactivado. Las aprobaciones permanecen en la cola." :
       candidates.length ? `${results.filter((r) => r.ok).length}/${candidates.length} aprobados procesados${isLive(ctx.env) ? "" : " en simulacion"}.` : "",
       overdue ? `${overdue} pendiente(s) con fecha vencida: cambia la fecha o rechazalos.` : "",
       c.inciertos ? `${c.inciertos} con resultado incierto por verificar.` : "",
@@ -502,7 +511,7 @@ export function createBlackRoomPublisherAgent(deps: BlackRoomPublisherDeps = {})
     return {
       ok: results.every((r) => r.ok),
       summary,
-      report: { counts: c, overdue, dispatched: results, mode: isLive(ctx.env) ? "real" : "simulacion" },
+      report: { counts: c, overdue, dispatched: results, mode: disabled ? "local" : isLive(ctx.env) ? "real" : "simulacion" },
       needsApproval: state.items.filter((item) => item.status === "pending"),
     };
     });
@@ -581,6 +590,9 @@ export function createBlackRoomPublisherAgent(deps: BlackRoomPublisherDeps = {})
       item.decidedAt = ctx.now().toISOString();
       item.decidedBy = ctx.actor ?? null;
       await ctx.state.save(state);
+      if (blackRoomMetricoolDisabled() && item.payload.channel === "metricool") {
+        return { ok: true, summary: "Aprobación guardada. Metricool está desactivado y el posteo sigue en la cola.", report: { item } };
+      }
       const live = isLive(ctx.env) && !liveModeNeeds(ctx.env).length;
       return { ok: true, summary: live ? "Aprobado. Se programara en la proxima revision de la cola." : "Aprobado. En modo simulacion: no se publicara hasta activar la publicacion real.", report: { item } };
     },

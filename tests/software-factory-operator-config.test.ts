@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildOperatorConfig, factoryHarnessSha256, factoryWorkflowSha256, parseOperatorConfigArgs, selectionListingEstimate, verifyFactoryWorkflowShape, FACTORY_CHECKS_WORKFLOW_PATH } from "../script/software-factory-operator-config";
+import { ROLE_WORK_ACCEPTANCE_ID } from "../server/software-factory-role-acceptance";
 import { validateAsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
 import { createGitHubFactoryChecks } from "../server/software-factory-actions";
 import { createOfficeUiArtifactReader } from "../server/software-factory-office-ui-artifact";
@@ -74,7 +75,15 @@ test("workflow and harness digests pass the real office UI reader's trusted-sour
 test("generator fails closed on wrong branch, host, workflow shape, size or file mode", () => {
   assert.throws(() => buildOperatorConfig({ ...input, baseBranch: "claude/other" }, local()));
   assert.throws(() => buildOperatorConfig({ ...input, archiveHosts: ["https://a.blob.core.windows.net/x?sig=1"] }, local()));
-  assert.throws(() => buildOperatorConfig({ ...input, archiveHosts: [] }, local()));
+  const unmapped = buildOperatorConfig({ ...input, archiveHosts: [] }, local());
+  assert.deepEqual(unmapped.orders, []);
+  assert.deepEqual(unmapped.archiveHosts, []);
+  assert.equal(unmapped.allowGitHubResultsAzureHosts, false);
+  const orders = [{ id: "fixture", revision: patch, baseSha, kind: "bug", scenarioId: ROLE_WORK_ACCEPTANCE_ID,
+    paths: ["server/office-search.ts", "tests/office-search.test.ts"] }];
+  assert.doesNotThrow(() => validateAsistenteOperatorConfig({ ...unmapped, orders, archiveHosts: input.archiveHosts }));
+  assert.throws(() => validateAsistenteOperatorConfig({ ...unmapped, orders }), /FACTORY_MAPPED_ORDER_ACTIONS_CONFIGURATION_REQUIRED/);
+  assert.throws(() => parseOperatorConfigArgs(["--owner", "o", "--base-branch", "main", "--workflow-id", "7"]), /FACTORY_ARGS_REQUIRED/);
   assert.throws(() => buildOperatorConfig({ ...input, autoAdmitSince: "yesterday" }, local()));
   const workflow = readFileSync(FACTORY_CHECKS_WORKFLOW_PATH, "utf8");
   assert.throws(() => verifyFactoryWorkflowShape(workflow.replace("- name: Isolated browser recovery tests", "- name: Browser")), /Isolated browser recovery tests/);

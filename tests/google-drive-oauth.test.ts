@@ -74,6 +74,9 @@ test("Google Drive OAuth accepts extended client aliases", async () => {
 test("Google Drive OAuth accepts extended refresh token aliases", async () => {
   const snapshot = snapshotEnv(GOOGLE_DRIVE_ALIAS_ENV_VARS);
   clearEnv(GOOGLE_DRIVE_ALIAS_ENV_VARS);
+  // The Drive client needs both OAuth client values before it can use this alias.
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "fixture-client-id";
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET = "fixture-client-value";
   process.env.YOUTUBE_REFRESH_TOKEN = "youtube-refresh-token";
 
   try {
