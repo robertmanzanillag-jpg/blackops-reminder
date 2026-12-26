@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { checkedSocialFetch, mediaProblem } from "./checked-media";
 import {
   engagementOf,
   validateSocialPost,
@@ -88,7 +89,7 @@ export class SocialHub {
   constructor(opts: SocialHubOptions) {
     this.opts = opts;
     this.providers = { ...SOCIAL_PROVIDERS, ...(opts.providers ?? {}) } as Record<SocialNetwork, SocialProvider>;
-    this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.fetchImpl = checkedSocialFetch(opts.fetchImpl ?? fetch);
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -105,6 +106,8 @@ export class SocialHub {
   /** Entry point for Robert, la fábrica and la oficina. */
   create(input: SocialPostInput): SocialPost {
     const problems = validateSocialPost(input);
+    const issue = mediaProblem(input.mediaUrls);
+    if (issue) problems.push(issue);
     if (problems.length) throw new SocialHubValidationError(problems);
     const state = this.opts.store.load();
     const publishAt = !input.publishAt || input.publishAt === "best"
@@ -221,7 +224,8 @@ export class SocialHub {
       const nowIso = this.now().toISOString();
       const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso);
       const done: SocialPost[] = [];
-      for (const p of due) done.push(await this.publishNow(p.id));
+      // A held legacy post must not stop unrelated clips or consume attempts.
+      for (const p of due) if (!mediaProblem(p.mediaUrls)) done.push(await this.publishNow(p.id));
       return done;
     } finally {
       this.running = false;
@@ -232,6 +236,8 @@ export class SocialHub {
     if (!this.opts.publishingEnabled) throw new Error("Publicación externa apagada (SOCIAL_HUB_PUBLISHING_ENABLED≠true).");
     const post = this.mutate(id, (p) => {
       if (p.status !== "scheduled" && p.status !== "partially_published") throw new Error(`Post en estado ${p.status}`);
+      const issue = mediaProblem(p.mediaUrls);
+      if (issue) throw new SocialHubValidationError([issue]);
       p.status = "publishing";
     });
     const maxAttempts = this.opts.maxAttempts ?? 3;

@@ -44,3 +44,24 @@ test("review source loader uses only the persisted per-order selection",async()=
  const narrowed=createAsistenteReviewSourceLoader(f.client,{writeRoots:["tests/"],maxFilesPerOrder:6});
  await assert.rejects(narrowed(f.candidate,f.signal,["server/agent-summary.ts"]),/PATHS_INVALID/);
 });
+
+test("review fetches one recursive tree at a time and stops after cancellation", async () => {
+ const f=fixture(), getTree=f.client.git.getTree.bind(f.client.git);
+ let active=0, peak=0, calls=0;
+ const controller=new AbortController();
+ f.client.git.getTree=async input=>{
+  calls++;
+  peak=Math.max(peak,++active);
+  try {
+   const result=await getTree(input);
+   if(calls===3)controller.abort();
+   return result;
+  } finally {active--;}
+ };
+ await f.load(f.candidate,f.signal);
+ assert.equal(peak,1);
+ assert.equal(calls,2);
+ await assert.rejects(f.load(f.candidate,controller.signal),{name:"AbortError"});
+ assert.equal(calls,3);
+ assert.equal(f.blobs(),2);
+});

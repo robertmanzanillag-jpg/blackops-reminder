@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../../shared/metricool-offline.mjs";
 // Read-only view of what is still scheduled in Metricool, so the Social Hub calendar shows everything
 // during the migration. Nothing here schedules or changes Metricool posts.
 import { METRICOOL_IMPORTED_ACCOUNTS } from "@shared/social-hub-accounts";
@@ -52,6 +53,7 @@ export async function metricoolScheduled(
   to: Date,
   opts: { token?: string; userId?: string; fetcher?: typeof fetch; now?: () => number } = {},
 ): Promise<{ items: MetricoolCalendarItem[]; errors: string[]; configured: boolean }> {
+  if (METRICOOL_DISABLED) return { items: [], errors: ["METRICOOL_DISABLED"], configured: false };
   const token = opts.token ?? process.env.METRICOOL_USER_TOKEN;
   const userId = opts.userId ?? process.env.METRICOOL_USER_ID;
   if (!token || !userId) return { items: [], errors: [], configured: false };

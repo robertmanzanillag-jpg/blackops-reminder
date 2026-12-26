@@ -25,7 +25,10 @@ async function readAutoAdmit(): Promise<{ enabled: boolean; since?: string; mapp
 export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { store?: Store; readCouncil?: (owner: string) => Promise<any>; readConfig?: typeof readAutoAdmit; now?: () => Date; readCooldownRaw?: (owner: string) => Promise<string | null> } = {}) {
   const store = options.store ?? configuredSoftwareFactoryStore;
   const now = options.now ?? (() => new Date());
-  const readCouncil = options.readCouncil ?? (async (owner: string) => { const raw = await (await (await import("./agent-council-store")).getCouncilStore()).read(owner); return raw ? JSON.parse(raw) : undefined; });
+  const readCouncil = options.readCouncil ?? (async (owner: string) => {
+    const { getCouncilStore } = await import("./agent-council-store");
+    return (await getCouncilStore()).readFactoryBoard(owner);
+  });
   const readConfig = options.readConfig ?? readAutoAdmit;
   app.get("/api/software-factory/agents", async (req, res) => {
     res.set("Cache-Control", "no-store");

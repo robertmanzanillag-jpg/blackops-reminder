@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
@@ -162,6 +163,7 @@ async function uploadBlackRoomRender(entry: any, renderSize: number): Promise<{ 
 }
 
 async function publishOneReservedEntry(): Promise<boolean> {
+  assertMetricoolEnabled();
   if (!remoteToken || remoteToken.length < 32) throw new Error("BLACKROOM_REMOTE_CONTROL_TOKEN is required for Metricool publishing");
   const queue = await readJson<any>(queuePath, {});
   if (queue.enabled !== true) return false;
@@ -328,6 +330,7 @@ async function runLocalEditor(state: BlackRoomLocalWorkerState): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  assertMetricoolEnabled();
   await mkdir(path.dirname(lockPath), { recursive: true });
   let lock;
   for (let attempt = 0; attempt < 2; attempt += 1) {

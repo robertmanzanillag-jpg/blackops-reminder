@@ -1,5 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
+const scenario = title => METRICOOL_DISABLED ? 'offline refusal before dispatch | '+title : title;
+async function assertBlocked(args, reconcile=false) {
+ const attempts=[];
+ const deny=key=>{ attempts.push(String(key)); throw Error('unexpected I/O: '+String(key)); };
+ const dependency=new Proxy({}, {get:(_,key)=>deny(key),set:(_,key)=>deny(key)});
+ const guarded={...args, store:dependency, metricool:dependency, stager:dependency};
+ for(const key of ['fetch','clock','loadFinal','loadPrivate','verifyFile','verifyReceipt','loadTrack','verifyAudio','liveCheck'])
+   guarded[key]=()=>deny(key);
+ assert.deepEqual(await runReviewedDerivatives(guarded), {
+   status:'disabled',scheduled:0,held:['METRICOOL_DISABLED'],verificationPending:0,assetsRemoved:0,
+ });
+ if(reconcile) assert.deepEqual(await reconcileReviewedDerivativeCopies(guarded), {
+   checked:0,verified:0,nonpublishingDrafts:0,held:['METRICOOL_DISABLED'],
+ });
+ assert.deepEqual(attempts,[]);
+}
+
 import {derivativeFixture,DERIVATIVE_NOW} from './helpers/reviewed-derivative-fixture.mjs';
 import {approveReviewedDerivative,reviewedDerivativeDigest} from '../shared/clippers-reviewed-derivative.mjs';
 import {emptyStreamerState} from '../script/clippers-streamer-discovery.mjs';
@@ -18,23 +36,33 @@ function setup({at=NOW,load,upload,preflight,schedule,delivery}={}){
  return{m,record,calls,store,metricool,current,get time(){return time;},advance:n=>time+=n,args:{owner:'fixture-owner',store,metricool,dispatchMode:'owner_hour_window',config:{enabled:true,killSwitch:false,dryRun:false,destinations:[m.destination]},clock:()=>time,loadFinal:async()=>{calls.loads++;if(load)await load(n=>time+=n);return{file:'/TEST_ONLY_FINAL',cleanup:async()=>{}};},verifyFile:async()=>true,verifyReceipt:async()=>true,liveCheck:async r=>({allowed:true,verifierId:m.rights.licenseTerm.verifierId,manifestSha256:r.manifestSha256,checkedAt:new Date(time).toISOString()}),stager:{upload:async()=>{calls.uploads++;assert.equal(current().delivery.dispatchManifestSha256,digest);assert.ok(current().delivery.resolvedScheduledAt);if(upload)await upload(n=>time+=n);return{id:11,url:'https://github.com/TEST_ONLY/staged-final'};},remove:async()=>{calls.removed++;return true;}}}};
 }
 import {reviewedMediaHash as awaitHash} from '../shared/clippers-reviewed-derivative.mjs';
-test('hour dispatcher chooses after readiness, persists exact digest-bound slot before staging, and provider receives selected slot with no manifest rewrite',async()=>{
- const f=setup({load:async advance=>advance(90000)}),digest=f.record.manifestSha256;const out=await runReviewedDerivatives(f.args);assert.equal(out.scheduled,1,JSON.stringify(out));assert.deepEqual(f.calls.slots,['2026-11-22T15:21:00.000Z']);assert.equal(f.current().manifest.scheduledAt,START);assert.equal(f.current().manifestSha256,digest);assert.equal(f.current().delivery.resolvedScheduledAt,f.calls.slots[0]);await runReviewedDerivatives(f.args);assert.equal(f.calls.writes,1);
+test(scenario('hour dispatcher chooses after readiness, persists exact digest-bound slot before staging, and provider receives selected slot with no manifest rewrite'),async()=>{
+ const f=setup({load:async advance=>advance(90000)}),digest=f.record.manifestSha256;
+ if(METRICOOL_DISABLED){ await assertBlocked(f.args); await assertBlocked({...f.args,dispatchMode:'exact'}); assert.equal(f.current().manifestSha256,digest); return; }
+ const out=await runReviewedDerivatives(f.args);assert.equal(out.scheduled,1,JSON.stringify(out));assert.deepEqual(f.calls.slots,['2026-11-22T15:21:00.000Z']);assert.equal(f.current().manifest.scheduledAt,START);assert.equal(f.current().manifestSha256,digest);assert.equal(f.current().delivery.resolvedScheduledAt,f.calls.slots[0]);await runReviewedDerivatives(f.args);assert.equal(f.calls.writes,1);
  const raw={...f.args,dispatchMode:'exact'};await runReviewedDerivatives(raw);assert.equal(f.calls.writes,1,'old exact runner never consumes hour opt-in');
 });
-test('missed/future hours do not load; delayed readiness crossing hour and late stage never publish outside approved JIT window',async()=>{
+test(scenario('missed/future hours do not load; delayed readiness crossing hour and late stage never publish outside approved JIT window'),async()=>{
  for(const at of [Date.parse(START)-60000,Date.parse(END)-120000,Date.parse(END)+60000]){const f=setup({at});await runReviewedDerivatives(f.args);assert.equal(f.calls.loads,0);assert.equal(f.calls.uploads,0);}
  const last=setup({at:Date.parse(END)-5*60000,load:async advance=>advance(4*60000)});await runReviewedDerivatives(last.args);assert.equal(last.calls.uploads,0);assert.equal(last.calls.writes,0);
- const late=setup({upload:async advance=>advance(3*60000)});const out=await runReviewedDerivatives(late.args);assert.equal(late.calls.writes,0);assert.equal(late.calls.removed,1);assert.ok(out.held.includes('derivative_conditional_just_in_time_required'));
+ const late=setup({upload:async advance=>advance(3*60000)});
+ if(METRICOOL_DISABLED){ await assertBlocked(late.args); return; }
+ const out=await runReviewedDerivatives(late.args);assert.equal(late.calls.writes,0);assert.equal(late.calls.removed,1);assert.ok(out.held.includes('derivative_conditional_just_in_time_required'));
 });
-test('revoked permission/altered resolved slot/fresh lease expiry after preflight block actual dispatch and clean only proven unused staging',async()=>{
- for(const preflight of [r=>r.status='revoked',r=>r.delivery.resolvedScheduledAt='2026-11-22T16:01:00.000Z',r=>r.delivery.dispatchManifestSha256='b'.repeat(64),(_r,advance)=>advance(24*3600000)]){const f=setup({preflight});await runReviewedDerivatives(f.args);assert.equal(f.calls.writes,0);assert.equal(f.calls.removed,1);}
+test(scenario('revoked permission/altered resolved slot/fresh lease expiry after preflight block actual dispatch and clean only proven unused staging'),async()=>{
+ for(const preflight of [r=>r.status='revoked',r=>r.delivery.resolvedScheduledAt='2026-11-22T16:01:00.000Z',r=>r.delivery.dispatchManifestSha256='b'.repeat(64),(_r,advance)=>advance(24*3600000)]){const f=setup({preflight});
+ if(METRICOOL_DISABLED){ await assertBlocked(f.args); continue; }
+ await runReviewedDerivatives(f.args);assert.equal(f.calls.writes,0);assert.equal(f.calls.removed,1);}
 });
-test('unknown provider attempt retains exact selected slot/source/stage and commercial pause across future runs; no reselection/replay',async()=>{
- const f=setup({schedule:async(item,_r,calls)=>{await item.beforeWrite();calls.writes++;throw Error('unknown_provider_outcome');}});await runReviewedDerivatives(f.args);const selected=f.current().delivery.resolvedScheduledAt;assert.equal(f.calls.writes,1);assert.equal(f.calls.removed,0);f.advance(15*60000);await runReviewedDerivatives(f.args);assert.equal(f.calls.writes,1);assert.equal(f.current().delivery.resolvedScheduledAt,selected);assert.equal(f.current().delivery.status,'verification_pending');
+test(scenario('unknown provider attempt retains exact selected slot/source/stage and commercial pause across future runs; no reselection/replay'),async()=>{
+ const f=setup({schedule:async(item,_r,calls)=>{await item.beforeWrite();calls.writes++;throw Error('unknown_provider_outcome');}});
+ if(METRICOOL_DISABLED){ await assertBlocked(f.args); f.advance(3600000); await assertBlocked(f.args); assert.deepEqual(f.calls.slots,[]); return; }
+ await runReviewedDerivatives(f.args);const selected=f.current().delivery.resolvedScheduledAt;assert.equal(f.calls.writes,1);assert.equal(f.calls.removed,0);f.advance(15*60000);await runReviewedDerivatives(f.args);assert.equal(f.calls.writes,1);assert.equal(f.current().delivery.resolvedScheduledAt,selected);assert.equal(f.current().delivery.status,'verification_pending');
 });
-test('read-only native reconciliation binds resolved provider slot, rejects changed binding and preserves native copy claims',async()=>{
- const f=setup();await runReviewedDerivatives(f.args);const d=f.current().delivery;delete d.copyVerifiedAt;delete d.confirmedMediaSha256;delete d.confirmedByteLength;let seenSlot;
+test(scenario('read-only native reconciliation binds resolved provider slot, rejects changed binding and preserves native copy claims'),async()=>{
+ const f=setup();
+ if(METRICOOL_DISABLED){ await assertBlocked(f.args,true); assert.equal(f.calls.writes,0); return; }
+ await runReviewedDerivatives(f.args);const d=f.current().delivery;delete d.copyVerifiedAt;delete d.confirmedMediaSha256;delete d.confirmedByteLength;let seenSlot;
  f.metricool.reconcileReviewedDerivative=async(_destination,p)=>{seenSlot=p.scheduledAt;return{id:'777',uuid:'exact-window-777',mediaUrl:f.m.media.url,status:'scheduled',commercialDisclosureVerified:true};};
  let out=await reconcileReviewedDerivativeCopies({store:f.store,owner:'fixture-owner',metricool:f.metricool,clock:()=>f.time});assert.equal(out.verified,1);assert.equal(seenSlot,d.resolvedScheduledAt);
  delete f.current().delivery.copyVerifiedAt;f.current().delivery.resolvedScheduledAt='2026-11-22T15:59:00.000Z';out=await reconcileReviewedDerivativeCopies({store:f.store,owner:'fixture-owner',metricool:f.metricool,clock:()=>f.time});assert.equal(out.verified,0);assert.ok(out.held.includes('derivative_copy_binding_unverified'));assert.equal(f.calls.writes,1);

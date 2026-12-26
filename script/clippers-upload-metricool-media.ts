@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -98,6 +99,7 @@ export async function verifyPublicMetricoolMediaUrl(
   url: string,
   fetcher: typeof fetch = fetch,
 ): Promise<boolean> {
+  if (METRICOOL_DISABLED) return false;
   const response = await fetcher(url, {
     headers: { Range: "bytes=0-0" },
     redirect: "follow",
@@ -116,6 +118,7 @@ export async function runClipperMetricoolMediaUpload(options: {
   dependencies?: UploadDependencies;
   dryRun?: boolean;
 } = {}) {
+  if (METRICOOL_DISABLED) return { status: "blocked", reason: "METRICOOL_DISABLED", uploaded: 0 };
   const env = options.env || process.env;
   const dryRun = options.dryRun === true || env.CLIPPERS_PUBLIC_MEDIA_DRY_RUN === "true";
   if (!dryRun && env.CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED !== "true") {
@@ -364,6 +367,7 @@ export async function runClipperMetricoolMediaUpload(options: {
 }
 
 async function main() {
+  if (METRICOOL_DISABLED) { console.error("METRICOOL_DISABLED"); process.exitCode = 1; return; }
   loadClipperSelectedEnv(process.cwd());
   const result = await runClipperMetricoolMediaUpload();
   console.log(JSON.stringify(result, null, 2));

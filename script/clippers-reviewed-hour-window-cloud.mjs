@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 // Explicit final-only runner. Never calls raw discovery, download, render, speech or LLM work.
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -11,7 +12,7 @@ const loadStore=async()=> (await import('../server/agent-council-store.ts')).get
 const loadDue=async(state,options)=> (await import('../shared/clippers-reviewed-dispatch.mjs')).reviewedHourWindowDueRecords(state,options);
 const worker=async options=> (await import('./clippers-reviewed-derivative-worker.mjs')).runReviewedDerivatives(options);
 function unavailable(env,config){
- if(env.CLIPPERS_STREAMERS_CLOUD_ENABLED==='false'||env.CLIPPERS_REVIEWED_HOUR_WINDOW_ENABLED!=='true'||!config.enabled||config.killSwitch||config.dryRun)return 'hour_window_disabled';
+ if(METRICOOL_DISABLED||env.CLIPPERS_STREAMERS_CLOUD_ENABLED==='false'||env.CLIPPERS_REVIEWED_HOUR_WINDOW_ENABLED!=='true'||!config.enabled||config.killSwitch||config.dryRun)return 'hour_window_disabled';
  if(!real(env.DATABASE_URL)||!real(env.DEFAULT_USER_ID)||config.missing.length||!real(env.GITHUB_TOKEN)||!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(env.GITHUB_REPOSITORY??''))return 'hour_window_identity_unavailable';
  return null;
 }

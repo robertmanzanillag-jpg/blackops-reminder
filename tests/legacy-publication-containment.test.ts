@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { scheduleBlackRoomMetricoolPost, BlackRoomMetricoolUncertainError } from "../server/blackroom-metricool-bridge";
 import { BlackRoomPublicationBlockedError, strictBlackRoomEnabled, retainBlackRoomAttempt } from "../server/blackroom-publication-guard";
 import { normalizeRemoteControlState, readExistingBlackRoomRemoteControl } from "../server/blackroom-remote-control";
@@ -30,6 +31,30 @@ function envFixture(authorized?: string, approval?: string) {
   }
   return { env, credentials: () => credentials };
 }
+function blocked(error: unknown) {
+  assert.ok(error instanceof BlackRoomPublicationBlockedError);
+  assert.equal(error.reason, "METRICOOL_DISABLED");
+  assert.equal(error.definitelyNotSubmitted, true);
+  assert.equal(error.preserveUpload, true);
+  assert.ok(retainBlackRoomAttempt(error));
+  return true;
+}
+
+type Options = NonNullable<Parameters<typeof scheduleBlackRoomMetricoolPost>[1]>;
+async function checkOffline(fixture: ReturnType<typeof envFixture>, options: Options) {
+  const attempts: string[] = [];
+  const forbidden = (name: string) => async (): Promise<never> => {
+    attempts.push(name);
+    throw new Error("unexpected " + name);
+  };
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+    ...options, fetch: forbidden("transport") as unknown as typeof fetch,
+    readPublicationControl: forbidden("control"), wait: forbidden("retry"),
+  }), blocked);
+  assert.deepEqual(attempts, []);
+  assert.equal(fixture.credentials(), 0);
+}
+
 function postReceipt() {
   return Response.json([{ id: "fixture-receipt", text: input.caption,
     publicationDate: { dateTime: input.publicationDateTime }, providers: [{ network: "tiktok" }] }]);
@@ -69,7 +94,7 @@ for (const [name, authorized, approval, snapshot] of [
       await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
         env: fixture.env, now: clock, readPublicationControl: async () => snapshot, verifyOnly,
         fetch: async () => { calls++; throw new Error("forbidden"); },
-      }), BlackRoomPublicationBlockedError);
+      }), METRICOOL_DISABLED ? blocked : BlackRoomPublicationBlockedError);
       assert.equal(calls, 0);
     }
     assert.equal(fixture.credentials(), 0);
@@ -78,17 +103,17 @@ for (const [name, authorized, approval, snapshot] of [
 
 test("missing/unavailable authoritative state fails before credentials", async () => {
   const fixture = envFixture("true", "false");
-  await assert.rejects(scheduleBlackRoomMetricoolPost(input, { env: fixture.env }), /authoritative_control_missing/);
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, { env: fixture.env }), METRICOOL_DISABLED ? blocked : /authoritative_control_missing/);
   await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
     env: fixture.env, readPublicationControl: async () => { throw new Error("fixture storage unavailable"); },
-  }), /authoritative_control_unavailable/);
+  }), METRICOOL_DISABLED ? blocked : /authoritative_control_unavailable/);
   assert.equal(fixture.credentials(), 0);
 });
 
-test("explicitly allowed bridge uses only fake transport and preserves payload", async () => {
+test(METRICOOL_DISABLED ? "authorization cannot unlock a disabled bridge" : "explicitly allowed bridge uses only fake transport and preserves payload", async () => {
   const fixture = envFixture("true", "false");
   const calls: string[] = [];
-  const result = await scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => control(), networks: ["tiktok"],
     fetch: async (_url, init) => {
       calls.push(init?.method || "GET");
@@ -100,7 +125,9 @@ test("explicitly allowed bridge uses only fake transport and preserves payload",
       }
       return calls.length === 1 ? Response.json([]) : postReceipt();
     },
-  });
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  const result = await scheduleBlackRoomMetricoolPost(input, options);
   assert.deepEqual(calls, ["GET", "POST", "GET"]);
   assert.deepEqual(result.platformReceipts, { tiktok: "fixture-receipt" });
   assert.equal(fixture.credentials(), 2);
@@ -109,17 +136,19 @@ test("explicitly allowed bridge uses only fake transport and preserves payload",
 test("pause before POST does not submit or reset an intent", async () => {
   const fixture = envFixture("true", "false");
   let paused = false, posts = 0;
-  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => ({ ...control(), desiredEnabled: !paused }),
     fetch: async (_url, init) => { if (init?.method === "POST") posts++; paused = true; return Response.json([]); },
-  }), error => error instanceof BlackRoomPublicationBlockedError && retainBlackRoomAttempt(error));
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, options), error => error instanceof BlackRoomPublicationBlockedError && retainBlackRoomAttempt(error));
   assert.equal(posts, 0);
 });
 
-test("pause during retry keeps uncertainty and suppresses second POST", async () => {
+test(METRICOOL_DISABLED ? "disabled before any normalization retry" : "pause during retry keeps uncertainty and suppresses second POST", async () => {
   const fixture = envFixture("true", "false");
   let paused = false, posts = 0;
-  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => ({ ...control(), desiredEnabled: !paused }),
     wait: async () => { paused = true; },
     fetch: async (_url, init) => {
@@ -127,22 +156,26 @@ test("pause during retry keeps uncertainty and suppresses second POST", async ()
       posts++;
       return Response.json({ result: { isError: true, content: [{ type: "text", text: "Failed to normalize media" }] } });
     },
-  }), error => error instanceof BlackRoomMetricoolUncertainError && retainBlackRoomAttempt(error));
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, options), error => error instanceof BlackRoomMetricoolUncertainError && retainBlackRoomAttempt(error));
   assert.equal(posts, 1);
 });
 
-test("possible acceptance then pause suppresses confirmation IO", async () => {
+test(METRICOOL_DISABLED ? "blocked before acceptance or confirmation" : "possible acceptance then pause suppresses confirmation IO", async () => {
   const fixture = envFixture("true", "false");
   let paused = false;
   const calls: string[] = [];
-  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => ({ ...control(), desiredEnabled: !paused }),
     fetch: async (_url, init) => {
       calls.push(init?.method || "GET");
       if (init?.method === "POST") { paused = true; return succeeded(); }
       return Response.json([]);
     },
-  }), BlackRoomMetricoolUncertainError);
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, options), BlackRoomMetricoolUncertainError);
   assert.deepEqual(calls, ["GET", "POST"]);
 });
 
@@ -158,7 +191,9 @@ test("repeated compatibility initialization never changes existing definitions",
   fakeStorage.definitions = [definition("paused"), { ...definition("disabled"), id: "disabled" }];
   fakeStorage.writes = 0;
   const before = structuredClone(fakeStorage.definitions);
-  for (let i = 0; i < 3; i++) assert.deepEqual(await ensureDefaultAutomations("fixture-owner"), before);
+  // The read model normalizes absent scheduling evidence without updating storage.
+  const view = before.map(item => ({ ...item, nextRunAt: null, scheduleEvidence: undefined }));
+  for (let i = 0; i < 3; i++) assert.deepEqual(await ensureDefaultAutomations("fixture-owner"), view);
   assert.deepEqual(fakeStorage.definitions, before);
   assert.equal(fakeStorage.writes, 0);
   fakeStorage.definitions = [];
@@ -216,7 +251,7 @@ for (const status of ["paused", "disabled", "failed", "missing"]) {
   });
 }
 
-test("active analytics retains config, executes injected sync and records only active owners", async () => {
+test(METRICOOL_DISABLED ? "active analytics configuration stays inert" : "active analytics retains config, executes injected sync and records only active owners", async () => {
   let sync = 0;
   const recorded: string[] = [];
   const env = { METRICOOL_ANALYTICS_SYNC_ENABLED: "true", METRICOOL_ANALYTICS_SYNC_HOUR: "6", METRICOOL_ANALYTICS_SYNC_MINUTE: "45" };
@@ -230,6 +265,15 @@ test("active analytics retains config, executes injected sync and records only a
     sync: async () => { sync++; return result; },
     recordRun: async owner => { recorded.push(owner); return null; },
   });
+  if (METRICOOL_DISABLED) {
+    assert.equal(getMetricoolAnalyticsSyncConfig(env).enabled, false);
+    assert.equal(await scheduler.runNow(), "skipped");
+    assert.equal(sync, 0);
+    assert.deepEqual(recorded, []);
+    assert.equal(scheduler.status().completedCount, 0);
+    assert.equal(scheduler.status().lastStartedAt, null);
+    return;
+  }
   assert.equal(await scheduler.runNow(), "completed");
   assert.equal(sync, 1);
   assert.deepEqual(recorded, ["active"]);
@@ -238,11 +282,15 @@ test("active analytics retains config, executes injected sync and records only a
 
 test("actual endpoint keeps uploads and intent when blocked or uncertain", async () => {
   for (const error of [new BlackRoomPublicationBlockedError("fixture pause"), new BlackRoomMetricoolUncertainError("fixture pending", { tiktok: "existing" })]) {
-    let removed = 0, mutations = 0;
+    let removed = 0, mutations = 0, dispatches = 0;
+    const uploads = new Map([["fixture-upload", {
+      ready: true, reservationId: "fixture-reservation",
+      ...(METRICOOL_DISABLED ? { retainForReconciliation: true, expiresAt: 0 } : {}),
+    }]]);
     const handler = scheduleHandler({
       hasValidBlackRoomRemoteToken: () => true,
-      blackRoomUploads: new Map([["fixture-upload", { ready: true, reservationId: "fixture-reservation" }]]),
-      scheduleBlackRoomMetricoolPost: async () => { throw error; },
+      blackRoomUploads: uploads,
+      scheduleBlackRoomMetricoolPost: async () => { dispatches++; throw error; },
       removeBlackRoomUpload: async () => { removed++; },
       mutateBlackRoomRemoteControl: async () => { mutations++; },
     });
@@ -252,6 +300,17 @@ test("actual endpoint keeps uploads and intent when blocked or uncertain", async
     } }, res);
     assert.equal(removed, 0);
     assert.equal(mutations, 0);
+    if (METRICOOL_DISABLED) {
+      assert.equal(dispatches, 0);
+      assert.equal(res.statusCode, 423);
+      assert.deepEqual(res.body, {
+        error: "METRICOOL_DISABLED", blocked: true, retainAttempt: true, definitelyNotSubmitted: true,
+      });
+      cleanupUploads({ blackRoomUploads: uploads, removeBlackRoomUpload: () => { removed++; } }, clock().getTime());
+      assert.equal(removed, 0);
+      assert.equal(uploads.size, 1);
+      continue;
+    }
     assert.equal(res.statusCode, error instanceof BlackRoomPublicationBlockedError ? 423 : 409);
     assert.ok(retainBlackRoomAttempt(res.body as { uncertain?: boolean; retainAttempt?: boolean }));
     if (error instanceof BlackRoomMetricoolUncertainError) assert.deepEqual((res.body as { platformReceipts: unknown }).platformReceipts, { tiktok: "existing" });
@@ -269,30 +328,40 @@ test("retained and in-flight uploads survive TTL cleanup, ordinary expired ones 
   assert.ok(uploads.has("retained"));
 });
 
-test("confirmed receipt survives failed auxiliary persistence and remains successful", async () => {
+test(METRICOOL_DISABLED ? "blocked endpoint issues no receipt or persistence calls" : "confirmed receipt survives failed auxiliary persistence and remains successful", async () => {
   const upload = { ready: true, reservationId: "fixture-reservation", expiresAt: 0, retainForReconciliation: false };
-  let removed = 0;
+  let removed = 0, dispatches = 0, mutations = 0;
   const receipt = { metricoolId: "existing", platformReceipts: { tiktok: "existing" }, verified: true };
   const handler = scheduleHandler({
     hasValidBlackRoomRemoteToken: () => true, blackRoomUploads: new Map([["fixture-upload", upload]]),
-    scheduleBlackRoomMetricoolPost: async () => receipt,
-    mutateBlackRoomRemoteControl: async () => { throw new Error("fixture auxiliary failure"); },
+    scheduleBlackRoomMetricoolPost: async () => { dispatches++; return receipt; },
+    mutateBlackRoomRemoteControl: async () => { mutations++; throw new Error("fixture auxiliary failure"); },
     removeBlackRoomUpload: async () => { removed++; },
   });
   const res = responseFixture();
   await handler({ get: () => "fixture.invalid", protocol: "https", body: {
     uploadId: "fixture-upload", reservationId: "fixture-reservation", network: "tiktok",
   } }, res);
+  if (METRICOOL_DISABLED) {
+    assert.equal(res.statusCode, 423);
+    assert.deepEqual(res.body, {
+      error: "METRICOOL_DISABLED", blocked: true, retainAttempt: true, definitelyNotSubmitted: true,
+    });
+    assert.equal(dispatches, 0);
+    assert.equal(mutations, 0);
+    assert.equal(removed, 0);
+    return;
+  }
   assert.equal(res.statusCode, 201);
   assert.deepEqual((res.body as { receipt: unknown }).receipt, receipt);
   assert.equal(removed, 0);
   assert.equal(upload.retainForReconciliation, true);
 });
 
-test("missing identifier after fake POST remains uncertain, never a definite rejection", async () => {
+test(METRICOOL_DISABLED ? "disabled before any POST or ambiguous response" : "missing identifier after fake POST remains uncertain, never a definite rejection", async () => {
   const fixture = envFixture("true", "false");
   let gets = 0, posts = 0;
-  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => control(), networks: ["tiktok"],
     fetch: async (_url, init) => {
       if (init?.method === "POST") { posts++; return succeeded(); }
@@ -300,23 +369,27 @@ test("missing identifier after fake POST remains uncertain, never a definite rej
       if (gets === 1) return Response.json([]);
       return Response.json([{ text: input.caption, publicationDate: { dateTime: input.publicationDateTime }, providers: [{ network: "tiktok" }] }]);
     },
-  }), BlackRoomMetricoolUncertainError);
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, options), BlackRoomMetricoolUncertainError);
   assert.equal(posts, 1);
 });
 
-test("partial receipts survive a pause before another network", async () => {
+test(METRICOOL_DISABLED ? "disabled before multi-network reads or writes" : "partial receipts survive a pause before another network", async () => {
   const fixture = envFixture("true", "false");
   let paused = false, posts = 0;
-  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => ({ ...control(), desiredEnabled: !paused }),
     networks: ["tiktok", "facebook"],
     fetch: async (_url, init) => { if (init?.method === "POST") posts++; paused = true; return postReceipt(); },
-  }), error => error instanceof BlackRoomMetricoolUncertainError
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, options), error => error instanceof BlackRoomMetricoolUncertainError
     && error.platformReceipts.tiktok === "fixture-receipt");
   assert.equal(posts, 0);
 });
 
-test("actual worker persists acknowledged no-POST veto without reset; explicit resume may dispatch", async () => {
+test(METRICOOL_DISABLED ? "worker persists a veto and cannot resume publication" : "actual worker persists acknowledged no-POST veto without reset; explicit resume may dispatch", async () => {
   const entry = { reservationId: "fixture-reservation", status: "reserved", networkAttempts: { tiktok: "uncertain" },
     networkReceipts: { facebook: "already-confirmed" } } as BlackRoomLedgerEntry;
   const commands: string[][] = [];
@@ -332,14 +405,16 @@ test("actual worker persists acknowledged no-POST veto without reset; explicit r
   assert.equal(workerVerifyOnly(entry, "tiktok"), false);
   const fixture = envFixture("true", "false");
   let posts = 0, gets = 0;
-  await scheduleBlackRoomMetricoolPost(input, {
+  const options: Options = {
     env: fixture.env, now: clock, readPublicationControl: async () => control(),
     networks: ["tiktok"], verifyOnly: workerVerifyOnly(entry, "tiktok"),
     fetch: async (_url, init) => {
       if (init?.method === "POST") { posts++; return succeeded(); }
       return ++gets === 1 ? Response.json([]) : postReceipt();
     },
-  });
+  };
+  if (METRICOOL_DISABLED) return checkOffline(fixture, options);
+  await scheduleBlackRoomMetricoolPost(input, options);
   assert.equal(posts, 1);
 });
 
@@ -355,7 +430,7 @@ test("actual worker never downgrades earlier uncertainty on a verification veto 
   }
 });
 
-test("active definition preserves existing daily frequency/config with fake clock and timers", async () => {
+test(METRICOOL_DISABLED ? "active definition cannot start daily timers" : "active definition preserves existing daily frequency/config with fake clock and timers", async () => {
   let current = clock(), tick: (() => void) | undefined, delay = 0, canceled = 0, sync = 0;
   const fakeTimer = {};
   const scheduler = createMetricoolAnalyticsScheduler({
@@ -369,6 +444,16 @@ test("active definition preserves existing daily frequency/config with fake cloc
     recordRun: async () => null,
   });
   scheduler.start();
+  if (METRICOOL_DISABLED) {
+    assert.equal(scheduler.status().started, false);
+    assert.equal(delay, 0);
+    assert.equal(tick, undefined);
+    assert.equal(await scheduler.runNow(), "skipped");
+    assert.equal(sync, 0);
+    scheduler.stop();
+    assert.equal(canceled, 0);
+    return;
+  }
   assert.equal(delay, 60_000);
   assert.equal(sync, 0);
   current = new Date("2026-10-08T11:00:00Z");
@@ -380,4 +465,26 @@ test("active definition preserves existing daily frequency/config with fake cloc
   assert.equal(sync, 1);
   scheduler.stop();
   assert.equal(canceled, 1);
+});
+
+if (METRICOOL_DISABLED) test("offline refusal retains only a verified matching upload past the temporary TTL", async () => {
+  for (const sample of ["matching", "other reservation", "incomplete", "verify only", "no access", "unknown network"]) {
+    const upload = { ready: sample !== "incomplete", reservationId: "fixture-reservation", expiresAt: 1000, retainForReconciliation: false };
+    const uploads = new Map([["fixture-upload", upload]]);
+    const calls: string[] = [];
+    const deps = { hasValidBlackRoomRemoteToken: () => sample !== "no access", blackRoomUploads: uploads,
+      removeBlackRoomUpload: (id: string) => { calls.push(id); },
+      scheduleBlackRoomMetricoolPost: () => assert.fail("unexpected dispatch") };
+    const res = responseFixture();
+    await scheduleHandler(deps)({ get: () => "fixture.invalid", body: {
+      uploadId: "fixture-upload", reservationId: sample === "other reservation" ? "other" : "fixture-reservation",
+      network: sample === "unknown network" ? "other" : "tiktok", verifyOnly: sample === "verify only",
+    } }, res);
+    assert.equal(res.statusCode, sample === "no access" ? 401 : 423);
+    assert.equal(upload.retainForReconciliation, sample === "matching");
+    cleanupUploads(deps, 999);
+    assert.deepEqual(calls, []);
+    cleanupUploads(deps, 1001);
+    assert.deepEqual(calls, sample === "matching" ? [] : ["fixture-upload"]);
+  }
 });

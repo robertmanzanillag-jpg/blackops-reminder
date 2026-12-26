@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyStreamerOverlay, streamerStatusView, registerClippersStreamerRoutes } from '../server/clippers-streamers-status';
@@ -58,9 +59,24 @@ test('owner-only status, takedown (rejects open approvals) and removal confirmat
   assert.equal(data.get('clippers-streamers:o'), '{"version":7}');
 });
 
-test('local-news sender is retired for the repurposed brands unless explicitly re-enabled', async () => {
+test('local-news sender is retired for the repurposed brands unless explicitly re-enabled', async t => {
   assert.equal(localNewsSenderRetired({}), true);
   assert.equal(localNewsSenderRetired({ CLIPPERS_LOCAL_NEWS_SENDER_ENABLED: 'true' }), false);
+  if (METRICOOL_DISABLED) {
+    const forbidden = t.mock.fn(async (): Promise<never> => { throw Error("unexpected provider access"); });
+    for (const flag of ["true", "false"]) {
+      const result = await deliverClipperLocalNewsToMetricool({
+        env: { CLIPPERS_LOCAL_NEWS_SENDER_ENABLED: flag, METRICOOL_USER_TOKEN: "fixture", METRICOOL_USER_ID: "123" },
+        readPolicy: forbidden, fetch: forbidden,
+      });
+      assert.equal(result.status, "blocked");
+      assert.equal(result.reason, "METRICOOL_DISABLED");
+      assert.equal(result.scheduled, 0);
+      assert.equal(result.scanned, 0);
+    }
+    assert.equal(forbidden.mock.callCount(), 0);
+    return;
+  }
   const r = await deliverClipperLocalNewsToMetricool({ env: { METRICOOL_USER_TOKEN: 'real-token', METRICOOL_USER_ID: '123' }, readPolicy: async () => ({ paused: false, reason: '', destinations: {} }) as any,
     fetch: async () => { throw new Error('no network'); } } as any);
   assert.equal(r.status, 'paused'); assert.equal(r.reason, LOCAL_NEWS_SENDER_RETIRED_REASON);

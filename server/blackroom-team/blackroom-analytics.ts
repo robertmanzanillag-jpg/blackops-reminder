@@ -28,11 +28,12 @@ import {
   type BlackRoomAnalyticsWindow,
 } from "./blackroom-analytics/report";
 
+import { blackRoomMetricoolDisabled } from "../blackroom-metricool-bridge";
 const ID = "blackroom-analytics" as const;
 const HISTORY_LIMIT = 30;
 
 export const BLACKROOM_ANALYTICS_TOKEN_NEED =
-  "METRICOOL_USER_TOKEN (token de Metricool de Black Room) o importar los CSV de Metricool desde la Mac (POST /api/blackroom-agent/analytics/import)";
+  "Importar los CSV de Metricool desde la Mac (POST /api/blackroom-agent/analytics/import)";
 
 /** What the agent reads from the Black Room remote-control state (subset, untrusted). */
 export type BlackRoomAnalyticsSourceState = {
@@ -96,6 +97,7 @@ const EMPTY_STATE: BlackRoomAnalyticsAgentState = {
 };
 
 function hasToken(env: BlackRoomTeamContext["env"]): boolean {
+  if (blackRoomMetricoolDisabled()) return false;
   const token = env.METRICOOL_USER_TOKEN;
   return typeof token === "string" && token.trim().length > 0 && !/^(replace|paste|your-|<)/i.test(token.trim());
 }
@@ -118,6 +120,7 @@ async function loadState(ctx: BlackRoomTeamContext): Promise<BlackRoomAnalyticsA
  */
 export function createReadOnlyMetricoolFetch(inner: typeof fetch): typeof fetch {
   const guarded = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    if (blackRoomMetricoolDisabled()) throw new Error("METRICOOL_DISABLED");
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
     let host = "";
     try { host = new URL(url).hostname; } catch { host = ""; }
@@ -214,7 +217,7 @@ export function friendlyAnalyticsSummary(report: BlackRoomAnalyticsReport, now: 
   if (missing.length) parts.push(`Sin datos de: ${missing.join(", ")}.`);
   const asOf = report.dataAsOf ? Date.parse(report.dataAsOf) : Number.NaN;
   if (Number.isFinite(asOf) && now.getTime() - asOf > STALE_DATA_MS) {
-    parts.push(`Ojo: estos numeros son de Metricool al ${shortDate(report.dataAsOf)}. ${liveConnected ? "La actualizacion en vivo no trajo datos nuevos." : "Para tenerlos al dia hay que conectar Metricool en vivo (METRICOOL_USER_TOKEN)."}`);
+    parts.push(`Ojo: estos numeros son de Metricool al ${shortDate(report.dataAsOf)}. ${liveConnected ? "La actualizacion en vivo no trajo datos nuevos." : "Metricool desactivado. Solo se usan datos locales."}`);
   } else if (shortDate(report.dataAsOf)) {
     parts.push(`Datos de Metricool al ${shortDate(report.dataAsOf)}.`);
   }
@@ -274,7 +277,7 @@ export function createBlackRoomAnalyticsAgent(deps: BlackRoomAnalyticsDeps = {})
 
     if (input.refresh === true) {
       if (!hasToken(ctx.env)) {
-        sourceErrors.push("No actualice Metricool en vivo: falta METRICOOL_USER_TOKEN.");
+        sourceErrors.push("Metricool desactivado. Solo se usan datos locales.");
       } else {
         try {
           live = await collectMetricool({
@@ -389,9 +392,9 @@ export function createBlackRoomAnalyticsAgent(deps: BlackRoomAnalyticsDeps = {})
       return {
         id: ID,
         state: "blocked",
-        label: "Falta Metricool",
-        summary: "Todavia no hay reporte y falta METRICOOL_USER_TOKEN. Si ya importaste los CSV de Metricool, pide el reporte para leerlos.",
-        needs: state.lastNeeds.length ? state.lastNeeds : [BLACKROOM_ANALYTICS_TOKEN_NEED],
+        label: "Metricool desactivado",
+        summary: "Todavia no hay reporte local. Si ya importaste los CSV de Metricool, pide el reporte para leerlos.",
+        needs: [BLACKROOM_ANALYTICS_TOKEN_NEED],
         lastRunAt: state.lastOkAt,
       };
     }

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../../shared/metricool-offline.mjs";
 // Provider seam for social post analytics (scripts side).
 // Selected with env SOCIAL_ANALYTICS_PROVIDER (default "metricool").
 // Contract: { name, label, getPostAnalytics({ blogId, fromDate, toDate, fetcher, env }) }
@@ -10,6 +11,7 @@ export const SOCIAL_ANALYTICS_PROVIDERS = Object.freeze({ metricool: metricoolAn
 
 export function resolveSocialAnalyticsProvider(env = process.env, registry = SOCIAL_ANALYTICS_PROVIDERS) {
   const name = String(env.SOCIAL_ANALYTICS_PROVIDER || "metricool").trim().toLowerCase();
+  if (METRICOOL_DISABLED && name === "metricool") return { provider: null, name, reason: "METRICOOL_DISABLED" };
   const provider = Object.prototype.hasOwnProperty.call(registry, name) ? registry[name] : null;
   if (!provider || typeof provider.getPostAnalytics !== "function") {
     return { provider: null, name, reason: `unknown_social_analytics_provider:${name.slice(0, 40)}` };
