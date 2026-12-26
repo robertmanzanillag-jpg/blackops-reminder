@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import { fixtureGrants } from './helpers/clippers-source-authorization-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +13,25 @@ import { createPortfolioMetricool } from '../script/clippers-portfolio-metricool
 import { captionHasCredit, buildCreditCaption } from '../shared/clippers-streamer-policy.mjs';
 import { STREAMER_STATE_NAMESPACE } from '../script/clippers-streamer-discovery.mjs';
 
-const runCloudPublisher = args => runCloudPublisherImpl({ ...args, clock: args.clock ?? (() => args.now ?? Date.now()) });
+const runCloudPublisher = async args => {
+  const input = { ...args, clock: args.clock ?? (() => args.now ?? Date.now()) };
+  if (!METRICOOL_DISABLED) return runCloudPublisherImpl(input);
+  const before = args.store.state;
+  const forbidden = [];
+  const deny = action => async () => { forbidden.push(action); throw Error('unexpected ' + action); };
+  const adapter = new Proxy({}, { get: (_, key) => deny(String(key)) });
+  const renders = [];
+  const result = await runCloudPublisherImpl({
+    ...input, metricool: adapter, stager: adapter,
+    approvals: { ...args.approvals, markExecuted: deny('markExecuted') },
+    store: { read: args.store.read, transact: deny('transact') },
+    render: async opts => { renders.push(opts); return args.render(opts); },
+  });
+  assert.deepEqual(forbidden, []);
+  assert.equal(result.report.counts.scheduled, 0);
+  assert.deepEqual(args.store.state, before, 'preview never consumes approvals, claims or attempts');
+  return { ...result, renders };
+};
 const NOW = Date.parse('2026-11-19T14:00:00.000Z'); // Thursday 09:00 New York
 const MEMES = '6431685:tiktok:streamersus', SPORT = '6431687:tiktok:streamersclipusa', MIAMI = '6591612:tiktok:news305miami';
 
@@ -163,7 +182,15 @@ test('worker: each clip goes to exactly one account, as a Metricool draft, in it
   assert.equal(cloudPublishConfig(ENV).clipSeconds, 28);
   const store = memoryStore(state([candidate('a', 'twitch:1', 'kaicenat', { vodId: '9', vodOffset: 100 }), candidate('b', 'twitch:2', 'westcol', { language: 'es' }), candidate('c', 'twitch:3', 'k4sen', { language: 'ja' })]));
   const mc = fakeMetricool(), m = media();
-  const { report } = await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...m });
+  const { report, renders } = await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...m });
+  if (METRICOOL_DISABLED) {
+    assert.deepEqual(renders.map(x => x.language).sort(), ['en','es']);
+    assert.ok(renders.every(x => x.peakFirst && x.duration === 28));
+    assert.equal(report.counts.lane_memes, 1);
+    assert.equal(report.counts.lane_miami, 1);
+    assert.ok(report.heldReasons.includes('lane_unrouted:language_not_served:ja'));
+    return;
+  }
   const byDest = mc.calls.schedule.map(c => `${c.d.brandId}:${c.d.network}:${c.d.account}`);
   assert.deepEqual(byDest.sort(), [MEMES, MIAMI].sort(), 'one destination per clip, no fan-out');
   const kai = mc.calls.schedule.find(c => c.item.candidateId === 'twitch-clip:a').item;
@@ -184,7 +211,12 @@ test('worker: a second clip of the same VOD moment is refused for every other ac
   const s = state([candidate('d', 'twitch:1', 'kaicenat', { vodId: '9', vodOffset: 100 }), candidate('e', 'twitch:1', 'kaicenat', { vodId: '7', vodOffset: 0 })], ledger);
   assert.equal(laneTarget({ state: s, ledger, candidate: s.candidates[0], config: cloudPublishConfig(ENV), now: NOW }).reason, 'already_posted', 'stream owned by SPORT: stays there, same moment refused');
   const mc = fakeMetricool();
-  await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store: memoryStore(s), approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...media() });
+  const {report} = await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store: memoryStore(s), approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...media() });
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.rendered, 1);
+    assert.ok(report.heldReasons.includes('already_posted'));
+    return;
+  }
   assert.equal(mc.calls.schedule.length, 1);
   const item = mc.calls.schedule[0].item;
   assert.equal(item.destinationKey, MEMES); assert.equal(item.draft, false, 'weekly median >= 1k -> auto-publish'); assert.equal(item.dailyLimit, 8);
@@ -194,6 +226,11 @@ test('worker: Metricool cross-account duplicate holds the write (nothing schedul
   const mc = fakeMetricool({ cross: async () => { throw new Error('cross_account_duplicate'); } });
   const { report } = await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store: memoryStore(state([candidate('f', 'twitch:1', 'kaicenat')])), approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...media() });
   assert.equal(mc.calls.schedule.length, 0);
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.rendered, 1);
+    assert.equal(mc.calls.cross.length, 0);
+    return;
+  }
   assert.ok(report.heldReasons.some(r => r.includes('cross_account_duplicate')));
 });
 
@@ -201,6 +238,12 @@ test('growth-only run updates the ledger without rendering or writing', async ()
   const mc = fakeMetricool(), m = media();
   const store = memoryStore(state([candidate('g', 'twitch:1', 'kaicenat')]));
   const { report } = await runCloudPublisher({ env: { ...ENV, CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED: 'false' }, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: null, fetch: async () => ({ status: 206 }), ...m, growthOnly: true });
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.status, 'disabled');
+    assert.deepEqual(report.heldReasons, ['METRICOOL_DISABLED']);
+    assert.equal(report.counts.rendered, 0);
+    return;
+  }
   assert.equal(report.status, 'growth_updated'); assert.equal(mc.calls.schedule.length, 0);
   assert.ok(store.state.cloudPublish.growth.evaluatedAt);
 });
@@ -215,6 +258,13 @@ test('Metricool adapter: draft payload (no auto-publish) with duet/stitch on; be
     const body = JSON.parse(init.body); sent.push(body.params);
     return res({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: '[]' }] } });
   };
+  if (METRICOOL_DISABLED) {
+    let requests = 0;
+    assert.throws(() => createPortfolioMetricool({ env: { CLIPPERS_RUNTIME: 'cloud' },
+      fetcher: (...args) => { requests++; return fetcher(...args); } }), /METRICOOL_DISABLED/);
+    assert.equal(requests, 0);
+    return;
+  }
   const mc = createPortfolioMetricool({ token: 'metricool-token-123', userId: '12345', fetcher, env: { CLIPPERS_RUNTIME: 'cloud' } });
   const dest = { brandId: 6431685, network: 'tiktok', account: 'streamersus' };
   await mc.schedule(dest, { id: 'stc-1', scheduledAt: '2026-11-20T15:00:00.000Z', caption: 'x', mediaUrl: 'https://e.com/a.mp4', draft: true, allowDuetStitch: true });
@@ -244,7 +294,13 @@ test('review fixes: stale growth -> drafts; held destination skipped; slot retry
   const mc = fakeMetricool();
   mc.preflight = async () => { if (first) { first = false; throw new Error('metricool_slot_duplicate_or_daily_cap'); } };
   const store = memoryStore(state([candidate('r', 'twitch:1', 'kaicenat')]));
-  await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...media(), clock: () => NOW });
+  const {report} = await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...media(), clock: () => NOW });
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.rendered, 1);
+    assert.equal(first, true, 'preflight cannot consume a slot');
+    assert.equal(store.state.cloudPublish, undefined);
+    return;
+  }
   assert.deepEqual(mc.calls.schedule.map(c => c.item.scheduledAt), ['2026-11-19T17:00:00.000Z'], '12:00 ET after the 10:00 ET conflict');
   // Pre-write defer drops the media-ledger claim.
   const held = fakeMetricool();
@@ -268,6 +324,13 @@ test('Metricool adapter: a draft is confirmed from the shape Metricool reports (
     if (u.pathname === '/api/admin/simpleProfiles') return res([{ blogId: 6431687, tiktokUsername: 'streamersclipusa', isShared: false, ownerUserId: '12345', canPublish: true }]);
     return res([row]);
   };
+  if (METRICOOL_DISABLED) {
+    let requests = 0;
+    assert.throws(() => createPortfolioMetricool({ env: { CLIPPERS_RUNTIME: 'cloud' },
+      fetcher: (...args) => { requests++; return fetcher(...args); } }), /METRICOOL_DISABLED/);
+    assert.equal(requests, 0);
+    return;
+  }
   const mc = createPortfolioMetricool({ token: 'metricool-token-123', userId: '12345', fetcher, env: { CLIPPERS_RUNTIME: 'cloud' } });
   const dest = { brandId: 6431687, network: 'tiktok', account: 'streamersclipusa' };
   const item = { id: 'stc-2', scheduledAt: '2026-11-20T15:00:00.000Z', caption: 'cap', mediaUrl: 'https://e.com/a.mp4' };

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -517,14 +518,22 @@ test("owned source rights dry-run feeds Metricool source readiness sync without 
     assert.equal(sync.status, 0, sync.stderr || sync.stdout);
     const synced = JSON.parse(sync.stdout);
     assert.equal(synced.realPublishEnabled, false);
-    assert.equal(synced.publishMode, "approval_required");
+    assert.equal(synced.publishMode, METRICOOL_DISABLED ? "disabled" : "approval_required");
     assert.equal(synced.localOwnedSourceTotals.total, audit.rightsReady);
 
     const queue = JSON.parse(await readFile(queuePath, "utf8"));
     assert.equal(queue.realPublishEnabled, false);
     assert.equal(queue.publishMode, "approval_required");
     assert.equal(queue.totals.readyToSend, 0);
-    assert.equal(queue.sourceReadiness.localOwnedSourceTotals.total, audit.rightsReady);
+    if (METRICOOL_DISABLED) {
+      assert.equal(synced.reason, "METRICOOL_DISABLED");
+      assert.equal(synced.connectedRightsReadyAssets, 0);
+      assert.equal(await readFile(queuePath, "utf8"), originalQueue);
+      assert.equal(await readFile(queueMarkdownPath, "utf8"), originalMarkdown);
+      assert.equal(await readFile(queueCsvPath, "utf8"), originalCsv);
+    } else {
+      assert.equal(queue.sourceReadiness.localOwnedSourceTotals.total, audit.rightsReady);
+    }
     assert.equal(
       queue.sourceReadiness.totals.rightsReadyAssets,
       queue.sourceReadiness.categories.reduce((sum, category) => sum + category.rightsReadyAssets, 0),
@@ -555,31 +564,32 @@ test("account permission readiness reports Metricool MVP without claiming direct
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const output = JSON.parse(result.stdout);
-  assert.equal(output.status, "metricool_mvp_ready_with_external_blockers");
-  assert.equal(output.launchMode, "metricool_approval_required");
+  assert.equal(output.status, METRICOOL_DISABLED ? "blocked" : "metricool_mvp_ready_with_external_blockers");
+  assert.equal(output.launchMode, METRICOOL_DISABLED ? "disabled" : "metricool_approval_required");
   assert.equal(output.directSocialApisRequired, false);
   assert.equal(output.verifiedAccounts, 2);
   assert.equal(output.accountProfiles, 9);
-  assert.equal(output.metricoolReadyLanes, 2);
+  assert.equal(output.metricoolReadyLanes, METRICOOL_DISABLED ? 0 : 2);
   assert.equal(output.directApiReadyLanes, 0);
   assert.ok(output.externalProofsNeedEvidence > 0);
   assert.ok(output.externalEvidenceRepairRows > 0);
   assert.ok(output.fullReadinessPercent < 100);
   assert.ok(output.fullReadinessMissing > 0);
   assert.ok(output.nextEvidenceRows > 0);
-  assert.ok(output.connectedMetricoolRightsReadyAssets > 0);
+  if (METRICOOL_DISABLED) assert.equal(output.connectedMetricoolRightsReadyAssets, 0);
+  else assert.ok(output.connectedMetricoolRightsReadyAssets > 0);
   assert.ok(output.localOwnedSourceAssets >= 0);
 
   const readiness = JSON.parse(await readFile(path.join(rootDir, "account-permission-readiness.json"), "utf8"));
-  assert.equal(readiness.status, "metricool_mvp_ready_with_external_blockers");
-  assert.equal(readiness.launchMode, "metricool_approval_required");
+  assert.equal(readiness.status, METRICOOL_DISABLED ? "blocked" : "metricool_mvp_ready_with_external_blockers");
+  assert.equal(readiness.launchMode, METRICOOL_DISABLED ? "disabled" : "metricool_approval_required");
   assert.equal(readiness.directSocialApisRequired, false);
   assert.ok(readiness.externalCloseout.proofFilesNeedRealEvidence > 0);
   assert.ok(readiness.externalCloseout.nextEvidenceRows > 0);
   assert.match(readiness.externalCloseout.evidenceImportCsvPath, /external-closeout-evidence-import\.csv$/);
   assert.equal(readiness.sourceReadiness.connectedMetricoolRightsReadyAssets, output.connectedMetricoolRightsReadyAssets);
   assert.equal(readiness.sourceReadiness.localOwnedSourceAssets, output.localOwnedSourceAssets);
-  assert.equal(readiness.fullReadinessGap.status, "metricool_mvp_ready_with_external_blockers");
+  assert.equal(readiness.fullReadinessGap.status, METRICOOL_DISABLED ? "blocked" : "metricool_mvp_ready_with_external_blockers");
   assert.equal(readiness.fullReadinessGap.percent, output.fullReadinessPercent);
   assert.ok(readiness.fullReadinessGap.missing > 0);
   assert.ok(readiness.fullReadinessGap.rows.some((row) => row.id === "external_proofs" && row.missing > 0));
@@ -602,9 +612,9 @@ test("account permission readiness reports Metricool MVP without claiming direct
   assert.ok(readiness.accountRows.some((row) =>
     row.accountId === "sports-daily"
     && row.platform === "tiktok"
-    && row.readyForMetricoolApproval === true
+    && row.readyForMetricoolApproval === !METRICOOL_DISABLED
     && row.directApiReady === false
-    && row.nextStep.includes("Ready for Metricool approval_required")
+    && row.nextStep.includes(METRICOOL_DISABLED ? "METRICOOL_DISABLED" : "Ready for Metricool approval_required")
     && row.directApiBacklog.some((blocker) => blocker.includes("developer app not approved"))
   ));
   assert.ok(readiness.accountRows.some((row) =>
@@ -628,22 +638,27 @@ test("operational readiness keeps MVP separate from full external readiness", as
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const output = JSON.parse(result.stdout);
-  assert.equal(output.status, "metricool_mvp_ready");
-  assert.equal(output.metricoolMvpReady, true);
+  assert.equal(output.status, METRICOOL_DISABLED ? "blocked" : "metricool_mvp_ready");
+  assert.equal(output.metricoolMvpReady, !METRICOOL_DISABLED);
   assert.equal(output.fullDirectApiReady, false);
   assert.equal(output.readyToSend, 0);
-  assert.equal(output.metricoolMvpBlockers, 0);
+  if (METRICOOL_DISABLED) assert.ok(output.metricoolMvpBlockers > 0);
+  else assert.equal(output.metricoolMvpBlockers, 0);
   assert.ok(output.directApiBacklog > 0);
 
   const report = JSON.parse(await readFile(path.join(rootDir, "reports/clippers-operational-readiness.json"), "utf8"));
-  assert.equal(report.status, "metricool_mvp_ready");
-  assert.equal(report.mvp.launchMode, "metricool_approval_required");
+  assert.equal(report.status, METRICOOL_DISABLED ? "blocked" : "metricool_mvp_ready");
+  assert.equal(report.mvp.launchMode, METRICOOL_DISABLED ? "disabled" : "metricool_approval_required");
   assert.equal(report.mvp.directSocialApisRequired, false);
   assert.equal(report.metricool.realPublishEnabled, false);
-  assert.equal(report.metricool.publishMode, "approval_required");
+  assert.equal(report.metricool.publishMode, METRICOOL_DISABLED ? "disabled" : "approval_required");
   assert.equal(report.metricool.readyToSend, 0);
   assert.equal(report.accounts.directApiReadyLanes, 0);
-  assert.deepEqual(report.metricoolMvpBlockers, []);
+  if (METRICOOL_DISABLED) {
+    assert.ok(report.metricoolMvpBlockers.includes("METRICOOL_DISABLED"));
+    assert.equal(report.mvp.approvalQueueReady, false);
+    assert.deepEqual(report.metricool.lanes, []);
+  } else assert.deepEqual(report.metricoolMvpBlockers, []);
   assert.ok(report.directApiBacklog.some((blocker) => blocker.includes("direct API publishing remains blocked")));
 });
 
@@ -670,7 +685,7 @@ test("external closeout pack lists remaining account developer and permission ac
 
   const pack = JSON.parse(await readFile(path.join(rootDir, "reports/clippers-external-closeout-pack.json"), "utf8"));
   assert.equal(pack.metricool.readyToSend, 0);
-  assert.equal(pack.metricool.publishMode, "approval_required");
+  assert.equal(pack.metricool.publishMode, METRICOOL_DISABLED ? "disabled" : "approval_required");
   assert.ok(pack.paths.proofDir.endsWith("external-closeout-proofs"));
   assert.ok(!pack.blockers.some((blocker) => blocker.includes("Local app is not listening")));
   assert.ok(pack.tasks.some((task) => task.id === "account:streamer-pulse:tiktok" && task.priority === "critical"));
@@ -691,7 +706,7 @@ test("external closeout pack lists remaining account developer and permission ac
   assert.equal(pack.actionSheet.totals.accounts, 7);
   assert.equal(pack.actionSheet.nextAction.id, "developer_app:instagram");
   assert.equal(pack.actionSheet.accountSetupCards.length, 7);
-  assert.ok(pack.actionSheet.accountSetupCards.some((card) => card.id === "account:sports-daily:instagram" && card.metricoolBridgeNeeded === true));
+  assert.ok(pack.actionSheet.accountSetupCards.some((card) => card.id === "account:sports-daily:instagram" && card.metricoolBridgeNeeded === !METRICOOL_DISABLED));
   assert.ok(pack.actionSheet.accountSetupCards.every((card) => card.copyNote.includes("Do not store login credentials")));
   assert.equal(pack.actionSheet.developerAppCards.length, 3);
   assert.ok(pack.actionSheet.developerAppCards.some((card) => card.platform === "tiktok" && card.redirectUri.includes("/api/clippers/oauth/tiktok/callback")));
@@ -718,7 +733,12 @@ test("external closeout pack lists remaining account developer and permission ac
   assert.ok(pack.actionSheet.officialSourceCards.some((card) => card.scope === "video.publish" && card.sourceStatus === "official_verified"));
   assert.ok(pack.actionSheet.officialSourceCards.some((card) => card.scope === "instagram_content_publish" && card.accessMode === "login_required"));
   assert.ok(pack.actionSheet.officialSourceCards.some((card) => card.scope === "https://www.googleapis.com/auth/youtube.upload" && card.primaryOfficialUrl.includes("developers.google.com/youtube")));
-  assert.ok(pack.actionSheet.guardrails.some((item) => item.includes("Metricool remains approval_required")));
+  assert.ok(pack.actionSheet.guardrails.some((item) => item.includes(METRICOOL_DISABLED ? "Metricool is disabled" : "Metricool remains approval_required")));
+  if (METRICOOL_DISABLED) {
+    assert.ok(pack.actionSheet.accountSetupCards.every((card) => !card.metricoolBridgeNeeded));
+    assert.equal(pack.goLiveAudit.gates.find((gate) => gate.id === "metricool_publish_mode")?.blocker, "METRICOOL_DISABLED");
+    assert.doesNotMatch(JSON.stringify(pack.actionSheet), /through Metricool|Metricool connected-profile proof|verify ownership or Metricool/i);
+  }
   assert.equal(pack.goLiveAudit.status, "blocked_external_actions");
   assert.equal(pack.goLiveAudit.totals.operatorActions, 16);
   assert.equal(pack.goLiveAudit.totals.proofFilesNeedRealEvidence, 16);
@@ -739,7 +759,7 @@ test("external closeout pack lists remaining account developer and permission ac
   assert.ok(pack.goLiveAudit.workBlocks.some((block) => block.id === "permissions" && block.actions === 6));
   assert.ok(pack.goLiveAudit.workBlocks.some((block) => block.id === "accounts" && block.actions === 7));
   assert.ok(pack.goLiveAudit.workBlocks.every((block) => block.doneCriteria.length >= 3));
-  assert.equal(pack.goLiveAudit.gates.some((gate) => gate.id === "metricool_publish_mode" && gate.status === "verified"), true);
+  assert.equal(pack.goLiveAudit.gates.some((gate) => gate.id === "metricool_publish_mode" && gate.status === (METRICOOL_DISABLED ? "blocked" : "verified")), true);
   assert.equal(pack.goLiveAudit.gates.some((gate) => gate.id === "external_actions" && gate.status === "blocked"), true);
   assert.equal(pack.goLiveAudit.gates.some((gate) => gate.id === "evidence_import" && gate.status === "blocked"), true);
   assert.equal(pack.goLiveAudit.nextAction.id, "developer_app:instagram");

@@ -1,3 +1,186 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
+import { renderReceipts } from '../script/clippers-render-receipts.mjs';
+import { sourceRightsGate } from '../shared/clippers-source-authorization.mjs';
+import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { runInNewContext } from 'node:vm';
+
+// Keep each connected contract intact. Select an explicit assertion for its
+// offline counterpart using the actual policy, never a test-only override.
+function policyCase(label, offline, connected) {
+  if (!METRICOOL_DISABLED) return test(label, connected);
+  test('offline safeguards for legacy scenario — ' + label, async t => {
+    const deny = t.mock.fn(() => { throw Error('Unexpected provider, staging, approval or ledger operation'); });
+    const client = new Proxy({}, { get: deny });
+    const copy = t.mock.method(fs,'copyFile',async()=>{});
+    for (const method of ['mkdir','rename']) t.mock.method(fs,method,async()=>{});
+    t.mock.method(fs,'rm',deny);
+    t.mock.method(globalThis,'fetch',deny);
+    syncBuiltinESMExports();
+    t.after(() => {
+      const hits = deny.mock.callCount();
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      assert.equal(hits,0);
+    });
+    const clip = candidate('a','twitch:100','thegrefg');
+    const state = baseState([clip]);
+    const media = fakeMedia();
+    const statuses = new Map([['pa-a','approved']]);
+    const opts = {
+      ...media, makeDir:async()=>null, env:ON, owner:'o', now:NOW, fetch:deny,
+      store:{read:async()=>JSON.stringify(state), transact:deny},
+      approvals:{statuses:async()=>new Map(statuses),markExecuted:deny,autoApprove:deny,insertAutoApproved:deny},
+      metricool:client, stager:client
+    };
+    const run = async overrides => {
+      const { report } = await runCloudPublisher({...opts,...overrides});
+      for (const field of ['scheduled','reconciled','observed','assetsRemoved','heldReleased']) assert.equal(report.counts[field],0,field);
+      return report;
+    };
+    await offline({clip,state,run,media,statuses,copy,deny,t});
+  });
+}
+
+function historyRow(clip,status='scheduled') {
+  return { id:'fixture',candidateId:clip.id,status,destination:DESTINATIONS[0],destinationKey:destinationKey(DESTINATIONS[0]),
+    scheduledAt:new Date(NOW-30*3600000).toISOString(),metricoolId:'legacy',mediaUrl:'https://example.invalid/old.mp4' };
+}
+
+async function frozenQueue({clip,state,run,media}, scenario) {
+  const hold={id:'q',candidateId:clip.id,sourceUrl:clip.sourceUrl,destination:DESTINATIONS[3],
+    destinationKey:destinationKey(DESTINATIONS[3]),status:'held_rights',caption:'old caption',mediaSha256:'a'.repeat(64)};
+  const prior={status:'held_owner_action',attempts:1,sourceUrl:clip.sourceUrl,mediaAsset:{id:7,url:'https://example.invalid/item'}};
+  const ledger=state.cloudPublish={version:1,clips:{[clip.id]:prior},posts:[],holds:{},heldQueue:[hold]};
+  const grant=state.sourceAuthorizations[clip.id];
+  switch(scenario) {
+    case 'revoked': grant.status='revoked';break;
+    case 'expired': grant.validUntil=new Date(NOW).toISOString();break;
+    case 'missing': delete state.sourceAuthorizations;break;
+    case 'destination': grant.destinations=[destinationKey(DESTINATIONS[0])];break;
+    case 'legacy': delete hold.sourceUrl;break;
+    case 'uncertain': ledger.posts.push(historyRow(clip,'verification_pending'));break;
+    case 'scheduled': ledger.posts.push(historyRow(clip));break;
+    case 'copied': ledger.posts.push({...historyRow(clip),confirmedMediaUrl:'https://example.invalid/copy'});break;
+    case 'replacement': clip.sourceUrl+='-replacement';grant.sourceUrl=clip.sourceUrl;break;
+    case 'restored': delete prior.mediaAsset;break;
+    case 'cross-account': ledger.posts.push({...historyRow(clip),destinationKey:'6431685:tiktok:streamersclips'});break;
+    case 'removal-failed': prior.reason='media_sweep_failed';break;
+    case 'conflict': prior.status='held_media_review';prior.renderSha256='b'.repeat(64);break;
+    case 'prohibited': clip.clipPolicy.status='prohibited';break;
+    default: assert.fail('unknown queue fixture');
+  }
+  const before=structuredClone(state);
+  const report=await run();
+  assert.deepEqual(state,before);
+  assert.equal(report.counts.rendered,0);
+  assert.equal(media.calls.download.length,0);
+  delete state.cloudPublish;
+  state.sourceAuthorizations=fixtureGrants([clip],NOW);
+}
+
+// Exercise only the finalization branch, with the real receipt implementation
+// and a virtual store. No environment loading, process exit, database or CLI.
+test('workflow finalizes only the matching attempt and scope, releases failed renders and ignores replays', async () => {
+  const worker=readFileSync(new URL('../script/clippers-streamer-cloud-worker.mjs',import.meta.url),'utf8');
+  const workflow=readFileSync(new URL('../.github/workflows/clippers-streamers-publish.yml',import.meta.url),'utf8');
+  assert.match(workflow,/RENDER_SCOPE: .*repository.private == true && 'private' \|\| 'preview'/);
+  assert.match(workflow,/PREVIEW_COMPLETED: .*private == false && steps.render_clips.outcome == 'success'/);
+  assert.match(workflow,/RENDER_CONFIRMED: .*render_clips.outcome == 'success' && steps.review_media.outcome == 'success' && steps.review_media.outputs.artifact-id != ''/);
+  assert.match(workflow,/if: always\(\) && !cancelled\(\) && steps.gate.outputs.run == 'true' && \(steps.render_clips.outcome == 'success' \|\| steps.render_clips.outcome == 'failure'\)/);
+  assert.doesNotMatch(workflow,/\.mjs --dry-run-output|PRIVATE_REVIEW/);
+  assert.match(workflow,/run: node --import tsx script\/clippers-streamer-cloud-worker.mjs --finish-renders/);
+  assert.match(workflow,/if .*workflow_dispatch.*then\s+node [^\n]+--track-renders --dry-run-output/);
+  assert.match(workflow,/else\s+node [^\n]+--track-renders --respect-interval --dry-run-output/);
+  const start=worker.indexOf('const tracking =',worker.indexOf('async function main()'));
+  const end=worker.indexOf('const pool =',start);
+  assert.ok(start>0 && end>start);
+  const branch=worker.slice(start,end);
+  for (const ephemeral of [true,false]) for (const success of [true,false]) {
+    const key=(ephemeral?'clippers-render-previews:v1:':'clippers-render-receipts:v1:')+'o';
+    let value;
+    const store={read:async()=>value,transact:async(k,fn)=>{assert.equal(k,key);value=await fn(value)}};
+    const receipts=renderReceipts({store,owner:'o',ephemeral,attempt:'fixture:42:1'});
+    const id='a'.repeat(64),reserved='b'.repeat(64);
+    await receipts.claim(id);await receipts.ready(id);await receipts.claim(reserved);
+    const finish=async attempt=>{
+      const output=[];
+      const env={GITHUB_REPOSITORY:'fixture',GITHUB_RUN_ID:'42',GITHUB_RUN_ATTEMPT:attempt,
+        RENDER_SCOPE:ephemeral?'preview':'private',PREVIEW_COMPLETED:String(ephemeral?success:!success),
+        RENDER_CONFIRMED:String(ephemeral?!success:success)};
+      await runInNewContext('(async()=>{'+branch+'})()',{
+        args:['--finish-renders'],process:{env},METRICOOL_DISABLED,store,owner:'o',renderReceipts,
+        console:{log:s=>output.push(JSON.parse(s).confirmed)}});
+      return output;
+    };
+    await assert.rejects(finish(''),/RENDER_CONTEXT_REQUIRED/);
+    assert.deepEqual(await finish('2'),[0]);
+    assert.equal((await receipts.known()).size,2);
+    assert.deepEqual(await finish('1'),[Number(success)]);
+    assert.deepEqual(await finish('1'),[0]);
+    assert.deepEqual([...(await receipts.known())],success?[id]:[]);
+  }
+});
+test('render pipeline in memory validates vertical output, audio, duration and bundled font copy', async t => {
+  const calls=[];
+  const copy=t.mock.method(fs,'copyFile',async()=>{});
+  t.mock.method(fs,'writeFile',async()=>{});
+  t.mock.method(fs,'readFile',async()=>Buffer.from('fixture'));
+  t.mock.method(fs,'stat',async()=>({size:7}));
+  syncBuiltinESMExports();
+  t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports();});
+  const runner=async(bin,args)=>{
+    calls.push([bin,args]);
+    return {stdout:JSON.stringify({format:{duration:5},streams:[
+      {codec_type:'video',width:1080,height:1920},{codec_type:'audio'}]})};
+  };
+  const result=await renderVerticalClip({sourceFile:'/virtual/input.mp4',workDir:'/virtual',
+    duration:90,hook:'test',credit:'@creator',runner,env:{}});
+  assert.equal(result.durationSec,5);
+  assert.match(result.sha256,/^[a-f0-9]{64}$/);
+  assert.equal(copy.mock.calls[0].arguments[0],BUNDLED_FONT);
+  assert.deepEqual(calls.map(([bin])=>bin),['ffprobe','ffmpeg','ffprobe']);
+});
+
+test('blocked approvals and missing rights spend no language or description requests', async () => {
+  for (const status of ['pending','rejected','approved']) {
+    const clip=candidate('a','twitch:100','thegrefg');
+    const state=baseState([clip]);
+    if (status==='approved') delete state.sourceAuthorizations;
+    let attempts=0;
+    const deny=()=>{attempts++;throw Error('unexpected work')};
+    await runCloudPublisher({env:{...ON,CLIPPERS_STREAMER_LANES_ENABLED:'true',
+      TWITCH_CLIENT_ID:'fixture',TWITCH_CLIENT_SECRET:'fixture'},store:{read:async()=>JSON.stringify(state),transact:deny},
+      now:NOW,owner:'o',approvals:approvals({'pa-a':status}),fetch:deny,makeDir:deny,download:deny,render:deny});
+    assert.equal(attempts,0,status);
+  }
+});
+
+test('manual preview rejects an approval withdrawn during download before rendering, and during render before copying',async t=>{
+  const copy=t.mock.method(fs,'copyFile',async()=>{});
+  t.mock.method(fs,'mkdir',async()=>{});
+  syncBuiltinESMExports();
+  t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports();});
+  for (const phase of ['download','render']) {
+    const clip=candidate('a','twitch:100','thegrefg');
+    const state=baseState([clip]);
+    const media=fakeMedia();
+    let status='approved';
+    const {report}=await runCloudPublisher({
+      env:ON,store:memoryStore(state),now:NOW,owner:'o',outputDir:'/virtual',makeDir:async()=>null,
+      approvals:{statuses:async()=>new Map([['pa-a',status]])},
+      download:async input=>{if(phase==='download')status='rejected';return media.download(input);},
+      render:async input=>{if(phase==='render')status='rejected';return media.render(input);}
+    });
+    assert.equal(media.calls.download.length,1);
+    assert.equal(media.calls.render.length,phase==='download'?0:1,phase);
+    assert.equal(copy.mock.callCount(),0);
+    assert.equal(report.counts.rendered,0);
+    assert.equal(report.counts.scheduled,0);
+  }
+});
+
 import { fixtureGrants } from './helpers/clippers-source-authorization-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,7 +250,7 @@ function fakeMedia() {
 
 test('config: off by default, kill switch, allowlisted destinations only, slots inside 11:00-21:00', () => {
   const c = cloudPublishConfig({});
-  assert.equal(c.enabled, false); assert.equal(c.dailyCap, 5); assert.deepEqual(c.missing, ['METRICOOL_USER_TOKEN', 'METRICOOL_USER_ID']);
+  assert.equal(c.enabled, false); assert.equal(c.dailyCap, 5); assert.deepEqual(c.missing, METRICOOL_DISABLED ? [] : ['METRICOOL_USER_TOKEN', 'METRICOOL_USER_ID']);
   assert.deepEqual(c.destinations.map(destinationKey), ['6431685:tiktok:streamersus', '6431687:tiktok:streamersclipusa', '6591612:tiktok:news305miami'], 'TikTok only by default');
   assert.equal(cloudPublishConfig({ CLIPPERS_STREAMER_CLOUD_DESTINATIONS: '6591612:facebook:1193011863901514' }).destinations[0].network, 'facebook');
   assert.ok(!c.destinations.some(d => d.brandId === 6595747), 'NY brand stays held until a destination is connected');
@@ -170,7 +353,16 @@ test('disabled or kill switch: nothing is read, downloaded or sent', async () =>
   }
 });
 
-test('approved clip (lanes off): policy-gated, rendered once, ONE account only as a draft (never fan-out), asset removed, approval marked', async () => {
+policyCase('approved clip (lanes off): policy-gated, rendered once, ONE account only as a draft (never fan-out), asset removed, approval marked', async ({state,media,run,statuses})=>{
+  state.candidates.push(candidate('b','twitch:200','rubius'),candidate('p','twitch:100','thegrefg'));
+  state.sourceAuthorizations=fixtureGrants(state.candidates,NOW);
+  statuses.set('pa-a','executed');statuses.set('pa-b','approved');statuses.set('pa-p','pending');
+  const report=await run();
+  assert.equal(report.status,'completed');
+  assert.deepEqual(media.calls.download,['twitch-clip:a']);
+  assert.equal(report.counts.rendered,1);
+  assert.ok(media.calls.render[0].credit.includes('@thegrefg'));
+}, async () => {
   const state = baseState([candidate('a', 'twitch:100', 'thegrefg'), candidate('b', 'twitch:200', 'rubius', { score: 9 }), candidate('p', 'twitch:100', 'thegrefg', { score: 1, approval: { status: 'pending', pendingActionId: 'pa-p' } })]);
   const store = memoryStore(state), m = fakeMetricool(), stager = fakeStager(), media = fakeMedia(), appr = approvals({ 'pa-a': 'executed', 'pa-b': 'approved', 'pa-p': 'pending' });
   const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: appr, metricool: m, stager, fetch: okFetch, ...media, clock: () => NOW });
@@ -193,7 +385,9 @@ test('approved clip (lanes off): policy-gated, rendered once, ONE account only a
   assert.equal(m.calls.schedule.length, 1); assert.equal(again.report.counts.scheduled, 0);
 });
 
-test('uncertain Metricool write is never resent: reconciled read-only, then the asset is removed', async () => {
+policyCase('uncertain Metricool write is never resent: reconciled read-only, then the asset is removed', async ctx => {
+  for (const scenario of ['uncertain']) await frozenQueue(ctx,scenario);
+}, async () => {
   const store = memoryStore(baseState([candidate('a', 'twitch:100', 'thegrefg')]));
   const m = fakeMetricool({ scheduleResult: () => new Error('metricool_request_outcome_uncertain') }), stager = fakeStager(), media = fakeMedia();
   const env = { ...ON, CLIPPERS_STREAMER_CLOUD_DESTINATIONS: '6431687:tiktok:streamersclipusa' };
@@ -206,7 +400,16 @@ test('uncertain Metricool write is never resent: reconciled read-only, then the 
   assert.deepEqual(stager.removed, [1]);
 });
 
-test('takedown recorded while rendering blocks the write (fresh gate inside the owner lock)', async () => {
+policyCase('takedown recorded while rendering blocks the write (fresh gate inside the owner lock)', async ({clip,state,media,run,copy}) => {
+  const report=await run({outputDir:'/virtual',render:async args=>{
+    state.takedowns=[{creatorKey:'twitch:100',reason:'DMCA',receivedAt:new Date(NOW).toISOString()}];
+    return media.render(args);
+  }});
+  assert.equal(media.calls.render.length,1);
+  assert.equal(report.counts.rendered,0);
+  assert.equal(copy.mock.callCount(),0);
+  assert.ok(report.heldReasons.includes('render_approval_or_source_changed'));
+}, async () => {
   const store = memoryStore(baseState([candidate('a', 'twitch:100', 'thegrefg')]));
   const m = fakeMetricool(), stager = fakeStager(), media = fakeMedia();
   const render = async (input) => {
@@ -222,7 +425,16 @@ test('takedown recorded while rendering blocks the write (fresh gate inside the 
   assert.equal(store.state.cloudPublish.clips['twitch-clip:a'].reason, 'takedown');
 });
 
-test('preflight slot conflict moves to the next slot; destination hold defers without writing', async () => {
+policyCase('preflight slot conflict moves to the next slot; destination hold defers without writing', async ({run,state,clip})=>{
+  const d=DESTINATIONS[0],key=destinationKey(d),config=cloudPublishConfig(ON);
+  const posts=['16:00','18:30','21:00','23:30','02:00'].slice(0,1).map((h,i)=>({
+    destinationKey:key, scheduledAt:'2026-11-'+(i===4?'20':'19')+'T'+h+':00.000Z',status:'scheduled'}));
+  assert.equal(nextSlot({now:NOW,config,destination:d,posts}), '2026-11-19T18:30:00.000Z');
+  state.cloudPublish={version:1,posts,clips:{},holds:{},heldQueue:[]};
+  const before=structuredClone(state);
+  await run();
+  assert.deepEqual(state,before);
+}, async () => {
   const store = memoryStore(baseState([candidate('a', 'twitch:100', 'thegrefg')]));
   let first = true;
   const m = fakeMetricool({ preflight: async (d) => {
@@ -238,7 +450,16 @@ test('preflight slot conflict moves to the next slot; destination hold defers wi
   assert.ok(fbFirst.report.heldReasons.some(r => r.startsWith('destination_held:6591612:destination_publish_permission_missing')));
 });
 
-test('Metricool daily cap (drafts from another pipeline) skips the day; no free slot is reported, never a silent drop', async () => {
+policyCase('Metricool daily cap (drafts from another pipeline) skips the day; no free slot is reported, never a silent drop', async ({run,state,clip})=>{
+  const d=DESTINATIONS[0],key=destinationKey(d),config=cloudPublishConfig(ON);
+  const posts=['16:00','18:30','21:00','23:30','02:00'].slice(0,5).map((h,i)=>({
+    destinationKey:key, scheduledAt:'2026-11-'+(i===4?'20':'19')+'T'+h+':00.000Z',status:'scheduled'}));
+  assert.equal(nextSlot({now:NOW,config,destination:d,posts}), '2026-11-20T16:00:00.000Z');
+  state.cloudPublish={version:1,posts,clips:{},holds:{},heldQueue:[]};
+  const before=structuredClone(state);
+  await run();
+  assert.deepEqual(state,before);
+}, async () => {
   const capErr = () => Object.assign(new Error('metricool_slot_duplicate_or_daily_cap'), { detail: 'daily_cap', dayRows: 10, dayLimit: 5 });
   const today = new Date(NOW).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const dayOf = iso => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
@@ -261,7 +482,9 @@ test('Metricool daily cap (drafts from another pipeline) skips the day; no free 
   assert.equal(store.state.cloudPublish.clips['twitch-clip:a'].reason, reason);
 });
 
-test('Metricool preflight detail: content match beats daily cap; hour clash and full day are distinct', async () => {
+policyCase('Metricool preflight detail: content match beats daily cap; hour clash and full day are distinct', async ({deny})=>{
+  assert.throws(()=>createPortfolioMetricool({token:'fixture',userId:12,fetcher:deny}),/METRICOOL_DISABLED/);
+}, async () => {
   const target = DESTINATIONS.find(d => d.network === 'tiktok');
   const at = '2026-11-19T21:00:00.000Z'; // 16:00 ET
   const row = (hour, text, media) => ({ id: `r${hour}${text}`, text, media: [media], draft: true,
@@ -284,7 +507,15 @@ test('Metricool preflight detail: content match beats daily cap; hour clash and 
   assert.equal(await run([row(11, 'other', 'https://x/o.mp4')]), null);
 });
 
-test('worker: duplicate content stops without retry; destination hold labels the clip; already_attempted is not a silent drop', async () => {
+policyCase('worker: duplicate content stops without retry; destination hold labels the clip; already_attempted is not a silent drop', async ({clip,state,media,run})=>{
+  for(const status of ['published','held_owner_action','held_media_review']){
+    state.cloudPublish={version:1,posts:[historyRow(clip)],holds:{},heldQueue:[],clips:{[clip.id]:{status}}};
+    const before=structuredClone(state);
+    await run();
+    assert.deepEqual(state,before);
+  }
+  assert.equal(media.calls.download.length,0);
+}, async () => {
   const dupErr = () => Object.assign(new Error('metricool_slot_duplicate_or_daily_cap'), { detail: 'slot_duplicate_content' });
   const store = memoryStore(baseState([candidate('a', 'twitch:100', 'thegrefg')]));
   const m = fakeMetricool({ preflight: async () => { throw dupErr(); } });
@@ -321,7 +552,16 @@ test('worker: duplicate content stops without retry; destination hold labels the
   assert.equal(r3.report.counts.deferred, 0); assert.equal(r3.report.counts.blocked, 0);
 });
 
-test('missing Metricool secrets hold publishing; dry run renders without Metricool', async () => {
+policyCase('missing Metricool secrets hold publishing; dry run renders without Metricool', async ({run,copy})=>{
+  for(const dry of ['false','true']){
+    const report=await run({env:{CLIPPERS_STREAMER_CLOUD_RENDER_ENABLED:'true',CLIPPERS_STREAMER_LANES_ENABLED:'false',
+      CLIPPERS_STREAMER_CLOUD_DRY_RUN:dry},outputDir:'/virtual'});
+    assert.equal(report.counts.rendered,1);
+    assert.equal(report.dryRun,true);
+  }
+  assert.equal(copy.mock.callCount(),2);
+  assert.equal(copy.mock.calls[0].arguments[1],'/virtual/twitch-clip_a.mp4');
+}, async () => {
   const store = memoryStore(baseState([candidate('a', 'twitch:100', 'thegrefg')])), media = fakeMedia();
   const held = await runCloudPublisher({ env: { CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED: 'true', CLIPPERS_STREAMER_LANES_ENABLED: 'false' }, now: NOW, owner: 'o', store, approvals: approvals({ 'pa-a': 'approved' }), metricool: null, stager: null, fetch: okFetch, ...media });
   assert.equal(held.report.status, 'held_missing_secrets'); assert.equal(media.calls.download.length, 0);
@@ -339,7 +579,14 @@ test('missing Metricool secrets hold publishing; dry run renders without Metrico
   await rm(dir, { recursive: true, force: true });
 });
 
-test('learning loop: reads Metricool analytics 24-48 h after the slot and stores the observation', async () => {
+policyCase('learning loop: reads Metricool analytics 24-48 h after the slot and stores the observation', async ({clip,state,run})=>{
+  const post={...historyRow(clip),scheduledAt:new Date(NOW-30*3600000).toISOString()};
+  state.cloudPublish={version:1,clips:{},posts:[post],holds:{},heldQueue:[]};
+  const before=structuredClone(state);
+  await run();
+  assert.deepEqual(state,before);
+  assert.equal(computeLearning([post],{now:NOW}).samples,0);
+}, async () => {
   const item = postItem({ candidate: candidate('a', 'twitch:100', 'thegrefg'), destination: DESTINATIONS[0], scheduledAt: new Date(NOW - 30 * 3600_000).toISOString(), caption: 'c', mediaUrl: 'u', mediaSha256: 'a'.repeat(64), hookVariant: 'title' });
   const store = memoryStore(baseState([], { cloudPublish: { version: 1, clips: {}, posts: [{ ...item, status: 'scheduled', metricoolId: 'mc-1' }], learning: null, lastRun: null } }));
   const m = fakeMetricool();
@@ -350,7 +597,14 @@ test('learning loop: reads Metricool analytics 24-48 h after the slot and stores
   assert.equal(store.state.cloudPublish.learning.samples, 1);
 });
 
-test('learning loop: a post missed in 24-48 h is still observed late for office metrics (not ranked); misses report a reason', async () => {
+policyCase('learning loop: a post missed in 24-48 h is still observed late for office metrics (not ranked); misses report a reason', async ({clip,state,run})=>{
+  const post={...historyRow(clip),scheduledAt:new Date(NOW-60*3600000).toISOString()};
+  state.cloudPublish={version:1,clips:{},posts:[post],holds:{},heldQueue:[]};
+  const before=structuredClone(state);
+  await run();
+  assert.deepEqual(state,before);
+  assert.equal(computeLearning([post],{now:NOW}).samples,0);
+}, async () => {
   const mk = (id, h) => ({ ...postItem({ candidate: candidate(id, 'twitch:100', 'thegrefg'), destination: DESTINATIONS[0], scheduledAt: new Date(NOW - h * 3600_000).toISOString(), caption: 'c', mediaUrl: 'u', mediaSha256: 'a'.repeat(64), hookVariant: 'title' }), status: 'scheduled', metricoolId: `mc-${id}` });
   const store = memoryStore(baseState([], { cloudPublish: { version: 1, clips: {}, posts: [mk('late', 80), mk('gone', 200)], learning: null, lastRun: null } }));
   const m = fakeMetricool();
@@ -364,7 +618,9 @@ test('learning loop: a post missed in 24-48 h is still observed late for office 
   assert.equal(r2.report.counts.observationMiss_public_url_missing, 1);
 });
 
-test('GitHub release stager: creates the staging release once, uploads, deletes', async () => {
+policyCase('GitHub release stager: creates the staging release once, uploads, deletes', async ({deny})=>{
+  for(const token of ['fixture',''])assert.throws(()=>createGithubReleaseStager({token,repo:'o/r',fetch:deny}),/METRICOOL_DISABLED/);
+}, async () => {
   const calls = [];
   const fetch = async (url, init = {}) => {
     calls.push([init.method ?? 'GET', String(url)]);
@@ -398,7 +654,15 @@ test('real ffmpeg render: 1080x1920, audio, <= 60 s, bundled font', { skip: !has
 });
 
 
-test('B1: staging asset kept while Metricool references it; removed once a Metricool copy or the slot +2 h', async () => {
+policyCase('B1: staging asset kept while Metricool references it; removed once a Metricool copy or the slot +2 h', async ctx=>{
+  const post=historyRow(ctx.clip);post.scheduledAt=new Date(NOW).toISOString();
+  const removable=hours=>stagedAssetRemovable({posts:[post]},ctx.clip.id,post.mediaUrl,NOW+hours*3600000);
+  assert.equal(removable(1),false);assert.equal(removable(2),true);
+  post.confirmedMediaUrl='https://example.invalid/copy';
+  assert.equal(removable(1),true);
+  post.status='pending_write';assert.equal(removable(99),false);
+  await frozenQueue(ctx,'scheduled');
+}, async () => {
   const store = memoryStore(baseState([candidate('a', 'twitch:100', 'thegrefg')]));
   const stager = fakeStager();
   const m = fakeMetricool({ scheduleResult: item => ({ id: `mc-${item.id}`, mediaUrl: item.mediaUrl }) }); // scheduler still points at the GitHub URL
@@ -435,7 +699,8 @@ test('live re-check unavailable with keys configured: clip deferred, never downl
   const fetch = async () => { throw new Error('network down'); };
   const { report } = await runCloudPublisher({ env: { ...ON, TWITCH_CLIENT_ID: 'cid', TWITCH_CLIENT_SECRET: 's' }, now: NOW, owner: 'o', store, approvals: approvals({ 'pa-a': 'approved' }), metricool: m, stager: fakeStager(), fetch, ...media });
   assert.equal(media.calls.download.length, 0); assert.equal(report.counts.deferred, 1);
-  assert.match(store.state.cloudPublish.clips['twitch-clip:a'].reason, /^live_check_unavailable/);
+  if (METRICOOL_DISABLED) assert.equal(store.state.cloudPublish,undefined);
+  else assert.match(store.state.cloudPublish.clips['twitch-clip:a'].reason, /^live_check_unavailable/);
 });
 
 test('run deadline: no new clip once the run is past the deadline', async () => {
@@ -462,7 +727,7 @@ test('N1: legacy-key rows (6431685:tiktok:streamersclips) count toward the cap a
   const m = fakeMetricool();
   await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: approvals({ 'pa-a': 'approved' }), metricool: m, stager: fakeStager(), fetch: okFetch, ...fakeMedia(), clock: () => NOW });
   assert.ok(!m.calls.schedule.some(i => i.destinationKey === '6431685:tiktok:streamersus'), 'not planned again for the renamed destination');
-  assert.equal(m.calls.schedule.length, 1);
+  assert.equal(m.calls.schedule.length, METRICOOL_DISABLED ? 0 : 1);
 });
 
 test('N2: canonical key/account helpers never loosen identity', () => {
@@ -483,7 +748,8 @@ test('deadline is re-checked after download, before render', async () => {
   const download = async (input) => { t += 21 * 60_000; return media.download(input); };
   const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: approvals({ 'pa-a': 'approved' }), metricool: fakeMetricool(), stager: fakeStager(), fetch: okFetch, ...media, download, clock: () => t });
   assert.equal(media.calls.render.length, 0); assert.ok(report.heldReasons.includes('run_deadline_reached'));
-  assert.equal(store.state.cloudPublish.clips['twitch-clip:a'].status, 'deferred');
+  if (METRICOOL_DISABLED) assert.equal(store.state.cloudPublish,undefined);
+  else assert.equal(store.state.cloudPublish.clips['twitch-clip:a'].status, 'deferred');
 });
 
 test('yt-dlp failures carry public-log-safe diagnostics (platform, step, exit code, scrubbed stderr)', async () => {
@@ -558,7 +824,13 @@ test('optional YT_DLP_PROXY: only YouTube downloads use it, invalid values are i
 });
 
 
-test('rights: legacy auto-approved candidate is held before any download and resumes after a verified grant', async () => {
+policyCase('rights: legacy auto-approved candidate is held before any download and resumes after a verified grant', async ({state,clip,run,media})=>{
+  delete state.sourceAuthorizations;
+  assert.ok((await run()).heldReasons.includes('rights_authorization_missing'));
+  assert.equal(media.calls.download.length,0);
+  state.sourceAuthorizations=fixtureGrants([clip],NOW);
+  assert.equal((await run()).counts.rendered,1);
+}, async () => {
   const c = candidate('rights', 'twitch:100', 'thegrefg');
   const state = baseState([c]); delete state.sourceAuthorizations;
   const store = memoryStore(state), m = fakeMetricool(), stager = fakeStager(), media = fakeMedia();
@@ -572,7 +844,19 @@ test('rights: legacy auto-approved candidate is held before any download and res
   assert.equal(m.calls.schedule.length, 1);
 });
 
-test('rights: a grant revoked during download stops render; revocation during preflight stops the actual write', async () => {
+policyCase('rights: a grant revoked during download stops render; revocation during preflight stops the actual write', async ({clip,state,run,media})=>{
+  for (const replace of [false,true]) {
+    state.sourceAuthorizations=fixtureGrants([clip],NOW);
+    const report=await run({download:async args=>{
+      const source=await media.download(args);
+      if(replace){clip.sourceUrl+='-replacement';state.sourceAuthorizations[clip.id].sourceUrl=clip.sourceUrl;}
+      else state.sourceAuthorizations[clip.id].status='revoked';
+      return source;
+    }});
+    assert.ok(report.heldReasons.includes(replace?'rights_source_mismatch':'rights_authorization_inactive'));
+  }
+  assert.equal(media.calls.render.length,0);
+}, async () => {
   for (const phase of ['download', 'preflight', 'replace_source_download']) {
     const c = candidate(phase, 'twitch:100', 'thegrefg'), store = memoryStore(baseState([c]));
     const revoke = () => { const s = store.state; s.sourceAuthorizations[c.id].status = 'revoked'; store.data.set(STREAMER_STATE_NAMESPACE('o'), JSON.stringify(s)); };
@@ -588,7 +872,9 @@ test('rights: a grant revoked during download stops render; revocation during pr
 });
 
 
-test('rights: held release revalidates the exact source, destination and publication window, retaining a retryable queue', async () => {
+policyCase('rights: held release revalidates the exact source, destination and publication window, retaining a retryable queue', async ctx => {
+  for (const scenario of ['missing', 'destination', 'expired', 'revoked', 'legacy', 'replacement', 'prohibited']) await frozenQueue(ctx,scenario);
+}, async () => {
   for (const mutation of ['missing', 'destination', 'window', 'revoke_in_preflight', 'expire_in_preflight', 'replace_source_in_preflight', 'legacy_source_missing', 'prohibit_in_preflight']) {
     const c = candidate(`held-${mutation}`, 'twitch:100', 'thegrefg');
     const state = baseState([c]);
@@ -617,7 +903,16 @@ test('rights: held release revalidates the exact source, destination and publica
 });
 
 
-test('rights: changing the candidate source and granting its replacement during preflight cannot authorize the old render', async () => {
+policyCase('rights: changing the candidate source and granting its replacement during preflight cannot authorize the old render', async ({clip,state,media,run,copy}) => {
+  const report=await run({outputDir:'/virtual',render:async args=>{
+    clip.sourceUrl+='-replacement';state.sourceAuthorizations=fixtureGrants([clip],NOW);
+    return media.render(args);
+  }});
+  assert.equal(media.calls.render.length,1);
+  assert.equal(report.counts.rendered,0);
+  assert.equal(copy.mock.callCount(),0);
+  assert.ok(report.heldReasons.includes('render_approval_or_source_changed'));
+}, async () => {
   const c = candidate('source-replaced', 'twitch:100', 'thegrefg'), store = memoryStore(baseState([c]));
   const m = fakeMetricool({ preflight: async () => { const s = store.state; s.candidates[0].sourceUrl += '-replacement'; s.sourceAuthorizations[c.id].sourceUrl = s.candidates[0].sourceUrl; store.data.set(STREAMER_STATE_NAMESPACE('o'), JSON.stringify(s)); } });
   const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: approvals({ 'pa-source-replaced': 'approved' }), metricool: m, stager: fakeStager(), fetch: okFetch, ...fakeMedia() });
@@ -625,7 +920,20 @@ test('rights: changing the candidate source and granting its replacement during 
 });
 
 
-test('rights: repeated post-render permission holds do not consume the failure budget; a later grant resumes', async () => {
+policyCase('rights: repeated post-render permission holds do not consume the failure budget; a later grant resumes', async ({clip,state,run,media,copy})=>{
+  for(let i=0;i<4;i++){
+    state.sourceAuthorizations=fixtureGrants([clip],NOW);
+    const report=await run({outputDir:'/virtual',render:async args=>{
+      state.sourceAuthorizations[clip.id].status='revoked';
+      return media.render(args);
+    }});
+    assert.equal(report.counts.rendered,0);
+  }
+  assert.equal(copy.mock.callCount(),0);
+  state.sourceAuthorizations=fixtureGrants([clip],NOW);
+  assert.equal((await run({outputDir:'/virtual'})).counts.rendered,1);
+  assert.equal(copy.mock.callCount(),1);
+}, async () => {
   const c = candidate('retry-rights', 'twitch:100', 'thegrefg'), store = memoryStore(baseState([c]));
   let revoke = true;
   const m = fakeMetricool({ preflight: async () => { if (revoke) { const s = store.state; s.sourceAuthorizations[c.id].status = 'revoked'; store.data.set(STREAMER_STATE_NAMESPACE('o'), JSON.stringify(s)); } } });
@@ -640,7 +948,16 @@ test('rights: repeated post-render permission holds do not consume the failure b
 });
 
 
-test('publish policy: a fresh candidate prohibition after preflight blocks the original rendered source', async () => {
+policyCase('publish policy: a fresh candidate prohibition after preflight blocks the original rendered source', async ({clip,state,media,run,copy}) => {
+  const report=await run({outputDir:'/virtual',render:async args=>{
+    clip.clipPolicy.status='prohibited';
+    return media.render(args);
+  }});
+  assert.equal(media.calls.render.length,1);
+  assert.equal(report.counts.rendered,0);
+  assert.equal(copy.mock.callCount(),0);
+  assert.ok(report.heldReasons.includes('render_approval_or_source_changed'));
+}, async () => {
   const c = candidate('new-prohibition', 'twitch:100', 'thegrefg'), store = memoryStore(baseState([c]));
   const m = fakeMetricool({ preflight: async () => { const s = store.state; s.candidates[0].clipPolicy = { status: 'prohibited' }; store.data.set(STREAMER_STATE_NAMESPACE('o'), JSON.stringify(s)); } });
   const { report } = await runCloudPublisher({ env: ON, now: NOW, owner: 'o', store, approvals: approvals({ 'pa-new-prohibition': 'approved' }), metricool: m, stager: fakeStager(), fetch: okFetch, ...fakeMedia() });
@@ -648,7 +965,14 @@ test('publish policy: a fresh candidate prohibition after preflight blocks the o
 });
 
 
-test('rights: destination or public staging denial never uploads a public asset', async () => {
+policyCase('rights: destination or public staging denial never uploads a public asset', async ({clip,state,run,media})=>{
+  const grant=state.sourceAuthorizations[clip.id];
+  grant.destinations=['6431687:tiktok:streamersclipusa'];
+  assert.equal(sourceRightsGate(state,clip,{now:NOW,destinationKey:destinationKey(DESTINATIONS[0])}),'rights_destination_mismatch');
+  grant.scope.publicMediaStaging=false;
+  assert.ok((await run()).heldReasons.includes('rights_scope_incomplete'));
+  assert.equal(media.calls.download.length,0);
+}, async () => {
   for (const denial of ['destination', 'staging']) {
     const c = candidate(`deny-${denial}`, 'twitch:100', 'thegrefg'), state = baseState([c]);
     if (denial === 'destination') state.sourceAuthorizations[c.id].destinations = ['6431687:tiktok:streamersclipusa'];
@@ -661,7 +985,9 @@ test('rights: destination or public staging denial never uploads a public asset'
   }
 });
 
-test('rights: revoked/expired legacy held staging is removed while Facebook remains held, but uncertain writes protect it', async () => {
+policyCase('rights: revoked/expired legacy held staging is removed while Facebook remains held, but uncertain writes protect it', async ctx => {
+  for (const scenario of ['revoked', 'expired', 'legacy', 'uncertain', 'scheduled', 'copied']) await frozenQueue(ctx,scenario);
+}, async () => {
   for (const scenario of ['revoked', 'expired', 'legacy_source', 'uncertain', 'scheduled_reference', 'scheduled_copied']) {
     const c = candidate(`public-${scenario}`, 'twitch:100', 'thegrefg'), state = baseState([c]);
     const d = DESTINATIONS.find(d => d.network === 'facebook'), key = destinationKey(d), url = 'https://github.com/o/r/releases/download/t/public-held.mp4';
@@ -682,7 +1008,9 @@ test('rights: revoked/expired legacy held staging is removed while Facebook rema
   }
 });
 
-test('rights: restored permission re-renders removed held media with a fresh queue binding', async () => {
+policyCase('rights: restored permission re-renders removed held media with a fresh queue binding', async ctx => {
+  for (const scenario of ['revoked', 'restored']) await frozenQueue(ctx,scenario);
+}, async () => {
   const c = candidate('restore-public', 'twitch:100', 'thegrefg'), state = baseState([c]);
   const d = DESTINATIONS.find(d => d.network === 'facebook'), key = destinationKey(d);
   state.sourceAuthorizations[c.id].status = 'revoked';
@@ -709,7 +1037,9 @@ test('rights: restored permission re-renders removed held media with a fresh que
 });
 
 
-test('rights: fresh rendering to another account retires the stale rights-held queue instead of reviving its old caption/hash', async () => {
+policyCase('rights: fresh rendering to another account retires the stale rights-held queue instead of reviving its old caption/hash', async ctx => {
+  for (const scenario of ['restored', 'cross-account']) await frozenQueue(ctx,scenario);
+}, async () => {
   const c = candidate('new-target', 'twitch:100', 'thegrefg'), state = baseState([c]);
   const fb = DESTINATIONS.find(d => d.network === 'facebook'), fbKey = destinationKey(fb);
   const tt = DESTINATIONS.find(d => d.brandId === 6431685), ttKey = destinationKey(tt);
@@ -725,7 +1055,9 @@ test('rights: fresh rendering to another account retires the stale rights-held q
   await runCloudPublisher(args); assert.equal(m.calls.schedule.length, 1, 'no stale second-account write');
 });
 
-test('held source: an existing delivery to another destination requires reconciliation, while legacy destination aliases remain permissioned', async () => {
+policyCase('held source: an existing delivery to another destination requires reconciliation, while legacy destination aliases remain permissioned', async ctx => {
+  for (const scenario of ['cross-account', 'legacy']) await frozenQueue(ctx,scenario);
+}, async () => {
   for (const scenario of ['other_delivery', 'legacy_key']) {
     const c = candidate(`queue-${scenario}`, 'twitch:100', 'thegrefg'), state = baseState([c]);
     const fb = DESTINATIONS.find(d => d.network === 'facebook'), tt = DESTINATIONS.find(d => d.brandId === 6431685);
@@ -744,7 +1076,9 @@ test('held source: an existing delivery to another destination requires reconcil
 });
 
 
-test('rights: failed public-asset removal followed by restoration reuses the verified binding without re-rendering', async () => {
+policyCase('rights: failed public-asset removal followed by restoration reuses the verified binding without re-rendering', async ctx => {
+  for (const scenario of ['removal-failed', 'restored']) await frozenQueue(ctx,scenario);
+}, async () => {
   const c = candidate('remove-error', 'twitch:100', 'thegrefg'), state = baseState([c]);
   const d = DESTINATIONS.find(d => d.network === 'facebook'), key = destinationKey(d);
   state.cloudPublish = { version: 1, posts: [], clips: {}, holds: { [key]: { status: 'held_owner_action' } }, heldQueue: [] };
@@ -767,7 +1101,9 @@ test('rights: failed public-asset removal followed by restoration reuses the ver
 });
 
 
-test('held media review: conflicting binding metadata survives later passes after its public asset was removed', async () => {
+policyCase('held media review: conflicting binding metadata survives later passes after its public asset was removed', async ctx => {
+  for (const scenario of ['conflict', 'restored']) await frozenQueue(ctx,scenario);
+}, async () => {
   const c = candidate('binding-review', 'twitch:100', 'thegrefg'), state = baseState([c]);
   const d = DESTINATIONS.find(d => d.network === 'facebook'), key = destinationKey(d);
   state.cloudPublish = { version: 1, posts: [], holds: {},
@@ -797,7 +1133,18 @@ test('held media review cannot be cleared or bypassed by another matching queue 
 });
 
 
-test('account quota: five TikTok and five Facebook slots are separate even inside one Metricool brand', async () => {
+policyCase('account quota: five TikTok and five Facebook slots are separate even inside one Metricool brand', async ({deny})=>{
+  const first=DESTINATIONS.find(d=>d.brandId===6591612&&d.network==='tiktok');
+  const second=DESTINATIONS.find(d=>d.brandId===6591612&&d.network==='facebook');
+  for(const [d,other] of [[first,second],[second,first]]){
+    const posts=['16:00','18:30','21:00','23:30','02:00'].map((h,i)=>({destinationKey:destinationKey(d),
+      scheduledAt:'2026-11-'+(i===4?'20':'19')+'T'+h+':00.000Z',status:'scheduled'}));
+    const config=cloudPublishConfig(ON);
+    assert.equal(nextSlot({now:NOW,config,destination:d,posts}),'2026-11-20T16:00:00.000Z');
+    assert.equal(nextSlot({now:NOW,config,destination:other,posts}),'2026-11-19T16:00:00.000Z');
+  }
+  assert.throws(()=>createPortfolioMetricool({token:'fixture',userId:12,fetcher:deny}),/METRICOOL_DISABLED/);
+}, async () => {
   const tt = DESTINATIONS.find(d => d.brandId === 6591612 && d.network === 'tiktok');
   const fb = DESTINATIONS.find(d => d.brandId === 6591612 && d.network === 'facebook');
   let rows = [];
@@ -843,7 +1190,17 @@ test('raw housekeeping preserves derivative/unknown reservations and never recon
  assert.ok(store.state.cloudPublish.posts.some(p=>p.id==='reviewed-unknown'));assert.equal(metricool.calls.confirm.some(p=>p.id==='reviewed-unknown'),false);assert.equal(store.state.cloudPublish.reviewedDerivativeClaims.length,1);
 });
 
-test('auto-approve on: a candidate with no approval request is judged by the same policy, gets one audited approved row; off: unchanged', async () => {
+policyCase('auto-approve on: a candidate with no approval request is judged by the same policy, gets one audited approved row; off: unchanged', async ({state,run,media})=>{
+  state.candidates.push(candidate('x','twitch:200','rubius'));
+  for(const clip of state.candidates)clip.approval={status:'not_requested',pendingActionId:null};
+  for(const flag of ['false','true']){
+    const report=await run({env:{...ON,CLIPPERS_AUTO_APPROVE_ENABLED:flag}});
+    assert.equal(report.autoApproval.enabled,false);
+    assert.equal(report.autoApproval.approved,0);
+    assert.equal(report.funnel.dropped.approval_not_requested,2);
+  }
+  assert.equal(media.calls.download.length,0);
+}, async () => {
   const mk = () => baseState([candidate('n', 'twitch:100', 'thegrefg', { approval: { status: 'not_requested', pendingActionId: null } }),
     candidate('x', 'twitch:200', 'rubius', { score: 9, approval: { status: 'not_requested', pendingActionId: null } })]);
   const withInsert = () => { const a = approvals({}); a.inserted = []; a.insertAutoApproved = async (o, c, rule) => { a.inserted.push({ id: c.id, rule }); return `pa-auto-${a.inserted.length}`; }; a.autoApprove = async () => true; return a; };

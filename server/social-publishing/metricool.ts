@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../../shared/metricool-offline.mjs";
 // Metricool adapter for social PUBLISHING (server side). The Metricool-specific scheduling flows
 // (Black Room multi-network MCP scheduling, local-news scheduler writes, social-hub calendar read)
 // are reachable from call sites ONLY through this adapter via ./provider.ts.
@@ -19,6 +20,7 @@ export type MetricoolLegacy = typeof metricoolLegacy;
 
 const clean = (v: unknown) => (v === undefined || v === null ? "" : String(v).trim());
 function creds(ctx: PublishingContext) {
+  assertMetricoolEnabled();
   const env = ctx.env || process.env;
   const token = clean(env.METRICOOL_USER_TOKEN), userId = clean(env.METRICOOL_USER_ID);
   if (token.length < 12 || !/^\d+$/.test(userId)) throw new Error("metricool_credentials_unavailable");

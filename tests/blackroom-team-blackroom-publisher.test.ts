@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -68,26 +69,33 @@ async function addAndApprove(agent: ReturnType<typeof createBlackRoomPublisherAg
   return id;
 }
 
-test("blocked: without Metricool credentials the status says exactly what is missing", async () => {
+test(METRICOOL_DISABLED ? "blocked status never asks for credentials" : "blocked: without Metricool credentials the status says exactly what is missing", async () => {
   await withDir(async (dir) => {
     const { fn, calls } = recordingFetch();
     const status = await defaultAgent.getStatus(ctxFor(dir, {}, fn));
     assert.ok(parseBlackRoomTeamStatus(status));
     assert.equal(status.state, "blocked");
-    assert.ok(status.needs.some((need) => need.includes("METRICOOL_USER_TOKEN")));
-    assert.ok(status.needs.some((need) => need.includes("METRICOOL_USER_ID")));
-    assert.ok(status.needs.some((need) => need.includes("BLACKROOM_META_ACCESS_TOKEN")));
+    if (METRICOOL_DISABLED) {
+      assert.equal(status.label, "Metricool desactivado");
+      assert.deepEqual(status.needs, []);
+    } else {
+      assert.ok(status.needs.some((need) => need.includes("METRICOOL_USER_TOKEN")));
+      assert.ok(status.needs.some((need) => need.includes("METRICOOL_USER_ID")));
+      assert.ok(status.needs.some((need) => need.includes("BLACKROOM_META_ACCESS_TOKEN")));
+    }
     assert.equal(status.lastRunAt, null);
     assert.equal(calls.length, 0);
   });
 });
 
-test("available when Metricool is configured and idle; metrics say simulation mode", async () => {
+test(METRICOOL_DISABLED ? "configured idle publisher stays blocked" : "available when Metricool is configured and idle; metrics say simulation mode", async () => {
   await withDir(async (dir) => {
-    const { fn } = recordingFetch();
+    const { fn, calls } = recordingFetch();
     const status = await defaultAgent.getStatus(ctxFor(dir, METRICOOL, fn));
-    assert.equal(status.state, "available");
-    assert.equal(status.metrics?.modo, "simulacion");
+    assert.equal(status.state, METRICOOL_DISABLED ? "blocked" : "available");
+    if (METRICOOL_DISABLED) assert.equal(status.metrics?.metricool, "desactivado");
+    else assert.equal(status.metrics?.modo, "simulacion");
+    assert.equal(calls.length, 0);
     assert.equal(status.pendingApprovals, 0);
   });
 });
@@ -158,7 +166,8 @@ test("safety: approved but without BLACKROOM_PUBLISHER_LIVE only records a dry-r
     assert.match(item.dispatch.dryRunPreview.captions.facebook, /youtube\.com\/watch\?v=abcdefghijk/);
     const status = await defaultAgent.getStatus(ctx);
     assert.equal(status.state, "blocked");
-    assert.ok(status.needs.some((need) => need.startsWith("BLACKROOM_PUBLISHER_LIVE=true")));
+    if (METRICOOL_DISABLED) assert.deepEqual(status.needs, []);
+    else assert.ok(status.needs.some((need) => need.startsWith("BLACKROOM_PUBLISHER_LIVE=true")));
   });
 });
 
@@ -171,20 +180,34 @@ test("safety: live flag alone is not enough; the publication guard veto blocks b
     const id = await addAndApprove(agent, ctx);
     const result = await agent.actions!.schedule(ctx, { id });
     assert.equal(result.ok, false);
-    assert.match(result.summary, /bridge_not_authorized/);
+    assert.match(result.summary, METRICOOL_DISABLED ? /^METRICOOL_DISABLED$/ : /bridge_not_authorized/);
     assert.equal(fake.calls.length, 0);
     assert.equal(calls.length, 0);
   });
 });
 
-test("happy path: approved + live schedules once through the bridge and persists the receipt", async () => {
+test(METRICOOL_DISABLED ? "live flag leaves approved items queued without dispatch or retry" : "happy path: approved + live schedules once through the bridge and persists the receipt", async () => {
   await withDir(async (dir) => {
-    const { fn } = recordingFetch();
+    const { fn, calls } = recordingFetch();
     const fake = fakeScheduler();
     const agent = createBlackRoomPublisherAgent({ schedule: fake.schedule });
     const ctx = ctxFor(dir, LIVE, fn);
     const id = await addAndApprove(agent, ctx);
     const run = await agent.run(ctx);
+    if (METRICOOL_DISABLED) {
+      assert.equal(run.ok, false);
+      assert.deepEqual((run.report as any).dispatched, [{ id, ok: false, message: "METRICOOL_DISABLED" }]);
+      await agent.run(ctx);
+      assert.equal((await agent.actions!.schedule(ctx, { id })).summary, "METRICOOL_DISABLED");
+      const saved = ((await agent.actions!.list(ctx, {})).report as any).items[0];
+      assert.equal(saved.status, "approved");
+      assert.equal(saved.dispatch.state, "none");
+      assert.equal(saved.dispatch.attempts, 0);
+      assert.equal(saved.dispatch.receipt, null);
+      assert.equal(fake.calls.length, 0);
+      assert.equal(calls.length, 0);
+      return;
+    }
     assert.equal(run.ok, true, run.summary);
     assert.equal(fake.calls.length, 1);
     assert.equal(fake.calls[0].input.jobId, id);
@@ -214,9 +237,9 @@ test("happy path: approved + live schedules once through the bridge and persists
   });
 });
 
-test("uncertain outcome is never retried automatically; verify reconciles it read-only", async () => {
+test(METRICOOL_DISABLED ? "uncertain receipts stay frozen even during manual verification" : "uncertain outcome is never retried automatically; verify reconciles it read-only", async () => {
   await withDir(async (dir) => {
-    const { fn } = recordingFetch();
+    const { fn, calls } = recordingFetch();
     const fake = fakeScheduler(async (call) => {
       if (call === 1) throw new BlackRoomMetricoolUncertainError("timeout", { tiktok: "mc-1" });
       return { metricoolId: "mc-1", publicationDateTime: DRAFT.publicationDateTime, caption: DRAFT.caption, verified: true, platformReceipts: { tiktok: "mc-1", facebook: "mc-2" } };
@@ -224,6 +247,22 @@ test("uncertain outcome is never retried automatically; verify reconciles it rea
     const agent = createBlackRoomPublisherAgent({ schedule: fake.schedule });
     const ctx = ctxFor(dir, LIVE, fn);
     const id = await addAndApprove(agent, ctx);
+    if (METRICOOL_DISABLED) {
+      const state = await readBlackRoomTeamState<BlackRoomPublisherState>(dir, "blackroom-publisher", null as any);
+      state.items[0].dispatch.state = "uncertain";
+      state.items[0].dispatch.partialReceipts = { tiktok: "mc-1" };
+      await writeBlackRoomTeamState(dir, "blackroom-publisher", state);
+      await agent.run(ctx);
+      assert.equal((await agent.actions!.schedule(ctx, { id })).ok, false);
+      assert.equal((await agent.actions!.reject(ctx, { id })).ok, false);
+      const check = await agent.actions!.verify(ctx, { id });
+      assert.equal(check.ok, false);
+      assert.equal(check.summary, "METRICOOL_DISABLED");
+      assert.deepEqual(((await agent.actions!.list(ctx, {})).report as any).items, state.items);
+      assert.equal(fake.calls.length, 0);
+      assert.equal(calls.length, 0);
+      return;
+    }
     const first = await agent.actions!.schedule(ctx, { id });
     assert.equal(first.ok, false);
     assert.equal(first.error, "uncertain");
@@ -260,9 +299,9 @@ test("a crash mid-dispatch leaves the item frozen as dispatching (no resend)", a
   });
 });
 
-test("guard veto raised inside the bridge keeps the item retryable (definitely not submitted)", async () => {
+test(METRICOOL_DISABLED ? "blocked dispatch never calls the bridge and remains rejectable" : "guard veto raised inside the bridge keeps the item retryable (definitely not submitted)", async () => {
   await withDir(async (dir) => {
-    const { fn } = recordingFetch();
+    const { fn, calls } = recordingFetch();
     const fake = fakeScheduler(async (call) => {
       if (call === 1) throw new BlackRoomPublicationBlockedError("control_disabled");
       return { metricoolId: "mc-9", publicationDateTime: DRAFT.publicationDateTime, caption: DRAFT.caption, verified: true, platformReceipts: { tiktok: "mc-9" } };
@@ -272,6 +311,14 @@ test("guard veto raised inside the bridge keeps the item retryable (definitely n
     const id = await addAndApprove(agent, ctx);
     const first = await agent.actions!.schedule(ctx, { id });
     assert.equal(first.ok, false);
+    if (METRICOOL_DISABLED) {
+      assert.equal(first.summary, "METRICOOL_DISABLED");
+      assert.equal((await agent.actions!.schedule(ctx, { id })).summary, "METRICOOL_DISABLED");
+      assert.equal(fake.calls.length, 0);
+      assert.equal(calls.length, 0);
+      assert.equal((await agent.actions!.reject(ctx, { id })).ok, true);
+      return;
+    }
     assert.match(first.summary, /control_disabled/);
     const second = await agent.actions!.schedule(ctx, { id });
     assert.equal(second.ok, true, second.summary);
@@ -356,7 +403,7 @@ test("a clip without a YouTube set previews captions without the set link", asyn
 
 test("concurrent add (e.g. from Scripts) never overwrites a dispatch receipt", async () => {
   await withDir(async (dir) => {
-    const { fn } = recordingFetch();
+    const { fn, calls } = recordingFetch();
     const ctx = ctxFor(dir, LIVE, fn);
     // A second module instance with its own store, like the Scripts agent uses; its save is slow so
     // an unserialized add would write back a stale copy after the dispatch finished.
@@ -371,6 +418,15 @@ test("concurrent add (e.g. from Scripts) never overwrites a dispatch receipt", a
     });
     const agent = createBlackRoomPublisherAgent({ schedule: fake.schedule });
     const id = await addAndApprove(agent, ctx);
+    if (METRICOOL_DISABLED) {
+      // Start with a historical dispatch. New remote receipts cannot be created.
+      const prior = await readBlackRoomTeamState<BlackRoomPublisherState>(dir, "blackroom-publisher", null as any);
+      prior.items[0].dispatch.state = "scheduled";
+      prior.items[0].dispatch.receipt = { metricoolId: "mc-1", publicationDateTime: DRAFT.publicationDateTime,
+        caption: DRAFT.caption, verified: true, platformReceipts: { tiktok: "mc-1", facebook: "mc-2" } };
+      await writeBlackRoomTeamState(dir, "blackroom-publisher", prior);
+      concurrentAdd = other.actions!.add(slowCtx, { ...DRAFT, caption: "Otro clip de Scripts" });
+    }
     await agent.run(ctx);
     await concurrentAdd;
     const state = (await readBlackRoomTeamState<BlackRoomPublisherState | null>(dir, "blackroom-publisher", null))!;
@@ -380,6 +436,7 @@ test("concurrent add (e.g. from Scripts) never overwrites a dispatch receipt", a
     assert.equal(sent.dispatch.receipt?.metricoolId, "mc-1", "the receipt survives");
     // A further run never re-sends it.
     await agent.run(ctx);
-    assert.equal(fake.calls.length, 1);
+    assert.equal(fake.calls.length, METRICOOL_DISABLED ? 0 : 1);
+    assert.equal(calls.length, 0);
   });
 });

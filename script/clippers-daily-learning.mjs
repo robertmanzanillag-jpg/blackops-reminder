@@ -1,4 +1,5 @@
 import { createPublishingClient } from './social-publishing/provider.mjs';
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import { approvedNativeMedia, verifiedExternalSchedules, externalScheduleCollision } from './clippers-native-media-receipts.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -369,7 +370,9 @@ export async function runClippersDailyLearning({ workspaceRoot, now = new Date()
     const counts = { verifiedPublications: 0, snapshots: 0, scheduled: 0, providerReadFailures: 0, timeBudgetReached: false };
     const relevantDelivery = state.deliveries.some(item => dayAge(item.scheduledAt, now) <= 240);
     const needsAdapter = (configured.publish === true && configured.assets.length > 0) || (configured.collect === true && relevantDelivery);
-    if (!adapter && needsAdapter) {
+    // Keep local history, scoring and reports available without loading credentials.
+    if (METRICOOL_DISABLED) adapter = null;
+    if (!METRICOOL_DISABLED && !adapter && needsAdapter) {
       const selected = { ...env };
       try {
         if ((!selected.METRICOOL_USER_TOKEN || !selected.METRICOOL_USER_ID) && env.CLIPPERS_CONFIG_ROOT) {

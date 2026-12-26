@@ -58,7 +58,7 @@ function workerVisit(node) {
 }
 if (worker) workerVisit(worker);
 if (!cleanup || !workerCatch || !verifyExpression) throw Error('Missing real cleanup/worker attempt logic');
-const virtual = `import { BlackRoomMetricoolUncertainError } from ${JSON.stringify(path.resolve('server/blackroom-metricool-bridge.ts'))};
+const virtual = `import { blackRoomMetricoolDisabled, BlackRoomMetricoolUncertainError } from ${JSON.stringify(path.resolve('server/blackroom-metricool-bridge.ts'))};
 import { BlackRoomPublicationBlockedError } from ${JSON.stringify(path.resolve('server/blackroom-publication-guard.ts'))};
 export function getHandlers(storage, getExistingAutomations, getCurrentUserId) {
   return {${[...handlers].map(([key, handler]) => `${JSON.stringify(key)}: ${handler}`).join(',')}};

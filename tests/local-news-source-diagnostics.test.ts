@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -151,8 +152,14 @@ test("isolated cycle records source identity, counts and errors without any deli
   assert.doesNotMatch(JSON.stringify(cycle.failedSources), /FAKE_PRIVATE_VALUE/);
   const status = await getClipperLocalNewsStatus({ workspaceDir: dir, env: {}, now: at });
   assert.equal(status.sourceDiagnostics.sources.find(s => s.id === "fbi-miami")?.latest?.error?.message, "HTTP 403");
-  const delivery = await deliverClipperLocalNewsToMetricool({ workspaceDir: dir, env: {}, fetch: fetcher });
-  assert.equal(delivery.status, "paused");
+  let deliveryCalls = 0;
+  const delivery = await deliverClipperLocalNewsToMetricool({ workspaceDir: dir, env: {},
+    fetch: async () => { deliveryCalls++; throw Error("unexpected_delivery_transport"); } });
+  assert.equal(deliveryCalls, 0);
+  assert.equal(delivery.status, METRICOOL_DISABLED ? "blocked" : "paused");
+  if (METRICOOL_DISABLED) assert.equal(delivery.reason, "METRICOOL_DISABLED");
+  assert.equal(delivery.scheduled, 0);
+  assert.equal(delivery.publicationConfirmed, 0);
   assert.equal(posts, 0);
 });
 
