@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +10,7 @@ export const INSTALLED_PINS = Object.freeze({
   'script/clippers-metricool-autopilot.mjs': 'ec0191009f1d948fda6aaa187f52c4e8ac96851370786d1cc5db7787faef034f',
 });
 export const GUARD_PATH = 'shared/clippers-metricool-writer.mjs';
-const GUARD_PIN = '9c322e088ecbec98d416660d1b4c4b32ed5f3926256a947e74396ed21de3973f';
+const GUARD_PIN = 'f539ad7daf5ae927a8848e9f3b355116848db4f6252a93cb1eee533021fa56bb';
 export const hashBytes = value => createHash('sha256').update(value).digest('hex');
 
 function replaceOnce(text, anchor, replacement) {
@@ -118,6 +119,8 @@ export async function applyWriteFence(prepared, { expectedPlan, backupRoot, quie
 }
 
 async function main(argv) {
+  // This legacy installer copies only the writer file, not its offline policy dependency.
+  assertMetricoolEnabled();
   const [mode, runtimeRoot, planFile, backupRoot, confirmation] = argv;
   if (!['--plan', '--apply'].includes(mode) || !runtimeRoot || !planFile ||
       mode === '--plan' && argv.length !== 3 || mode === '--apply' && (argv.length !== 5 || confirmation !== '--quiesced')) throw Error('WRITE_FENCE_USAGE_INVALID');

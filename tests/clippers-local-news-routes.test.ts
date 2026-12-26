@@ -136,7 +136,8 @@ test("public handlers strip internal options and manual runs expose blocked Metr
   });
   assert.equal(cycle.response.status, 200);
   assert.equal(cycle.json.status.workspaceDir, workspaceDir);
-  assert.equal(cycle.json.metricoolDelivery.status, "paused");
+  assert.equal(cycle.json.metricoolDelivery.status, "blocked");
+  assert.equal(cycle.json.metricoolDelivery.reason, "METRICOOL_DISABLED");
   assert.equal(cycle.json.cycleExecution, "completed");
   assert.equal(cycle.json.status.deliveryPolicy.paused, true);
   assert.equal(cycle.json.status.deliverySummary.publicationConfirmed, 0);

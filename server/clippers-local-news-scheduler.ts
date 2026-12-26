@@ -1,8 +1,9 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import {
   bootstrapClipperLocalNews,
   runClipperLocalNewsCycle,
 } from "./clippers-local-news-agent";
-import type { deliverClipperLocalNewsToMetricool } from "./clippers-local-news-metricool";
+import { localNewsPublishingRefused, type deliverClipperLocalNewsToMetricool } from "./clippers-local-news-metricool";
 import { deliverLocalNewsThroughPublishingSeam } from "./social-publishing/local-news";
 
 const DEFAULT_INTERVAL_MINUTES = 5;
@@ -172,8 +173,8 @@ export function createClipperLocalNewsScheduler(deps: ClipperLocalNewsSchedulerD
       log(`[Clipper local news] cycle phase=ingested rssMb=${memoryRssMb()}`);
       if (controller.signal.aborted) throw new Error("cycle_aborted_after_timeout");
       currentPhase = "delivery";
-      const delivery = await deliver({ env, status: cycle.status, fetch: boundedFetch });
-      log(`[Clipper local news] cycle phase=delivered rssMb=${memoryRssMb()}`);
+      const delivery = METRICOOL_DISABLED ? localNewsPublishingRefused("METRICOOL_DISABLED", { env }) : await deliver({ env, status: cycle.status, fetch: boundedFetch });
+      log(`[Clipper local news] cycle phase=delivery_checked rssMb=${memoryRssMb()}`);
       log(`[Clipper local news] cycle completed (sources=${cycle.fetchedSources || 0}; sourceFailures=${cycle.failedSources?.length || 0}; created=${cycle.created || 0}; queued=${cycle.queued || 0}; delivery=${delivery.status}; scheduled=${delivery.scheduled}; alreadyScheduled=${delivery.alreadyScheduled}; rssMb=${memoryRssMb()})`);
     })();
     inFlight = work.finally(() => {
@@ -220,7 +221,7 @@ export function createClipperLocalNewsScheduler(deps: ClipperLocalNewsSchedulerD
     started = true;
     interval = scheduleInterval(() => { void runNow(); }, config.intervalMs);
     interval.unref?.();
-    log(`[Clipper local news] scheduler started (${config.intervalMs / 60_000} min; Metricool delivery enabled when configured)`);
+    log(`[Clipper local news] scheduler started (${config.intervalMs / 60_000} min) ${METRICOOL_DISABLED ? "METRICOOL_DISABLED" : "Metricool delivery enabled when configured"}`);
     void runNow();
     return status();
   }

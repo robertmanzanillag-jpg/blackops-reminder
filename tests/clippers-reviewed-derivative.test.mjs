@@ -1,12 +1,13 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import test from 'node:test';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { writeFile, access, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { validateReviewedDerivativeManifest, approveReviewedDerivative, reviewedDerivativeGate, reviewedDerivativeDigest, reviewedMediaHash } from '../shared/clippers-reviewed-derivative.mjs';
-import { loadSealedReviewedDerivative, verifySealedDerivativeFile } from '../script/clippers-reviewed-derivative-media.mjs';
+import { chmod, writeFile, access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { approvedNativeMediaUrl, validateReviewedDerivativeManifest, approveReviewedDerivative, reviewedDerivativeGate, reviewedDerivativeDigest, reviewedMediaHash } from '../shared/clippers-reviewed-derivative.mjs';
+import { probeReviewedDerivative, validateSealedDerivativeProbe, verifyNativeDerivativeReceipt, loadSealedReviewedDerivative, verifySealedDerivativeFile } from '../script/clippers-reviewed-derivative-media.mjs';
 import { derivativeFixture, DERIVATIVE_NOW as NOW, FINAL_BYTES, fixtureProbe } from './helpers/reviewed-derivative-fixture.mjs';
 
 test('proposal JSON cannot self-approve or claim raw whole-source/canonical render rights', () => {
@@ -44,8 +45,31 @@ test('open-ended campaign conditions need an actual trusted live check, not an i
   assert.equal(reviewedDerivativeGate(r, { owner: 'fixture-owner', now: NOW, liveEligibility: live }), null);
   assert.ok(reviewedDerivativeGate(r, { owner: 'fixture-owner', now: NOW + 31000, liveEligibility: live }));
 });
-test('sealed final fetch is bounded, refuses redirects/foreign hosts, verifies exact bytes and absent audio without rendering', async () => {
+test(METRICOOL_DISABLED ? 'native final and receipt are refused before fetch; local byte and audio checks remain active' : 'sealed final fetch is bounded, refuses redirects/foreign hosts, verifies exact bytes and absent audio without rendering', async () => {
   const media = derivativeFixture().manifest.media; const calls = [];
+  if(METRICOOL_DISABLED){
+    const deny=async()=>{calls.push('unexpected');throw Error('unexpected');};
+    assert.equal(approvedNativeMediaUrl(media.url),true);
+    for(const url of ['http://127.0.0.1/x.mp4','https://evil.example/final.mp4','https://static.metricool.com@evil.example/final.mp4',media.url+'?token=secret'])
+      assert.equal(approvedNativeMediaUrl(url),false);
+    await assert.rejects(loadSealedReviewedDerivative(media,{fetch:deny,probe:deny}),/^Error: METRICOOL_DISABLED$/);
+    await assert.rejects(verifyNativeDerivativeReceipt({...media,mediaUrl:media.url},{fetch:deny}),/^Error: METRICOOL_DISABLED$/);
+    assert.deepEqual(calls,[]);
+    validateSealedDerivativeProbe(fixtureProbe,media);
+    assert.throws(()=>validateSealedDerivativeProbe({...fixtureProbe,streams:[...fixtureProbe.streams,{codec_type:'audio'}]},media),/probe_mismatch/);
+    const directory=await mkdtemp(path.join(tmpdir(),'reviewed-local-'));
+    const file=path.join(directory,'local.mp4');
+    try {
+      await writeFile(file,FINAL_BYTES,{mode:0o600});
+      await verifySealedDerivativeFile(file,media);
+      for(const changed of [Buffer.alloc(media.byteLength+1),Buffer.alloc(media.byteLength,0x43)]){
+        await writeFile(file,changed);
+        await assert.rejects(verifySealedDerivativeFile(file,media),/file_changed/);
+      }
+    } finally { await rm(directory,{recursive:true,force:true}); }
+    await assert.rejects(access(file));
+    return;
+  }
   const final = await loadSealedReviewedDerivative(media, { fetch: async (url, options) => { calls.push({ url, options }); return new Response(FINAL_BYTES, { headers: { 'content-type': 'video/mp4', 'content-length': String(FINAL_BYTES.length) } }); }, probe: async () => fixtureProbe });
   try {
     assert.equal(calls.length, 1); assert.equal(calls[0].url, media.url); assert.equal(calls[0].options.redirect, 'error');
@@ -59,12 +83,20 @@ test('sealed final fetch is bounded, refuses redirects/foreign hosts, verifies e
   await assert.rejects(loadSealedReviewedDerivative(media, { fetch: async () => new Response(FINAL_BYTES), probe: async () => ({ ...fixtureProbe, streams: [...fixtureProbe.streams, { codec_type: 'audio' }] }) }), /probe_mismatch/);
 });
 
-test('real ffprobe verifies a sealed muted MP4 without source download or rendering in the loader', { skip: spawnSync('ffmpeg', ['-version']).status !== 0 || spawnSync('ffprobe', ['-version']).status !== 0 }, async () => {
+test(METRICOOL_DISABLED ? 'local ffprobe and sealed file checks work without native media transport' : 'real ffprobe verifies a sealed muted MP4 without source download or rendering in the loader', { skip: spawnSync('ffmpeg', ['-version']).status !== 0 || spawnSync('ffprobe', ['-version']).status !== 0 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'derivative-probe-test-'));
   try {
     const video = path.join(directory, 'original-test-fixture.mp4');
     await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=1080x1920:r=10:d=10', '-an', '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', video], { timeout: 30000 });
     const bytes = await readFile(video), media = { ...derivativeFixture().manifest.media, durationSeconds: 10, sha256: reviewedMediaHash(bytes), byteLength: bytes.length };
+    if(METRICOOL_DISABLED){
+      await chmod(video,0o600);
+      const probe=await probeReviewedDerivative(video);
+      validateSealedDerivativeProbe(probe,media);
+      assert.equal(probe.streams.filter(s=>s.codec_type==='audio').length,0);
+      await verifySealedDerivativeFile(video,media);
+      return;
+    }
     const sealed = await loadSealedReviewedDerivative(media, { fetch: async () => new Response(bytes, { headers: { 'content-type': 'video/mp4' } }) });
     try { assert.equal(sealed.verification.audioStreams, 0); await verifySealedDerivativeFile(sealed.file, media); }
     finally { await sealed.cleanup(); }

@@ -10,17 +10,19 @@
 //
 // Jobs (see docs/clippers-cloud-lanes.md):
 //   owned_content = Mac 04:00 content worker + 06:30 YouTube delivery worker (same runner, same workspace)
-//   marketplace   = Mac 07:00 free worker minus the logged-in marketplace refresh (owner snapshots via Drive)
+//   marketplace   = Mac 07:00 owner snapshot intake and draft rendering only
 // A job never runs a lane whose Mac heartbeat is fresh (lease, shared/clippers-cloud-lanes.mjs), records every
 // missing secret as `missing_secret:<NAME>` for the office and exits 0, and never prints secret values.
 
-import { mkdir, mkdtemp, readFile, rm, writeFile, chmod, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdir, readFile, writeFile, chmod, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   CLOUD_JOBS, CLOUD_LANES_NAMESPACE, CLOUD_WORKSPACE_NAMESPACE, LANE_IDS, MAC_LANE_IDS, MAC_LANES, laneKind, acquireLane, emptyLanesState, laneCloudQa,
-  isInformational, parseLanesState, recordLaneRun, retireMacLanes, unretireMacLanes,
+  parseLanesState, recordLaneRun, retireMacLanes, unretireMacLanes,
 } from '../shared/clippers-cloud-lanes.mjs';
 import {
   createDriveClient, detokenize, driveCredentials, isTextPath, mergeTextFiles, missingDriveSecrets, planHydration, planPersist,
@@ -51,10 +53,7 @@ export function missingSecrets(lane, env) {
     const complete = YT_LANES.some(l => YT_KEYS.every(k => has(env, `CLIPPERS_YOUTUBE_${l}_${k}`)));
     return [...drive, ...(complete ? [] : YT_KEYS.map(k => `CLIPPERS_YOUTUBE_ES_${k}`).filter(k => !has(env, k)))];
   }
-  if (lane === 'marketplace') {
-    const pub = env.CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED === 'true';
-    return [...drive, ...(pub ? ['METRICOOL_USER_TOKEN', 'METRICOOL_USER_ID', 'CLIPPERS_METRICOOL_BLOG_ID'].filter(k => !has(env, k)) : [])];
-  }
+  if (lane === 'marketplace') return drive;
   return [];
 }
 
@@ -104,32 +103,32 @@ export const defaultRunners = {
       heldReasons: [...blockers, ...(r.status === 'completed_with_uncertain_outcomes' ? ['youtube_upload_outcome_uncertain'] : [])], errors: [],
       counts: { youtube_uploaded: Number(r.publishing?.uploaded ?? 0), youtube_packaged: Number(r.packaging?.packaged ?? 0) } };
   },
-  async marketplace({ workspaceRoot, env, dryRun, run }) {
-    const { runClipperFreeLocalWorker } = await import('./clippers-free-local-worker.mjs');
-    // Selected-env file (0600) in a private temp config root: the same contract the Mac uses, so child scripts
-    // (Drive upload, Metricool autopilot + its cross-account ledger guard) get exactly the allowlisted keys.
-    const configRoot = await mkdtemp(path.join(os.tmpdir(), 'clippers-cfg-'));
+  async marketplace({ workspaceRoot, env, run = promisify(execFile) }) {
+    // Separate processes keep renderer tools away from the parent worker's service credentials.
+    // Only the dispatcher persists private workspace files, subject to its normal lease and dry-run checks.
+    const child = { CLIPPERS_WORKSPACE_ROOT: path.resolve(workspaceRoot) };
+    for (const key of ['PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'CLIPPERS_TARGET_DAILY_CLIPS', 'CLIPPERS_MARKETPLACE_SNAPSHOT_MAX_AGE_HOURS']) {
+      if (has(env, key)) child[key] = env[key];
+    }
+    const invoke = async script => {
+      const result = await run(process.execPath, [script], {
+        cwd: REPO_ROOT, env: child, timeout: 30 * 60_000, maxBuffer: 4 * 1024 * 1024,
+      });
+      if (result.status != null && result.status !== 0) throw Error('marketplace_step_failed');
+      return JSON.parse(result.stdout);
+    };
+    const held = reason => ({ status: 'held', heldReasons: [reason], errors: [], counts: { rendered: 0 } });
     try {
-      const keys = ['OFFICE_DATABASE_URL', 'OFFICE_OWNER_ID', 'METRICOOL_USER_TOKEN', 'METRICOOL_USER_ID', 'CLIPPERS_METRICOOL_BLOG_ID', 'CLIPPERS_TIKTOK_ACCOUNT',
-        'GOOGLE_DRIVE_CLIENT_ID', 'GOOGLE_DRIVE_CLIENT_SECRET', 'GOOGLE_DRIVE_REFRESH_TOKEN', 'CLIPPERS_TARGET_DAILY_CLIPS'];
-      const lines = keys.filter(k => has(env, k) && !/[\r\n]/.test(env[k])).map(k => `${k}=${env[k]}`);
-      lines.push(`CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED=${!dryRun && env.CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED === 'true'}`);
-      lines.push(`CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED=${!dryRun && env.CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED === 'true'}`);
-      await writeFile(path.join(configRoot, '.env'), `${lines.join('\n')}\n`, { mode: 0o600 });
-      const scrub = Object.fromEntries(Object.keys(env).filter(k => /^(OFFICE_|METRICOOL_|GOOGLE_|CLIPPERS_)/.test(k)).map(k => [k, '']));
-      const r = await runClipperFreeLocalWorker({ projectRoot: REPO_ROOT, workspaceRoot, configRoot, env: { ...scrub, CLIPPERS_CONFIG_ROOT: configRoot },
-        // CLIPPERS_RUNTIME=cloud: this runner is the single Metricool writer (shared/clippers-metricool-writer.mjs);
-        // the child env is scrubbed, so GITHUB_ACTIONS never reaches the autopilot and the marker must be explicit.
-        childEnv: { CLIPPERS_CONFIG_ROOT: configRoot, CLIPPERS_RUNTIME: 'cloud',
-          ...Object.fromEntries(['CLIPPERS_MARKETPLACE_SNAPSHOT_MAX_AGE_HOURS', 'CLIPPERS_MARKETPLACE_LANE_DAILY_QUOTA'].filter(k => has(env, k)).map(k => [k, env[k]])) },
-        ...(run ? { run } : {}) });
-      const blockers = r.configurationBlockers ?? [];
-      // Metricool off by design (owner flag) stops the chain at "delivery": informational, not a block.
-      const byDesign = r.failedStage === 'delivery' && blockers.length > 0 && blockers.every(isInformational);
-      const held = [...blockers, ...(r.failedStage && !byDesign ? [`stage_${r.failedStage}`] : [])];
-      return { status: r.status === 'blocked' && !byDesign ? 'held' : 'completed', heldReasons: held, errors: [],
-        counts: { rendered: Number(r.renderingReport?.summary?.rendered ?? 0) } };
-    } finally { await rm(configRoot, { recursive: true, force: true }); }
+      const supply = await invoke('script/clippers-marketplace-intake.mjs');
+      if (supply.status !== 'ready' || !Number.isSafeInteger(supply.accepted) || supply.accepted < 1) return held('stage_supply');
+    } catch { return held('stage_supply'); }
+    try {
+      const report = await invoke('script/clippers-render-campaign-drafts.mjs');
+      const rendered = report.summary?.rendered;
+      if (!['ready', 'partial'].includes(report.status) || !Number.isSafeInteger(rendered) || rendered < 0) return held('stage_rendering');
+      return { status: 'completed', heldReasons: report.status === 'partial' ? ['content_shortfall'] : [],
+        errors: [], counts: { rendered } };
+    } catch { return held('stage_rendering'); }
   },
 };
 

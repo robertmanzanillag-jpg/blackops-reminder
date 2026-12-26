@@ -1,5 +1,6 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const rootDir = path.join(process.cwd(), "clippers_workspace");
@@ -118,6 +119,34 @@ function renderCsv(queue) {
 }
 
 async function main() {
+  if (METRICOOL_DISABLED) {
+    try {
+      await access(queuePath);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      console.log(JSON.stringify({
+        status: "blocked", reason: "QUEUE_MISSING", publishMode: "disabled", realPublishEnabled: false,
+      }));
+      return;
+    }
+    // The dry-run rejects malformed queues and unsafe publishing state.
+    const audit = await runRightsAudit();
+    const localOwnedSourceTotals = Object.fromEntries(categories.map(category => [
+      category, audit.byCategory?.[category]?.rightsReady || 0,
+    ]));
+    localOwnedSourceTotals.total = audit.rightsReady;
+    console.log(JSON.stringify({
+      status: "blocked",
+      reason: "METRICOOL_DISABLED",
+      realPublishEnabled: false,
+      publishMode: "disabled",
+      connectedRightsReadyAssets: 0,
+      localOwnedSourceTotals,
+      evidenceProblems: audit.evidenceProblems,
+      registrationPending: audit.registrationPending,
+    }, null, 2));
+    return;
+  }
   const queue = JSON.parse(await readFile(queuePath, "utf8"));
   if (queue.realPublishEnabled !== false) throw new Error("Metricool realPublishEnabled must remain false.");
   if (queue.publishMode !== "approval_required" && queue.status !== "approval_required") {

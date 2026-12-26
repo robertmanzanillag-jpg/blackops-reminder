@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../../shared/metricool-offline.mjs";
 // Metricool adapter for post analytics (scripts side). ALL Metricool-specific
 // URL, auth and response parsing lives here. To swap providers, implement a
 // sibling module with the same `getPostAnalytics` contract and register it in
@@ -60,6 +61,7 @@ export const metricoolAnalyticsProvider = {
   name: "metricool",
   label: "Metricool",
   async getPostAnalytics({ blogId, fromDate, toDate, fetcher = fetch, env = process.env }) {
+    assertMetricoolEnabled();
     const token = clean(env.METRICOOL_USER_TOKEN);
     const userId = clean(env.METRICOOL_USER_ID);
     if (!token || !userId || !blogId) throw new Error("metricool_analytics_credentials_missing");

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import { createPublishingClient } from './social-publishing/provider.mjs';
 import { verifiedExternalSchedules, externalScheduleCollision } from './clippers-native-media-receipts.mjs';
 import { canonicalSourceIdentity } from '../shared/clippers-priority-creators.mjs';
@@ -73,6 +74,7 @@ export async function runClippersWeeklyScheduling({workspaceRoot,window,now=new 
       report.ready++;
       if(!apply||configured.publish!==true){outcome.status='ready_for_live_preflight';outcome.reason=apply?'publisher_disabled':'report_only';continue;}
       if(report.attempts>=20||attempts>=100){outcome.reason='weekly_attempt_budget';continue;}
+      if(METRICOOL_DISABLED){outcome.reason='METRICOOL_DISABLED';continue;}
       if(!adapter) {
         const selected={...env};
         try{

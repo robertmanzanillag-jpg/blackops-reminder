@@ -1,8 +1,12 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BlackRoomPublicationBlockedError, blackRoomPublicationControlVeto, blackRoomPublicationFlagVeto, type BlackRoomPublicationControl } from "./blackroom-publication-guard";
+
+// Local shutdown policy: credentials and live flags cannot override it.
+export function blackRoomMetricoolDisabled(): boolean { return METRICOOL_DISABLED; }
 
 export const BLACKROOM_METRICOOL_BLOG_ID = 6585226;
 export const BLACKROOM_TIMEZONE = "America/New_York";
@@ -102,6 +106,7 @@ export async function postMetricoolJsonBytes(
   timeoutMs = 120_000,
   spawnProcess: typeof spawn = spawn,
 ): Promise<Response> {
+  if (blackRoomMetricoolDisabled()) throw new BlackRoomPublicationBlockedError("METRICOOL_DISABLED");
   const target = new URL(url);
   if (!['http:', 'https:'].includes(target.protocol)) throw new Error("Invalid Metricool scheduler protocol");
   if (/[\r\n]/.test(token)) throw new Error("Invalid Metricool scheduler token");
@@ -412,6 +417,7 @@ export async function callMetricoolMcpTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<any> {
+  if (blackRoomMetricoolDisabled()) throw new Error("METRICOOL_DISABLED");
   const response = await fetcher(METRICOOL_MCP_URL, {
     method: "POST",
     headers: {
@@ -460,6 +466,7 @@ export async function callMetricoolMcpTool(
 export async function listMetricoolMcpTools(
   options: { env?: NodeJS.ProcessEnv; fetch?: FetchLike } = {},
 ): Promise<Array<{ name: string; inputSchema?: Record<string, any> }>> {
+  if (blackRoomMetricoolDisabled()) throw new Error("METRICOOL_DISABLED");
   const env = options.env || process.env;
   const fetcher = options.fetch || fetch;
   const token = requiredEnv(env, "METRICOOL_USER_TOKEN");
@@ -506,6 +513,7 @@ export async function scheduleBlackRoomMetricoolPost(
     wait?: (milliseconds: number) => Promise<void>;
   } = {},
 ): Promise<BlackRoomMetricoolReceipt> {
+  if (blackRoomMetricoolDisabled()) throw new BlackRoomPublicationBlockedError("METRICOOL_DISABLED");
   const env = options.env || process.env;
   const fetcher = options.fetch || fetch;
   let submitted = false;

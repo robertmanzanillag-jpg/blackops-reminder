@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
 import { access, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -123,6 +124,7 @@ function fixtureOptions(options: ClipperLocalNewsMetricoolOptions): ClipperLocal
 const deliverClipperLocalNewsToMetricool = (options: ClipperLocalNewsMetricoolOptions) => deliver(fixtureOptions(options));
 const getClipperLocalNewsMetricoolReadiness = (options: ClipperLocalNewsMetricoolOptions) => readiness(fixtureOptions(options));
 
+if (!METRICOOL_DISABLED) {
 test("missing credentials blocks without making a network request", async () => {
   const dir = await workspace([item()]);
   let fetched = false;
@@ -597,6 +599,8 @@ test("reports both Facebook news accounts ready while X remains independently pe
   assert.equal(readiness.targets.filter((target) => target.platform === "x" && target.ready).length, 0);
 });
 
+}
+
 test("readiness blocks safely without credentials and never performs discovery", async () => {
   let fetched = false;
   const readiness = await getClipperLocalNewsMetricoolReadiness({
@@ -623,6 +627,7 @@ test("readiness does not treat a blog id override as proof of an unverified prov
   assert.equal(readiness.platforms.x.ready, false);
 });
 
+if (!METRICOOL_DISABLED) {
 test("filters unsigned high/critical and approval-required queue items even if their flags conflict", async () => {
   const dir = await workspace([
     rawItem({ id: "high", risk: "high" }),
@@ -1197,6 +1202,8 @@ test("uses editorial priority and recency before applying the per-run cap", asyn
 });
 
 
+}
+
 test("committee review identity cannot be replayed or risk-downgraded", () => {
   const reviewed = unanimouslyReviewedItem({ id: "queue-sensitive", eventId: "event-sensitive", eventRevision: 3, lane: "ny-news", risk: "high" });
   assert.equal(hasCompleteLocalNewsCommitteeApproval(reviewed), true);
@@ -1213,6 +1220,7 @@ function ledgerEntry(lane: "miami-news" | "ny-news", platform: "facebook" | "x",
   return { queueItemId: `ledger-${lane}-${platform}-${index}`, lane, platform, blogId: lane === "miami-news" ? "99" : "100", scheduledFor, scheduledAt: scheduledFor, metricoolPostId: `old-${index}` };
 }
 
+if (!METRICOOL_DISABLED) {
 test("allocates the run by existing account-day deficit instead of raw queue order", async () => {
   const queued = (["miami-news", "ny-news"] as const).flatMap((lane) => Array.from({ length: 10 }, (_, index) => item({
     id: `deficit-${lane}-${index}`, eventId: `deficit-event-${lane}-${index}`, lane, platform: "facebook", copy: `Verified deficit story ${lane} ${index}.`, editorialPriority: 50,
@@ -1426,6 +1434,8 @@ test("filters stale queue rows while fresh developing and breaking news keep the
   assert.ok(dates.includes("2026-07-21T12:00:00"), dates.join(", "));
 });
 
+}
+
 test("bounds Metricool JSON responses before parsing them into memory", async () => {
   const small = await __clipperLocalNewsMetricoolInternals.safeJson(new Response(JSON.stringify({ id: "ok" })));
   assert.deepEqual(small, { id: "ok" });
@@ -1448,6 +1458,7 @@ test("bounds a Metricool response body that never finishes streaming", async () 
   assert.ok(Date.now() - startedAt < 500);
 });
 
+if (!METRICOOL_DISABLED) {
 test("a hanging successful Metricool body cannot retain the delivery lock", async () => {
   const dir = await workspace([item({ platform: "facebook" })]);
   const hangingResponse = () => new Response(new ReadableStream<Uint8Array>({
@@ -1527,3 +1538,51 @@ test("gaming destinations are excluded from legacy news even with matching alias
   assert.equal(result.scheduled, 0);
   assert.deepEqual(result.blockedLanes.sort(), ["miami-news", "ny-news"]);
 });
+}
+
+if (METRICOOL_DISABLED) {
+  for (const [scenario, env] of [
+    ["missing settings", {}],
+    ["legacy opt-in", credentials],
+    ["explicit destination", { ...credentials, METRICOOL_MIAMI_NEWS_BLOG_ID: "99", METRICOOL_NY_NEWS_BLOG_ID: "100" }],
+    ["retired brand", { ...credentials, CLIPPERS_LOCAL_NEWS_SENDER_ENABLED: "false" }],
+  ] as const) {
+    test("offline local news rejects discovery and delivery without consuming approved items: " + scenario, async t => {
+      const queue = [item(), item({ id: "queue-2", platform: "facebook", lane: "ny-news" })];
+      const dir = await workspace(queue);
+      const files = ["metricool-queue.json", "metricool-delivery-ledger.json", "metricool-delivery-attempts.json"];
+      for (const file of files.slice(1)) await writeFile(path.join(dir, file), JSON.stringify({ existing: file }));
+      const snapshot = () => Promise.all(files.map(file => readFile(path.join(dir, file), "utf8")));
+      const initial = await snapshot();
+      const fetch = t.mock.fn(async (): Promise<never> => { throw Error("unexpected transport"); });
+      const readPolicy = t.mock.fn(async (): Promise<never> => { throw Error("unexpected policy access"); });
+      const options = { env, workspaceDir: dir, now: fixedNow, fetch, readPolicy };
+      const state = await readiness(options);
+      assert.equal(state.blocker, "METRICOOL_DISABLED");
+      assert.equal(state.status, "blocked");
+      assert.equal(state.connected, false);
+      assert.equal(state.connectedConnections, 0);
+      assert.equal(state.targets.length, 4);
+      assert.ok(state.targets.every(target => !target.ready));
+      for (const result of await Promise.all([deliver(options), deliver(options)])) {
+        assert.equal(result.status, "blocked");
+        assert.equal(result.reason, "METRICOOL_DISABLED");
+        assert.deepEqual([result.scanned, result.eligible, result.scheduled, result.alreadyScheduled,
+          result.pendingReconciliation, result.publicationConfirmed, result.failed], [0, 0, 0, 0, 0, 0, 0]);
+      }
+      assert.deepEqual(await snapshot(), initial);
+      await assert.rejects(access(path.join(dir, "metricool-delivery-ledger.json.lock")), /ENOENT/);
+      assert.equal(fetch.mock.callCount(), 0);
+      assert.equal(readPolicy.mock.callCount(), 0);
+    });
+  }
+
+  test("offline transport refuses reads and writes before invoking the supplied client", async t => {
+    const fetch = t.mock.fn(async (): Promise<never> => { throw Error("unexpected transport"); });
+    for (const method of ["GET", "POST", "DELETE"]) {
+      await assert.rejects(__clipperLocalNewsMetricoolInternals.fetchMetricool(
+        fetch, "https://fixture.invalid/", { method }, 25), { message: "METRICOOL_DISABLED" });
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+  });
+}

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -135,8 +136,8 @@ export async function runClipperFreeLocalWorker(options = {}) {
       await unlink(lockPath).catch(() => {});
     }
   }
-  const publishingAuthorized = workerEnv.CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED === "true";
-  const publicMediaUploadAuthorized = workerEnv.CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED === "true";
+  const publishingAuthorized = !METRICOOL_DISABLED && workerEnv.CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED === "true";
+  const publicMediaUploadAuthorized = !METRICOOL_DISABLED && workerEnv.CLIPPERS_PUBLIC_MEDIA_UPLOAD_AUTHORIZED === "true";
   await writeReport(reportPath, {
     status: "running",
     startedAt,
@@ -180,7 +181,7 @@ export async function runClipperFreeLocalWorker(options = {}) {
   const execute = options.run || run;
   try {
     const configurationBlockers = [];
-    if (!publishingAuthorized) configurationBlockers.push("metricool_autopublish_not_authorized");
+    if (!METRICOOL_DISABLED && !publishingAuthorized) configurationBlockers.push("metricool_autopublish_not_authorized");
     if (publishingAuthorized && !workerEnv.METRICOOL_USER_TOKEN) configurationBlockers.push("metricool_user_token_missing");
     if (publishingAuthorized && !workerEnv.METRICOOL_USER_ID) configurationBlockers.push("metricool_user_id_missing");
     if (publishingAuthorized && !workerEnv.CLIPPERS_METRICOOL_BLOG_ID) configurationBlockers.push("metricool_blog_id_missing");
@@ -221,7 +222,11 @@ export async function runClipperFreeLocalWorker(options = {}) {
               ? "Campaign rendering failed."
               : "Public media upload failed.",
         );
-    const delivery = planning.status === 0 && configurationBlockers.length === 0
+    // Finishing a local plan is success even while the outbound channel is off.
+    // A provider pause must not trigger retries of the same independent renders.
+    const delivery = METRICOOL_DISABLED && planning.status === 0
+      ? { ...skippedStep("Metricool delivery skipped", "METRICOOL_DISABLED", 0), skipped: true }
+      : publishingAuthorized && planning.status === 0 && configurationBlockers.length === 0
       ? execute("node", ["script/clippers-metricool-autopilot.mjs"], { cwd: projectRoot, env })
       : skippedStep(
           "Metricool delivery skipped",
@@ -237,7 +242,7 @@ export async function runClipperFreeLocalWorker(options = {}) {
           publishingAuthorized ? `Configuration blockers: ${configurationBlockers.join(", ")}.` : "Metricool publishing is not authorized.",
           publishingAuthorized ? null : 0,
         );
-    const executeCleanup = workerEnv.CLIPPERS_FREE_WORKER_CLEANUP_EXECUTE === "true";
+    const executeCleanup = !METRICOOL_DISABLED && workerEnv.CLIPPERS_FREE_WORKER_CLEANUP_EXECUTE === "true";
     const cleanup = planning.status === 0 && (reconciliation.status === 0 || !publishingAuthorized)
       ? execute("node", ["script/clippers-cleanup-published-vyro-media.mjs", ...(executeCleanup ? ["--execute"] : [])], { cwd: projectRoot, env })
       : skippedStep("cleanup skipped", "Planning, delivery, or publication reconciliation failed.");
@@ -270,7 +275,7 @@ export async function runClipperFreeLocalWorker(options = {}) {
       paidAiUsed: false,
       paidAiCredentialsPassed: false,
       paidSpendAllowed: false,
-      publishingSurface: "metricool",
+      publishingSurface: METRICOOL_DISABLED ? "disabled" : "metricool",
       metricoolDeliveryEnabled: publishingAuthorized,
       publicMediaUploadEnabled: publicMediaUploadAuthorized,
       cleanupExecuteEnabled: executeCleanup,
@@ -285,7 +290,9 @@ export async function runClipperFreeLocalWorker(options = {}) {
       reconciliation,
       cleanup,
       publicationRule: "Only proof-backed TikTok posts with an exact public URL count as published or measured.",
-      note: publishingAuthorized
+      note: METRICOOL_DISABLED
+        ? "Metricool disabled. No upload, publication or reconciliation attempted."
+        : publishingAuthorized
         ? "Metricool delivery runs only for proof-backed, unique queue items with public HTTPS media and required campaign hashtags."
         : "Metricool delivery did not run because explicit authorization is missing. Set CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED=true in a selected project environment file and retry.",
     };
