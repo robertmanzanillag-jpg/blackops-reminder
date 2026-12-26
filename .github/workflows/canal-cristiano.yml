@@ -1,0 +1,67 @@
+name: Canal cristiano (Caminando con Dios)
+
+# "Montador de canales cristianos": queues the channel's Bible videos in the Social Hub. See script/canal-cristiano.ts.
+# Off by default: scheduled runs need the repository variable CANAL_CRISTIANO_ENABLED = 'true', and without it a
+# manual run is always a dry run.
+# Needs secrets SOCIAL_HUB_AGENT_TOKEN and CANAL_CRISTIANO_CONTENT_TOKEN (fine-grained token, Contents: read-only,
+# only on the private content repo). This repository is public: no artifacts or caches, so content stays private.
+# Cost: standard GitHub-hosted runners are free on public repositories.
+on:
+  schedule:
+    # Twice a day is enough: each run fills two days of the queue and the Social Hub publishes at the slot times.
+    - cron: "23 5,17 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List only (no upload, no posts)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canal-cristiano
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    if: github.event_name == 'workflow_dispatch' || vars.CANAL_CRISTIANO_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.CANAL_CRISTIANO_CONTENT_REPO || 'robertmanzanillag-jpg/biblia-peliculas' }}
+          ref: ${{ vars.CANAL_CRISTIANO_CONTENT_REF || 'main' }}
+          token: ${{ secrets.CANAL_CRISTIANO_CONTENT_TOKEN }}
+          path: contenido
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - if: vars.CANAL_CRISTIANO_RENDER == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - run: npx tsx script/canal-cristiano.ts
+        env:
+          SOCIAL_HUB_URL: ${{ vars.SOCIAL_HUB_URL || 'https://robplanner.replit.app' }}
+          SOCIAL_HUB_AGENT_TOKEN: ${{ secrets.SOCIAL_HUB_AGENT_TOKEN }}
+          CANAL_CRISTIANO_CONTENT_DIR: contenido
+          CANAL_CRISTIANO_DRY_RUN: ${{ (vars.CANAL_CRISTIANO_ENABLED == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)) && 'false' || 'true' }}
+          CANAL_CRISTIANO_RENDER: ${{ vars.CANAL_CRISTIANO_RENDER }}
+          CANAL_CRISTIANO_NETWORKS: ${{ vars.CANAL_CRISTIANO_NETWORKS }}
+          CANAL_CRISTIANO_PER_DAY: ${{ vars.CANAL_CRISTIANO_PER_DAY }}
+          CANAL_CRISTIANO_YOUTUBE_CAP: ${{ vars.CANAL_CRISTIANO_YOUTUBE_CAP }}
+          CANAL_CRISTIANO_TIMES: ${{ vars.CANAL_CRISTIANO_TIMES }}
+          CANAL_CRISTIANO_SERIES: ${{ vars.CANAL_CRISTIANO_SERIES }}
+          CANAL_CRISTIANO_SKIP: ${{ vars.CANAL_CRISTIANO_SKIP }}
+          CANAL_CRISTIANO_DAYS_AHEAD: ${{ vars.CANAL_CRISTIANO_DAYS_AHEAD }}
+          CANAL_CRISTIANO_TIKTOK_PRIVACY: ${{ vars.CANAL_CRISTIANO_TIKTOK_PRIVACY }}
+          CANAL_CRISTIANO_YOUTUBE_ID: ${{ vars.CANAL_CRISTIANO_YOUTUBE_ID }}
+          CANAL_CRISTIANO_TIKTOK_ID: ${{ vars.CANAL_CRISTIANO_TIKTOK_ID }}
+          CANAL_CRISTIANO_FACEBOOK_ID: ${{ vars.CANAL_CRISTIANO_FACEBOOK_ID }}

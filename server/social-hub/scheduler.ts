@@ -77,6 +77,15 @@ const DEFAULT_BEST_HOURS: Record<SocialNetwork, number[]> = {
   youtube: [15, 18], x: [9, 12, 17], linkedin: [8, 12], reddit: [8, 20],
 };
 
+/** Per-channel override of the daily cap, e.g. SOCIAL_HUB_YOUTUBE_CHANNEL_CAPS="UCxxx=5". Other channels keep the default. */
+export function youtubeDailyCap(accountId: string, raw = process.env.SOCIAL_HUB_YOUTUBE_CHANNEL_CAPS): number {
+  for (const pair of String(raw || "").split(",")) {
+    const [id, n] = pair.split("=").map((s) => s.trim());
+    if (id === accountId && Number.isInteger(Number(n)) && Number(n) >= 1 && Number(n) <= 10) return Number(n);
+  }
+  return YOUTUBE_DAILY_UPLOAD_CAP;
+}
+
 export class SocialHub {
   private providers: Record<SocialNetwork, SocialProvider>;
   private fetchImpl: FetchLike;
@@ -240,9 +249,9 @@ export class SocialHub {
       if (result.status === "published") continue;
       const cred = await this.opts.credentials.get(target.network, target.accountId);
       if (!cred) { result.status = "failed"; result.error = "cuenta no conectada"; continue; }
-      if (target.network === "youtube" && this.youtubeUploadsOnDay(target.accountId, post) >= YOUTUBE_DAILY_UPLOAD_CAP) {
+      if (target.network === "youtube" && this.youtubeUploadsOnDay(target.accountId, post) >= youtubeDailyCap(target.accountId)) {
         result.status = "failed";
-        result.error = `youtube: dailyCapReached: ya hay ${YOUTUBE_DAILY_UPLOAD_CAP} Shorts hoy en este canal (límite para no agotar la cuota de la API)`;
+        result.error = `youtube: dailyCapReached: ya hay ${youtubeDailyCap(target.accountId)} Shorts hoy en este canal (límite para no agotar la cuota de la API)`;
         continue;
       }
       while (result.attempts < maxAttempts) {
