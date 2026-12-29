@@ -587,7 +587,7 @@ async function privateFile(value: string | undefined, max: number) {
         throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");
     return text;
 }
-async function configuredOperatorConfig(env: NodeJS.ProcessEnv) {
+export async function configuredOperatorConfig(env: NodeJS.ProcessEnv) {
     const inline = env.SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON?.trim();
     const filePath = env.SOFTWARE_FACTORY_OPERATOR_CONFIG?.trim();
     if (inline && Buffer.byteLength(inline) > 65_536) throw Error("FACTORY_OPERATOR_PRIVATE_FILE_INVALID");

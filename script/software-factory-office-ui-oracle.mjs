@@ -5,23 +5,20 @@ import { chromium } from 'playwright';
 import { launchOfficeUiFixture } from './software-factory-office-ui-fixture.mjs';
 import { collectStaticBundle, validateStaticBundle } from './software-factory-ui-static.mjs';
 import { isExpectedInitialSessionError } from './software-factory-ui-console.mjs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 const digest = b => createHash('sha256').update(b).digest('hex');
-export async function runOfficeUiOracle({ staticRoot = '/static', provenancePath = '/input/provenance.json', evidenceRoot = '/evidence' } = {}) {
-const input = JSON.parse(await readFile(provenancePath, 'utf8'));
+const input = JSON.parse(await readFile('/input/provenance.json', 'utf8'));
 assert.equal(input.scope, 'office-ui-regression');
 assert.notEqual(input.baseSha, input.headSha);
 const journeyIds = ['office-session-login', 'office-company-navigation'];
-await mkdir(path.join(evidenceRoot, 'screenshots'), { recursive: true });
+await mkdir('/evidence/screenshots', { recursive: true });
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const versions = [];
 try {
     for (const role of ['baseline', 'candidate']) {
         const headSha = role === 'baseline' ? input.baseSha : input.headSha;
-        const actual = validateStaticBundle(await collectStaticBundle(path.join(staticRoot, role)));
+        const actual = validateStaticBundle(await collectStaticBundle(`/static/${role}`));
         assert.deepEqual(actual, input[role].staticManifest);
-        const fixture = await launchOfficeUiFixture(path.join(staticRoot, role), headSha), cases = [];
+        const fixture = await launchOfficeUiFixture(`/static/${role}`, headSha), cases = [];
         try {
             for (const viewport of ['desktop', 'mobile'])
                 for (const scenarioId of journeyIds) {
@@ -101,7 +98,7 @@ try {
                     try {
                         const bytes = await page.screenshot({ fullPage: true, timeout: 10000 });
                         screenshotSha256 = digest(bytes);
-                        await writeFile(path.join(evidenceRoot, screenshot), bytes, { flag: 'wx' });
+                        await writeFile(`/evidence/${screenshot}`, bytes, { flag: 'wx' });
                     }
                     catch {
                         record('Screenshot unavailable');
@@ -129,11 +126,6 @@ finally {
 const [baseline, candidate] = versions;
 const regressions = candidate.cases.filter((c, i) => !c.passed && baseline.cases[i].passed).map(c => `${c.viewport}:${c.scenarioId}`);
 const report = { version: 1, projectId: input.projectId, synthetic: true, scope: 'office-ui-regression', createdAt: new Date().toISOString(), scenarioSha256: digest(JSON.stringify(journeyIds)), baseline, candidate, passed: candidate.cases.every(c => c.passed), regressions, provenance: input, coverage: 'Compiled Asistente UI, baseline authentication and synthetic services. Does not certify role-work improvements or live deployment.' };
-await writeFile(path.join(evidenceRoot, 'evidence.json'), JSON.stringify(report), { flag: 'wx', mode: 0o600 });
+await writeFile('/evidence/evidence.json', JSON.stringify(report), { flag: 'wx', mode: 0o600 });
 if (!report.passed)
     process.exitCode = 1;
-return report;
-}
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  await runOfficeUiOracle();
-}

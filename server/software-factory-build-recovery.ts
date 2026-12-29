@@ -24,6 +24,8 @@ export const buildRecoverySchemaSql = `CREATE TABLE IF NOT EXISTS software_facto
 );`;
 // Mirror the reviewed harness data without importing its executable CLI into the
 // production CJS bundle. A regression test requires exact equality with the CLI.
+/** Also the server-side source of the pinned UI harness list: the CLI module itself has
+ * top-level await and cannot be bundled into the CommonJS web server. */
 export const RECOVERY_HARNESS_FILES = ['script/software-factory-office-ui-acceptance.ts', 'script/software-factory-office-ui-fixture.mjs', 'script/software-factory-office-ui-oracle.mjs', 'script/software-factory-ui-console.mjs', 'script/software-factory-ui-static.mjs', 'script/software-factory-role-acceptance.ts', 'server/software-factory-role-acceptance.ts', 'server/software-factory-role-deadline.ts', 'server/office-role-snapshots.ts'];
 export const RECOVERY_FIXED_PATHS = ['.github/workflows/factory-candidate-checks.yml', ...RECOVERY_HARNESS_FILES];
 /** The job's persisted per-order selection plus the fixed workflow/harness files. */

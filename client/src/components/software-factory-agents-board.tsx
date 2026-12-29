@@ -14,10 +14,14 @@ const BADGE: Record<FactoryAgentRow["state"], [string, string]> = {
   bloqueado: ["Bloqueado", "bg-rose-500/15 text-rose-300 border-rose-400/30"],
 };
 const OPERATOR_STATE: Record<NonNullable<FactoryAgentsView["operator"]>["state"], string> = {
-  disabled: "Desactivado", starting: "Comprobando", ready: "Listo", blocked: "Bloqueado",
+  disabled: "Desactivado", standby: "En espera", starting: "Comprobando", ready: "Listo", blocked: "Bloqueado",
 };
 const OPERATOR_REASON: Record<string, string> = {
   FACTORY_OPERATOR_AUTOSTART_DISABLED: "El arranque automático no está habilitado.",
+  FACTORY_OPERATOR_GITHUB_LANE_ONLY: "Las órdenes las hace la fábrica de GitHub. Este servidor no tiene Docker, así que no trabaja ni gasta.",
+  FACTORY_OPERATOR_GITHUB_LANE_PRIMARY: "Las órdenes las hace la fábrica de GitHub. Este servidor es solo el respaldo.",
+  FACTORY_OPERATOR_WAITING_FOR_ORDER: "Apagado hasta que haya una orden permitida.",
+  FACTORY_OPERATOR_FACTORY_PAUSED: "La fábrica está pausada.",
   FACTORY_OPERATOR_PRODUCTION_ONLY: "El operador solo arranca en producción.",
   FACTORY_OPERATOR_PREFLIGHT_RUNNING: "Comprobando Docker, credenciales, créditos y repositorio antes de admitir órdenes.",
   FACTORY_OPERATOR_READY: "Preflight aprobado; admite solo órdenes permitidas.",

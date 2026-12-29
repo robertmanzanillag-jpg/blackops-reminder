@@ -31,6 +31,16 @@ test("CEO order interrupts only the idle poll and duplicate notifications coales
  } finally {shutdown.abort();await loop;}
  assert.equal(clock.timers.size,0);
 });
+test("on-demand loop ends after its short idle period, but an order saved meanwhile keeps it working",async()=>{
+ const {notifyFactoryOrderSaved}=await import("../server/software-factory-loop");
+ const clock=new Clock(),f=setup(clock);
+ const worker=createSoftwareFactoryWorker({store:f.store as any,now:()=>new Date(clock.time)});
+ const loop=runSoftwareFactoryLoop(worker,{clock,signal:new AbortController().signal,stopAfterIdleMs:60000});await flush();
+ await clock.advance(59000);notifyFactoryOrderSaved();await flush();
+ assert.equal(f.calls.filter(call=>call==="claim").length,2);
+ await clock.advance(60000);assert.equal(await loop,"idle");
+ const total=f.calls.length;await clock.advance(FACTORY_IDLE_POLL_MS);assert.equal(f.calls.length,total);assert.equal(clock.timers.size,0);
+});
 test("confirmed idle maintains process presence while claims remain hourly and stop clears timers",async()=>{
  const clock=new Clock(),f=setup(clock),shutdown=new AbortController();
  const worker=createSoftwareFactoryWorker({store:f.store as any,now:()=>new Date(clock.time)});

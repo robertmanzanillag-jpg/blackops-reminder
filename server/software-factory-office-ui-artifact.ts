@@ -2,7 +2,7 @@ import {verifiedGitHubArtifactLocation} from "./software-factory-artifact-host";
 import { createHash } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { officeUiSimulationEvidence, OFFICE_UI_JOURNEYS } from './software-factory-office-ui-evidence';
-import { OFFICE_UI_HARNESS_FILES } from '../script/software-factory-ui-static.mjs';
+import { RECOVERY_HARNESS_FILES as OFFICE_UI_HARNESS_FILES } from './software-factory-build-recovery';
 const repository = 'robertmanzanillag-jpg/blackops-reminder', root = `https://api.github.com/repos/${repository}`;
 const digest = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const paths = ['evidence.json', ...['baseline', 'candidate'].flatMap(role => ['desktop', 'mobile'].flatMap(viewport => OFFICE_UI_JOURNEYS.map(journey => `screenshots/${role}-${viewport}-${journey}.png`)))];

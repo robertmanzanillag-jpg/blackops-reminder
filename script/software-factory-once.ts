@@ -1,6 +1,7 @@
 import {observePostgresPool} from "../server/postgres-pool-safety";
 // Dedicated trusted entrypoint: never loads repository .env or arbitrary adapters.
 import { runSoftwareFactoryOnce } from "../server/software-factory-once";
+import { randomUUID } from "node:crypto";
 import { factoryOnceFailure, type FactoryOncePhase } from "../server/software-factory-diagnostics";
 import { blackopsApplicationName } from "../server/agent-council-store";
 
@@ -27,11 +28,14 @@ async function main() {
     validateFactoryWorkerOptions(config);
     if (config.store !== store || config.releaseMode !== "review-only" || config.discoveryMode !== "company-orders-only") throw Error("FACTORY_ONCE_SCOPE_INVALID");
     phase = "state";
+    // Marks this primary lane alive, so a Replit standby never takes orders this lane can do.
+    const workerId = `factory-github-${randomUUID()}`;
+    await store.heartbeat(workerId);
     const state = await store.status(owner);
     if (!state.configured) throw Error("FACTORY_ONCE_NOT_CONFIGURED");
     if (state.paused) { console.log(JSON.stringify({ reason: "paused", progressed: 0 })); return; }
     phase = "execution";
-    const result = await runSoftwareFactoryOnce(createSoftwareFactoryWorker({ ...config, store, scheduleOwner: owner }), { signal: shutdown.signal, maxStages: 4, durationMs: 30 * 60 * 1000,
+    const result = await runSoftwareFactoryOnce(createSoftwareFactoryWorker({ ...config, store, workerId, scheduleOwner: owner }), { signal: shutdown.signal, maxStages: 4, durationMs: 30 * 60 * 1000,
       onFailure: (stage, error) => console.error(JSON.stringify(factoryOnceFailure(error, "execution", stage))) });
     console.log(JSON.stringify(result));
     if (["quarantined", "aborted"].includes(result.reason)) process.exitCode = 1;
