@@ -115,11 +115,11 @@
     },
     {
       "path": "server/software-factory-asistente-build.ts",
-      "sha256": "46d6817267bd547137be408d63c8b4d6634ae4a467529f6dca18278fd2338951"
+      "sha256": "ddaa8832c6762edb95d914996bb3e648765e1a21bb5cc34dd5dedb35d3b573e7"
     },
     {
       "path": "server/software-factory-asistente-operator.ts",
-      "sha256": "21390e7cabc7d65bc8888a118c7d59f448c1f675144e28e1991a2aec3b127d88"
+      "sha256": "a839a10d991a70a425ffc5f26aff3f5876ef5ee4ed6f685d07e9106041acf218"
     },
     {
       "path": "server/software-factory-asistente-review.ts",

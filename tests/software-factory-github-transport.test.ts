@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createAsistenteGitHubTransport} from "../server/software-factory-github-transport";
+import {createAsistenteGitHubConnectorTransport,createAsistenteGitHubTransport} from "../server/software-factory-github-transport";
 test("dedicated transport cannot send its credential outside Asistente or use unapproved write endpoints",async()=>{
  let calls=0;
  const token="github_pat_"+"a".repeat(60), root="https://api.github.com/repos/robertmanzanillag-jpg/blackops-reminder";
@@ -37,4 +37,14 @@ test("artifact redirect is manual only for exact read-only ZIP endpoint and neve
  assert.equal((await request(root+"/actions/artifacts/8/zip",{signal:new AbortController().signal})).status,302);
  for(const suffix of ["/actions/artifacts/8/zip?other=1","/actions/artifacts/8","/actions/artifacts/0/zip"])await assert.rejects(request(root+suffix,{signal:new AbortController().signal}));
  await assert.rejects(request(root+"/actions/artifacts/8/zip",{method:"POST",signal:new AbortController().signal}));assert.equal(calls,1);
+});
+
+test("the cloud token can read the pinned Actions checks and their evidence; the Replit connector cannot",async()=>{
+ const root="https://api.github.com/repos/robertmanzanillag-jpg/blackops-reminder",sha="a".repeat(40);let calls=0;
+ const token=createAsistenteGitHubTransport("github_pat_"+"d".repeat(60),(async()=>{calls++;return Response.json({});}) as typeof fetch);
+ const connector=createAsistenteGitHubConnectorTransport(async()=>{throw Error("NOT_EXPECTED");});
+ const signal=new AbortController().signal,reads=["/contents/.github/workflows/factory-candidate-checks.yml?ref="+sha,`/actions/workflows/7/runs?head_sha=${sha}&event=push&per_page=100`,"/actions/runs/9","/actions/runs/9/attempts/1/jobs?per_page=100","/actions/runs/9/artifacts?per_page=100"];
+ for(const read of reads){await token(root+read,{signal});await assert.rejects(connector(root+read,{signal}),/READ_DENIED/);await assert.rejects(token(root+read,{method:"POST",signal}),/WRITE_DENIED/);}
+ assert.equal(calls,reads.length);
+ for(const read of ["/contents/.github/CODEOWNERS?ref="+sha,"/contents/.github/workflows/x.yml?ref=main","/actions/secrets","/actions/runs/9/logs"])await assert.rejects(token(root+read,{signal}),/READ_DENIED/);
 });

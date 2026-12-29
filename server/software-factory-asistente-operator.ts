@@ -92,11 +92,20 @@ export function buildDefaultAsistenteOperatorConfig(owner: string, since: string
         autoAdmit: { enabled: true, since, maxPerDay: 5, systemOrders: false, historicalOrderIds: [FACTORY_OPERATOR_LEGACY_ORDER_ID] },
     });
 }
+/** Which trusted runner verifies candidates. "actions": GitHub cloud workflows
+ * (private config names the Actions checks and UI evidence) - no Docker images
+ * and no activation window. "docker": the Replit-hosted autostart operator. Any
+ * Replit marker, including the autostart cutoff, always selects Docker. */
+export type FactoryCheckLane = "actions" | "docker";
+export function factoryCheckLane(config: { checks?: unknown; ui?: unknown }, env: NodeJS.ProcessEnv): FactoryCheckLane {
+    const replit = [env.REPL_ID, env.REPLIT_DEPLOYMENT, env.SOFTWARE_FACTORY_AUTOSTART_SINCE].some(value => value?.trim());
+    return config.checks && config.ui && !replit ? "actions" : "docker";
+}
 /** Deployment cutoff can only move forward. Older CEO orders remain excluded
  * except for the single code-bounded order id approved for recovery. */
 export function applyFactoryOperatorActivationWindow(raw: unknown, env: NodeJS.ProcessEnv = process.env) {
     const config = validateAsistenteOperatorConfig(raw);
-    if (env.SOFTWARE_FACTORY_ENABLED !== "true") return config;
+    if (env.SOFTWARE_FACTORY_ENABLED !== "true" || factoryCheckLane(config, env) === "actions") return config;
     const requestedSince = env.SOFTWARE_FACTORY_AUTOSTART_SINCE?.trim();
     const requestedAt = requestedSince ? Date.parse(requestedSince) : NaN;
     if (!Number.isFinite(requestedAt) || !z.string().datetime().safeParse(requestedSince).success) throw Error("FACTORY_OPERATOR_ACTIVATION_TIME_REQUIRED");
@@ -188,6 +197,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     apiPrice?: FactoryApiPrice;
     download: typeof fetch;
     readUi?: OperatorUiReader;
+    /** Candidate verification lane; defaults to Docker. "actions" never touches Docker. */
+    checkLane?: FactoryCheckLane;
     /** Test seam for the trusted isolated Docker checks; production uses pinned runners. */
     dockerChecks?: ReturnType<typeof createAsistenteFactoryDockerChecks>;
     recoveryPrevious?: import('./software-factory-pipeline').FactoryPipelineDependencies['recoveryPrevious'];
@@ -219,7 +230,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
 }) {
     const config = validateAsistenteOperatorConfig(raw), { store, credits, now } = deps;
     if ((config.ui && config.checks && (config.ui.workflowId !== config.checks.workflowId || config.ui.workflowSha256 !== config.checks.workflowSha256)) ||
-        (config.orders.length > 0 && (!config.ui || !config.checks || typeof deps.readUi !== "function")) ||
+        (deps.checkLane === "actions" && deps.dockerChecks) ||
+        ((config.orders.length > 0 || deps.checkLane === "actions") && (!config.ui || !config.checks || typeof deps.readUi !== "function")) ||
         new Set(config.orders.map(o => o.id)).size !== config.orders.length)
         throw Error("FACTORY_OPERATOR_CONFIGURATION_INVALID");
     const owner = config.owner, ownerKey = createHash("sha256").update(owner).digest("hex");
@@ -370,7 +382,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             throw Error("FACTORY_OPERATOR_ADMISSION_UNCONFIRMED");
         }
     };
-    const readAcceptance = config.orders.length ? createRoleAcceptanceArtifactReader({
+    const actionsLane = deps.checkLane === "actions";
+    const readAcceptance = config.orders.length || actionsLane ? createRoleAcceptanceArtifactReader({
         apiRequest: deps.githubRequest, download: deps.download, archiveHosts: config.archiveHosts,
         allowGitHubResultsAzureHosts: config.allowGitHubResultsAzureHosts, now: () => now().getTime(),
     }) : undefined;
@@ -385,11 +398,13 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     const routesFor = (openAiModel: typeof model): FactoryModelRoute[] | undefined => deps.provider === "anthropic" ? [claudeRoute!]
         : claudeRoute ? [{ provider: "openai", ledger: credits.ledger, model: openAiModel }, claudeRoute] : undefined;
     const draftsToday = async (at: Date, signal?: AbortSignal) => { signal?.throwIfAborted(); return countDraftPullRequestsToday(await store.list(owner), at, ownerKey); };
-    const dockerChecks = deps.dockerChecks ?? createAsistenteFactoryDockerChecks({
+    const dockerChecks = actionsLane ? undefined : deps.dockerChecks ?? createAsistenteFactoryDockerChecks({
         nodeRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_NODE_IMAGE, timeoutMs: 300000 }),
         browserRunner: createDockerFactoryRunner({ image: FACTORY_ASISTENTE_BROWSER_IMAGE, timeoutMs: 300000, shmSize: "256m" }),
     });
     const preflight = async (signal: AbortSignal = AbortSignal.timeout(30000)) => {
+        // The Actions lane verifies its workflow identity per build, before any credit.
+        if (!dockerChecks) return;
         await project();
         await orders();
         await dockerChecks.preflight(signal);
@@ -402,7 +417,7 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         assertFactoryCreditReady(await credits.ledger.status(), minimumCredit, credits.pricing.validUntil, now().getTime());
         signal.throwIfAborted();
     };
-    const build = createAsistenteFactoryBuild({ ledger: credits.ledger, githubRequest: deps.githubRequest, model: buildModel, baseBranch: config.baseBranch, writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder, dailyDraftLimit: { maxPerDay: config.maxDraftPullRequestsPerDay, countToday: draftsToday }, ...(config.checks ? { checks: config.checks } : {}), dockerChecks, maxOutputTokens: config.maxOutputTokens, readAcceptance, now, routes: routesFor(buildModel) });
+    const build = createAsistenteFactoryBuild({ ledger: credits.ledger, githubRequest: deps.githubRequest, model: buildModel, baseBranch: config.baseBranch, writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder, dailyDraftLimit: { maxPerDay: config.maxDraftPullRequestsPerDay, countToday: draftsToday }, ...(config.checks ? { checks: config.checks } : {}), ...(dockerChecks ? { dockerChecks } : {}), maxOutputTokens: config.maxOutputTokens, readAcceptance, now, routes: routesFor(buildModel) });
     const review = createAsistenteIndependentReview({ ledger: credits.ledger, model, load: createAsistenteReviewSourceLoader(client, { writeRoots: config.writeRoots, maxFilesPerOrder: config.maxFilesPerOrder }), now, maxOutputTokens: Math.min(config.maxOutputTokens, 4096), routes: routesFor(model) });
     const selectFiles = createFactoryOrderFileSelector({ ledger: credits.ledger, model, routes: routesFor(model), roots: config.writeRoots, maxFiles: config.maxFilesPerOrder, maxOutputTokens: config.maxOutputTokens,
         listPaths: (baseSha, signal) => listFactorySelectablePaths(client, baseSha, config.writeRoots, signal),
@@ -472,6 +487,13 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
     return { owner, store, reservationCents: config.reservations.discover, readMainOrder, admitWithinCredits, reviewSweep, preflight,
         async createFactoryWorkerOptions() { await project(); return createTrustedFactoryProposalWorkerOptions({ owner, store, now, recoveryPrevious:deps.recoveryPrevious, reservations: config.reservations, scheduleCompanyOrders: scheduleWithReviews, stages: { discover, build, review, simulate: async (p, state, context) => {
             if (!state.candidate || p.id !== config.projectId || p.repo !== ASISTENTE_REPOSITORY) throw Error("FACTORY_OPERATOR_CANDIDATE_REQUIRED");
+            if (!dockerChecks) {
+                const urls = state.evidence.filter(e => e.kind === "tests" && e.passed && e.headSha === state.candidate!.headSha && e.baseSha === state.candidate!.baseSha)
+                    .flatMap(e => e.artifactIds).filter(id => /^https:\/\/github\.com\/robertmanzanillag-jpg\/blackops-reminder\/actions\/runs\/[1-9][0-9]*$/.test(id));
+                if (urls.length !== 1) throw Error("FACTORY_OPERATOR_RUN_UNVERIFIED");
+                return { costCents: 0, evidence: await deps.readUi!({ projectId: p.id, baseSha: state.candidate.baseSha, headSha: state.candidate.headSha,
+                    runId: Number(urls[0].split("/").pop()), signal: context.signal }) };
+            }
             const tests = state.evidence.filter(e => e.kind === "tests" && e.passed && e.warnings.length === 0 &&
                 e.projectId === p.id && e.headSha === state.candidate!.headSha && e.baseSha === state.candidate!.baseSha);
             if (tests.length !== 1 || !Array.isArray(state.candidate.changedFiles)) throw Error("FACTORY_OPERATOR_DOCKER_EVIDENCE_REQUIRED");
@@ -666,10 +688,11 @@ async function installed(store: Store) {
     const anthropicApiAuthority = { store: configuredSoftwareFactoryStore, owner: () => config.owner };
     // UI evidence is optional on this line: only build the reader when the operator config names a UI workflow.
     const readUi = config.ui ? createOfficeUiArtifactReader({ apiRequest: githubRequest, download: fetch, archiveHosts: config.archiveHosts, allowGitHubResultsAzureHosts: config.allowGitHubResultsAzureHosts, ...config.ui, now }) : undefined;
-    const dockerChecks = env.SOFTWARE_FACTORY_DOCKER_ORIGIN && env.NODE_ENV === 'production'
+    const checkLane = factoryCheckLane(config, env);
+    const dockerChecks = checkLane === "docker" && env.SOFTWARE_FACTORY_DOCKER_ORIGIN && env.NODE_ENV === 'production'
         ? (await import('./software-factory-docker-relay')).replitDockerRelay(env.SOFTWARE_FACTORY_DOCKER_ORIGIN,env.SOFTWARE_FACTORY_DOCKER_PAIRING_KEY || '')
         : undefined;
-    return createAsistenteOperatorComposition(config, { dockerChecks, store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
+    return createAsistenteOperatorComposition(config, { checkLane, dockerChecks, store, credits, githubRequest, modelRequest, provider: selected.provider, creditProviderAvailable: !cooldowns[selected.provider], anthropicApiAuthority,
         ...("apiPrice" in selected && selected.apiPrice ? {apiPrice:selected.apiPrice}:{}),
         ...("fallback" in selected && selected.fallback ? { fallback: selected.fallback } : {}), ...("priorLedgers" in selected ? { priorLedgers: selected.priorLedgers } : {}),
         // Claude admission rows (any month) count as history even when the
