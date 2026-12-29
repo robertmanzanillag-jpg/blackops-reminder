@@ -116,7 +116,17 @@ function validateWriteRoute(target: URL, route: string, init: RequestInit) {
   return false;
 }
 
-function validateRequest(url: string, init: RequestInit): ValidatedRequest {
+/** Reads needed by the GitHub Actions check lane (dedicated token only): the
+ * pinned workflow source, its runs, their jobs and their artifact listings. */
+function validateActionsReadRoute(target: URL, route: string) {
+  if (/^\/contents\/\.github\/workflows\/[A-Za-z0-9_-]+\.ya?ml$/.test(route)) {
+    const ref = target.searchParams.get("ref");
+    return !!ref && sha.test(ref) && queryExactly(target, { ref });
+  }
+  return /^\/actions\/(?:workflows\/[1-9][0-9]{0,19}\/runs|runs\/[1-9][0-9]{0,19}(?:\/artifacts|\/attempts\/[1-9][0-9]{0,5}\/jobs)?)$/.test(route);
+}
+
+function validateRequest(url: string, init: RequestInit, actionsReads = false): ValidatedRequest {
   const target = new URL(url);
   const method = (init.method || "GET").toUpperCase();
   const route = target.pathname.startsWith(REPOSITORY_ROOT)
@@ -129,7 +139,7 @@ function validateRequest(url: string, init: RequestInit): ValidatedRequest {
   }
   init.signal.throwIfAborted();
   const permitted = method === "GET"
-    ? validateReadRoute(target, route)
+    ? validateReadRoute(target, route) || (actionsReads && validateActionsReadRoute(target, route))
     : validateWriteRoute(target, route, init);
   if (!permitted) throw Error(method === "GET" ? "FACTORY_GITHUB_TRANSPORT_READ_DENIED" : "FACTORY_GITHUB_TRANSPORT_WRITE_DENIED");
 
@@ -147,7 +157,7 @@ function validateRequest(url: string, init: RequestInit): ValidatedRequest {
 export function createAsistenteGitHubTransport(token: string, transport: typeof fetch = fetch) {
   if (!/^github_pat_[A-Za-z0-9_]{40,250}$/.test(token)) throw Error("FACTORY_GITHUB_CREDENTIAL_REQUIRED");
   return async (url: string, init: RequestInit): Promise<Response> => {
-    const request = validateRequest(url, init);
+    const request = validateRequest(url, init, true);
     request.headers.set("Authorization", `Bearer ${token}`);
     const route = request.target.pathname.slice(REPOSITORY_ROOT.length);
     const artifactZip = request.method === "GET" && /^\/actions\/artifacts\/[1-9][0-9]{0,19}\/zip$/.test(route);

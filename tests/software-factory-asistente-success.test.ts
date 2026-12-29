@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createAsistenteFactoryBuild } from "../server/software-factory-asistente-build";
 import { createSharedOpenAiCreditLedger, type SharedCreditState } from "../server/shared-openai-credit-ledger";
+import { createAsistenteGitHubTransport } from "../server/software-factory-github-transport";
 import type { FactoryProject } from "../server/software-factory";
 import type { FactoryPipelineState } from "../server/software-factory-pipeline";
 
@@ -15,7 +16,8 @@ const tree = (text: string, regression: string) => gitHash("tree", Buffer.concat
   Buffer.from("40000 tests\0"), Buffer.from(testSubtree(regression), "hex"),
 ]));
 
-test("Asistente exact source to tested draft PR charges shared credit once and never enables release", async () => {
+for (const lane of ["docker", "actions"] as const)
+test(`Asistente exact source to tested draft PR charges shared credit once and never enables release (${lane} lane)`, async () => {
   const repository = "robertmanzanillag-jpg/blackops-reminder", baseBranch = "codex/office-integrated-repair-20261106";
   const base = "a".repeat(40), head = "b".repeat(40), at = "2026-11-06T12:00:00.000Z", now = () => new Date(at);
   const before = "export const count = 1;\n", after = "export const count = 2;\n";
@@ -23,6 +25,7 @@ test("Asistente exact source to tested draft PR charges shared credit once and n
   const patch = "diff --git a/server/agent-search.ts b/server/agent-search.ts\n--- a/server/agent-search.ts\n+++ b/server/agent-search.ts\n@@ -1,1 +1,1 @@\n-export const count = 1;\n+export const count = 2;\ndiff --git a/tests/agent-search.test.ts b/tests/agent-search.test.ts\n--- a/tests/agent-search.test.ts\n+++ b/tests/agent-search.test.ts\n@@ -1,1 +1,1 @@\n-export const regression = 1;\n+export const regression = 2;\n";
   const patchSha = createHash("sha256").update(patch).digest("hex"), branch = `factory/${base}-${patchSha}`;
   const workflow = "trusted fixture workflow", workflowPath = ".github/workflows/factory-candidate-checks.yml";
+  const verified = lane === "docker" ? "docker" : "checks";
   const calls: string[] = []; let pushed = false, checked = false, prCreated = false, modelCalls = 0;
   let credit: SharedCreditState = { version: 1, grant: null, lastObservedAt: null, reservations: [] };
   const ledger = createSharedOpenAiCreditLedger({ grant: { id: "shared-grant", accountScope: "shared-account", availableMicroUsd: 100_000,
@@ -34,13 +37,13 @@ test("Asistente exact source to tested draft PR charges shared credit once and n
   await ledger.settle({ key: "office:review", actualMicroUsd: 20_000, evidenceId: "office-response" });
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
   const build = createAsistenteFactoryBuild({ ledger, baseBranch, maxFilesPerOrder: 6, maxOutputTokens: 1000, now, maxPolls: 1,
-    dockerChecks: { verifyBaseFingerprint: async ({baseSha,testPaths,signal}) => {
+    ...(lane === "docker" ? { dockerChecks: { verifyBaseFingerprint: async ({baseSha,testPaths,signal}) => {
       assert.equal(baseSha,base); assert.deepEqual(testPaths,["tests/agent-search.test.ts"]); assert.equal(signal.aborted,false);
       return {fingerprintSha256:createHash("sha256").update(base).digest("hex")};
     }, preflight: async () => ({}), verifyCandidate: async ({ candidate, testPaths, signal }) => {
       calls.push("docker"); assert.equal(signal.aborted, false); assert.equal(candidate.baseSha, base); assert.equal(candidate.headSha, head);
       assert.deepEqual(testPaths, ["tests/agent-search.test.ts"]); return { artifactIds: ["factory-asistente-docker-v1:tests", "factory-asistente-docker-v1:build"] };
-    } },
+    } } } : {}),
     checks: { workflowId: 7, workflowPath, workflowSha256: createHash("sha256").update(workflow).digest("hex"), jobName: "isolated", testStep: "test", buildStep: "build", browserStep: "browser" },
     model: { apiPrice: { model: "gpt-4.1-mini-2025-04-14", inputNanoUsdPerToken: 400, outputNanoUsdPerToken: 1600, cachedInputNanoUsdPerToken: 100, cacheWrite30mNanoUsdPerToken: 500, cacheWrite12hNanoUsdPerToken: 800, maxInputTokens:1_049_600, validUntil: "2026-11-20T00:00:00.000Z", evidenceSha256: "a".repeat(64) }, model: "gpt-4.1-mini-2025-04-14", inputNanoUsdPerToken: 400, outputNanoUsdPerToken: 1600,
       pricingValidUntil: "2026-11-20T00:00:00.000Z", now, maxInputTokens: 12000, request: async (url, init) => {
@@ -51,7 +54,9 @@ test("Asistente exact source to tested draft PR charges shared credit once and n
         return json({ id: "resp_factory_patch", object: "response", model: body.model, status: "completed", usage: { input_tokens: 100, output_tokens: 100, total_tokens: 200, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } },
          output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify({edits:[{path:"server/agent-search.ts",before,after},{path:"tests/agent-search.test.ts",before:testBefore,after:testAfter}]}) }] }] });
       } },
-    githubRequest: async (url, init) => {
+    // The real token transport used by the GitHub workflows: its route allowlist is part of the lane.
+    githubRequest: createAsistenteGitHubTransport("github_pat_" + "a".repeat(60), (async (input: string, init: RequestInit) => {
+      const url = String(input);
       const prefix = `https://api.github.com/repos/${repository}`; assert.ok(url.startsWith(prefix));
       const route = url.slice(prefix.length), method = init.method ?? "GET", body = init.body ? JSON.parse(String(init.body)) : undefined;
       if (method === "GET" && route === "") return json({ full_name: repository, private: false, archived: false, disabled: false, default_branch: "main" });
@@ -83,10 +88,10 @@ test("Asistente exact source to tested draft PR charges shared credit once and n
       if (method === "GET" && route.startsWith("/actions/runs/1/attempts/1/jobs?")) { calls.push("checks"); checked = true; return json({ total_count: 1, jobs: [
         { run_id: 1, head_sha: head, run_attempt: 1, name: "isolated", status: "completed", conclusion: "success", completed_at: at, labels: ["ubuntu-24.04"], steps: ["test", "build", "browser"].map(name => ({ name, status: "completed", conclusion: "success" })) }] }); }
       if (method === "GET" && route.startsWith("/pulls?")) return json([]);
-       if (method === "POST" && route === "/pulls") { assert.equal(calls.includes("docker"), true); assert.equal(body.draft, true); assert.equal(body.base, baseBranch); assert.equal(body.head, branch); assert.equal(prCreated, false); prCreated = true; calls.push("pr");
+       if (method === "POST" && route === "/pulls") { assert.equal(calls.includes(verified), true); assert.equal(body.draft, true); assert.equal(body.base, baseBranch); assert.equal(body.head, branch); assert.equal(prCreated, false); prCreated = true; calls.push("pr");
         return json({ number: 9, state: "open", draft: true, html_url: `https://github.com/${repository}/pull/9`, head: { ref: branch, sha: head, repo: { full_name: repository } }, base: { ref: baseBranch, repo: { full_name: repository } } }, 201); }
       throw Error(`Unexpected synthetic request: ${method} ${route}`);
-    },
+    }) as typeof fetch),
   });
   const project = { id: "asistente", repo: repository } as FactoryProject;
   const state = { version: 1, projectId: project.id, rootJobId: "root-order", repairAttempts: 0, finding: { baseSha: base, regressionScenarioId: "company-order-checks-v1", request: "Improve agent search", sourcePaths: ["server/agent-search.ts", "tests/agent-search.test.ts"] } } as FactoryPipelineState;
@@ -95,9 +100,10 @@ test("Asistente exact source to tested draft PR charges shared credit once and n
   if (!("candidate" in result)) return;
   assert.equal(result.candidate.headSha, head); assert.equal(result.candidate.prUrl, `https://github.com/${repository}/pull/9`);
   assert.equal(result.candidate.risk, "unknown"); assert.equal(result.candidate.reversible, false);
+  if (lane === "actions") assert.ok(result.tests.artifactIds.includes(`https://github.com/${repository}/actions/runs/1`));
   assert.equal(result.tests.headSha, head); assert.equal(result.costCents, 1);
-  assert.deepEqual(calls, ["count", "model", "push", "docker", "pr"]);
+  assert.deepEqual(calls, ["count", "model", "push", verified, "pr"]);
   assert.equal((await ledger.status()).spentMicroUsd, 30_000); assert.equal((await ledger.status()).reservedMicroUsd, 0);
   await build(project, state, { signal: new AbortController().signal, maxCostCents: 2 });
-  assert.equal(modelCalls, 2); assert.deepEqual(calls, ["count", "model", "push", "docker", "pr"]);
+  assert.equal(modelCalls, 2); assert.deepEqual(calls, ["count", "model", "push", verified, "pr"]);
 });

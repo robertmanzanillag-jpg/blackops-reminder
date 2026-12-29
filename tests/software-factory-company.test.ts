@@ -65,14 +65,22 @@ test("admission diagnosis mirrors the admission filters and never exposes order 
   assert.doesNotMatch(JSON.stringify(summary), /búsqueda|order-1/);
   assert.deepEqual(summarizeOwnerOrderAdmission([order], undefined, new Date()).reasons, { passes_code_filters_config_unknown: 1 });
 });
-test("report orders remain outside the code-repair queue, including explicitly assigned report requests", () => {
+test("only report-only orders stay outside the code-repair queue; repairs that mention a report are admitted", () => {
   const auto = { enabled: true, since: "2026-11-01T00:00:00Z" };
   const assignedReport = { ...order, id: "ord-mxltmmpt-yihs", text: "Prepare the CEO report and summarize the open orders", assignees: [{ agentId: "code", status: "en_curso" as const, note: "" }] };
   const mixed = { ...order, text: "Prepare the CEO report and fix the login error" };
   assert.equal(classifyCompanyOrderAdmission(assignedReport, auto), "report_only_order");
   assert.throws(() => companyOrderJob(assignedReport, project, 1), /INELIGIBLE/);
-  assert.equal(classifyCompanyOrderAdmission(mixed, auto), "mixed_report_and_repair_order");
-  assert.throws(() => companyOrderJob(mixed, project, 1), /INELIGIBLE/);
+  for (const text of [mixed.text, "Corrige el informe semanal", "Fix the analysis page crash", "Arréglalo: el resumen del panel sale vacío", "Mejora la página de análisis"]) {
+    assert.equal(classifyCompanyOrderAdmission({ ...order, text }, auto), "eligible", text);
+    assert.doesNotThrow(() => companyOrderJob({ ...order, text }, project, 1), text);
+  }
+  for (const text of ["Prepara el informe del CEO", "Send me a status update", "Dame un informe de las mejoras de esta semana"]) {
+    assert.equal(classifyCompanyOrderAdmission({ ...order, text }, auto), "report_only_order", text);
+    assert.throws(() => companyOrderJob({ ...order, text }, project, 1), /INELIGIBLE/, text);
+  }
+  // The dedicated CEO report order never enters the code queue, whatever it says.
+  assert.equal(classifyCompanyOrderAdmission({ ...assignedReport, text: "Fix the login error" }, auto), "report_only_order");
   assert.doesNotThrow(() => companyOrderJob({ ...order, text: "Fix the Asistente login error" }, project, 1));
 });
 test("discovery request asks for a permanent regression test edit", async () => {
