@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
@@ -89,6 +90,7 @@ export function buildVerifiedMetricoolExport({ filename, text, network, observed
 /** UI-only acquisition: no private endpoints, extracted cookies, AI calls or
  * paid analytics API. A separate WebKit profile requires one owner login. */
 export async function acquireMetricoolExports({ context, authenticatedPage, now = () => new Date(), timezone = "America/New_York", networkTimeoutMs = 60_000, brandId = '6585226' }) {
+  assertMetricoolEnabled();
   if (!['6585226','6475033'].includes(brandId)) throw new Error('Unapproved brand');
   const pages = brandId === '6475033' ? KONG_EXPORT_PAGES : METRICOOL_EXPORT_PAGES;
   const imports = [], errors = {};
@@ -167,6 +169,7 @@ export async function acquireMetricoolExports({ context, authenticatedPage, now 
 }
 
 export async function acquireBrandPair({context, authenticatedPage, statePath, acquire = acquireMetricoolExports, secondaryTimeoutMs = 45000}) {
+  assertMetricoolEnabled();
   const save = async (file, value) => { await mkdir(path.dirname(file),{recursive:true});const tmp=file+'.'+process.pid+'.tmp';await writeFile(tmp,JSON.stringify(value),{mode:0o600});await rename(tmp,file); };
   const blackroom=await acquire({context,authenticatedPage,brandId:'6585226'});
   // Commit primary evidence before any optional secondary acquisition.
@@ -183,6 +186,7 @@ export async function acquireBrandPair({context, authenticatedPage, statePath, a
 }
 
 export async function runMetricoolExporter({ profileDir, statePath, login = false, headless = true }) {
+  assertMetricoolEnabled();
   const { webkit } = await import("playwright");
   const context = await webkit.launchPersistentContext(profileDir, { headless: login ? false : headless, acceptDownloads: true });
   try {

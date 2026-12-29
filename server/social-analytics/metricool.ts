@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED, assertMetricoolEnabled } from "../../shared/metricool-offline.mjs";
 import type { PostAnalytics, PostAnalyticsRequest, SocialAnalyticsProvider } from "./types";
 
 /** Metricool adapter (server side). ALL Metricool URL/auth/response parsing for
@@ -50,8 +51,9 @@ export function parseMetricoolTikTokPosts(payload: unknown): PostAnalytics[] {
 
 export const metricoolAnalyticsProvider: SocialAnalyticsProvider = {
   name: "metricool",
-  isConfigured: (env) => real(env.METRICOOL_USER_TOKEN) && real(env.METRICOOL_USER_ID),
+  isConfigured: (env) => !METRICOOL_DISABLED && real(env.METRICOOL_USER_TOKEN) && real(env.METRICOOL_USER_ID),
   async getPostAnalytics(request: PostAnalyticsRequest) {
+    assertMetricoolEnabled();
     const { env, accountId } = request;
     if (!real(env.METRICOOL_USER_TOKEN) || !real(env.METRICOOL_USER_ID)) throw new Error("missing_metricool_credentials");
     const url = new URL(`/api/v2/analytics/posts/${request.platform}`, METRICOOL_API);

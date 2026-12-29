@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { mkdir, lstat, realpath, writeFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +13,7 @@ async function boundedBody(response,limit=2*1024*1024){
 }
 export function readOnlyAnalyticsFetch(fetcher,signal){
   return async (input,init={})=>{
+    assertMetricoolEnabled();
     const url=new URL(String(input)),method=String(init.method??'GET').toUpperCase();
     if(url.protocol!=='https:'||url.username||url.password||url.port)throw Error('analytics_read_scope_required');
     const get=method==='GET'&&url.hostname==='app.metricool.com'&&(
@@ -27,6 +29,7 @@ export function readOnlyAnalyticsFetch(fetcher,signal){
   };
 }
 export async function collectClippersAccountAnalytics({workspaceRoot,now=new Date(),env=process.env,adapter,fetcher=fetch,maxCycleMs=90000}={}){
+  assertMetricoolEnabled();
   if(!(now instanceof Date)||!Number.isFinite(+now)||!Number.isInteger(maxCycleMs)||maxCycleMs<1||maxCycleMs>90000)throw Error('analytics_configuration_invalid');
   const root=await realpath(path.resolve(workspaceRoot||env.CLIPPERS_WORKSPACE_ROOT||'clippers_workspace'));
   const prior=(await privateOrchestraJson(root,'reports/clippers-account-analytics/latest.json',524288)).value;

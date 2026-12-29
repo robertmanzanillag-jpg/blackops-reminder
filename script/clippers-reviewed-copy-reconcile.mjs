@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import {reviewedDeliverySlot} from '../shared/clippers-reviewed-dispatch.mjs';
 // Bounded read-only provider reconciliation. No schedule/update/delete tool is called here.
 import {STREAMER_STATE_NAMESPACE,parseStreamerStateStrict} from './clippers-streamer-discovery.mjs';
@@ -7,6 +8,7 @@ import {approvedNativeMediaUrl,reviewedDerivativeDigest} from '../shared/clipper
 
 export async function reconcileReviewedDerivativeCopies({store,owner,metricool,clock=Date.now,limit=8}){
  const report={checked:0,verified:0,nonpublishingDrafts:0,held:[]};
+ if(METRICOOL_DISABLED){report.held.push('METRICOOL_DISABLED');return report;}
  if(typeof metricool?.reconcileReviewedDerivative!=='function'){report.held.push('derivative_copy_reconcile_unavailable');return report;}
  const ns=STREAMER_STATE_NAMESPACE(owner),initial=parseStreamerStateStrict(await store.read(ns));if(!initial)throw Error('derivative_state_invalid');
  const c=cloudPublishOf(initial),records=initial.reviewedDerivatives?.records??{};

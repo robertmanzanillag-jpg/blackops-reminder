@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import { fixtureGrants } from './helpers/clippers-source-authorization-fixture.mjs';
 // Facebook owner-action hold (Metricool "Confirm your identity" ERROR): hold Facebook, keep TikTok,
 // queue Facebook copies locally, resume on owner flag/endpoint or a later PUBLISHED Facebook post.
@@ -41,7 +42,7 @@ test('detects identity / checkpoint Facebook errors, ignores ordinary errors', (
   assert.equal(h.published, null, 'TikTok PUBLISHED does not count for Facebook');
 });
 
-test('adapter providerHealth only GETs the scheduler (fixture responses)', async () => {
+if (!METRICOOL_DISABLED) test('adapter providerHealth only GETs the scheduler (fixture responses)', async () => {
   const calls = [];
   const fetcher = async (url, init = {}) => {
     calls.push({ url: String(url), method: init.method ?? 'GET' });
@@ -97,6 +98,7 @@ const approvals = { async statuses(o, ids) { return new Map(ids.map(i => [i, 'ap
 const FB_ONLY = { ...ENV, CLIPPERS_STREAMER_CLOUD_DESTINATIONS: FB_KEY };
 const run = (store, m, st, env, now) => runCloudPublisher({ env, now, owner: 'o', store, approvals, metricool: m, stager: st, fetch: okFetch, ...media, clock: () => now });
 
+if (!METRICOOL_DISABLED) {
 test('lane mode while held: the Miami clip goes to TikTok only, nothing queued for Facebook (one account per clip)', async () => {
   const store = memoryStore(baseState([candidate('a')]));
   const m = fakeMetricool(FIXTURE_ERRORS);
@@ -181,9 +183,12 @@ test('hold clears automatically when a later Facebook post shows PUBLISHED', asy
   assert.deepEqual(report.ownerHolds, []);
 });
 
+}
+
 test('owner-only endpoint marks the hold resolved', async () => {
   const state = baseState([]);
   state.cloudPublish = { version: 1, clips: {}, posts: [], learning: null, lastRun: null, heldQueue: [], holds: { [FB_KEY]: { status: 'held_owner_action', reason: 'facebook_identity_confirmation_required', since: '2026-11-19T20:00:00.000Z' } } };
+  if (METRICOOL_DISABLED) Object.assign(state, heldState());
   const store = memoryStore(state);
   let owner = false;
   const app = express(); app.use(express.json());
@@ -192,13 +197,22 @@ test('owner-only endpoint marks the hold resolved', async () => {
   try {
     const post = (body) => fetch(`http://127.0.0.1:${port}/api/clippers/streamers/holds/resolved`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await post({ destination: FB_KEY })).status, 403);
+    assert.deepEqual(store.state, state);
     owner = true;
     assert.equal((await post({ destination: 'x' })).status, 400);
+    assert.deepEqual(store.state, state);
     assert.equal((await post({ destination: FB_KEY })).status, 200);
     assert.equal(store.state.cloudPublish.holds[FB_KEY].ownerResolvedAt, new Date(NOW).toISOString());
+    if (METRICOOL_DISABLED) {
+      const expected = structuredClone(state);
+      expected.cloudPublish.holds[FB_KEY].ownerResolvedAt = new Date(NOW).toISOString();
+      assert.deepEqual(store.state, expected, 'owner confirmation is only a local marker');
+      await verifyOfflineHold(store, FB_ONLY);
+    }
   } finally { server.close(); }
 });
 
+if (!METRICOOL_DISABLED) {
 test('copy queued with lanes off is released as a draft even after lanes are turned on', async () => {
   const store = memoryStore(baseState([candidate('a')]));
   const m = fakeMetricool(FIXTURE_ERRORS);
@@ -223,3 +237,76 @@ test('held Facebook release stays a draft with the owner override on (override i
   assert.equal(m.calls.schedule[0].destinationKey, FB_KEY);
   assert.equal(m.calls.schedule[0].draft, true, 'Facebook never auto-publishes via the override');
 });
+}
+
+function heldState() {
+  const clip = candidate('held');
+  const state = baseState([clip]);
+  state.lastRun = { at: new Date(NOW).toISOString(), status: 'completed', heldReasons: [], errors: [], counts: {} };
+  const { hold } = nextHold(undefined, providerHealthFromRows(FIXTURE_ERRORS, FB), { now: NOW });
+  state.cloudPublish = {
+    version: 1, clips: { [clip.id]: { status: 'held_owner_action', mediaAsset: { id: 42 } } },
+    posts: [], learning: null, lastRun: null, holds: { [FB_KEY]: hold },
+    heldQueue: [{ id: 'queued', candidateId: clip.id, destination: FB, destinationKey: FB_KEY,
+      draft: true, queuedAt: new Date(NOW).toISOString(), lane: { lane: 'miami', segment: 'fixture' } }],
+  };
+  return state;
+}
+
+async function verifyOfflineHold(store, env) {
+  const before = [...store.data.entries()];
+  const touched = [];
+  const refuse = name => () => { touched.push(name); throw Error('unexpected dependency'); };
+  const service = new Proxy({}, { get: (_, key) => refuse(String(key)) });
+  const { report } = await runCloudPublisher({
+    env, now: NOW + 2 * 3600_000, owner: 'o', store: { read: key => store.read(key), transact: refuse('ledger') },
+    approvals: { statuses: approvals.statuses, markExecuted: refuse('approval') },
+    metricool: service, stager: service, fetch: refuse('fetch'), download: refuse('download'),
+    render: refuse('render'), makeDir: refuse('filesystem'), detectLanguage: refuse('speech'),
+  });
+  assert.deepEqual(touched, []);
+  assert.equal(report.dryRun, true);
+  assert.equal(report.status, 'completed');
+  assert.equal(report.autoApproval.enabled, false);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual([report.counts.scheduled, report.counts.heldQueued, report.counts.heldReleased,
+    report.counts.reconciled, report.counts.assetsRemoved], [0, 0, 0, 0, 0]);
+  assert.equal(report.ownerHolds[0].destination, FB_KEY);
+  assert.equal(report.ownerHolds[0].queued, 1);
+  assert.equal(report.ownerHolds[0].note, HOLD_OWNER_NOTE);
+  assert.deepEqual([...store.data.entries()], before, 'hold, queued draft, approval and media remain intact');
+}
+
+if (METRICOOL_DISABLED) {
+  test('offline adapter refuses health reads before any transport', () => {
+    let calls = 0;
+    assert.throws(() => createPortfolioMetricool({
+      token: 'fixture', userId: 'fixture', fetcher: () => { calls++; throw Error('unexpected request'); },
+    }), { message: 'METRICOOL_DISABLED' });
+    assert.equal(calls, 0);
+  });
+
+  test('existing hold remains an owner note without a failure or a self-heal order', () => {
+    const state = heldState();
+    const raw = JSON.stringify(state);
+    const role = stage => ({ id: 'clippers-' + stage, stage, state: 'idle', evidenceAt: null, activeUntil: null,
+      lastRunAt: null, heartbeatAt: null, nextDueAt: null, runId: null, evidenceIds: [], outputs: {},
+      heldReasons: [], lifePenaltyExempt: false, career: {} });
+    const office = { roles: ['supervisor', 'streamers'].map(role) };
+    applyStreamerOverlay(office, raw, NOW + 60_000);
+    const streamers = office.roles.find(r => r.stage === 'streamers');
+    assert.deepEqual(streamers.ownerNotes, ['Facebook pide verificar identidad en la app']);
+    assert.equal(streamers.state, 'completed');
+    assert.deepEqual(streamerSelfHealAudits(raw)[0].findings, []);
+    assert.equal(cloudPublishSummary(state.cloudPublish).ownerHolds[0].queued, 1);
+  });
+
+  for (const [name, env] of [
+    ['Facebook only', FB_ONLY],
+    ['mixed destinations', ENV],
+    ['legacy override', { ...FB_ONLY, CLIPPERS_FACEBOOK_HOLD_RESOLVED_AT: '2026-11-20T15:30:00Z',
+      CLIPPERS_STREAMER_LANES_ENABLED: 'false', CLIPPERS_AUTO_APPROVE_ENABLED: 'true',
+      CLIPPERS_LANES_AUTOPUBLISH_OVERRIDE: 'miami:facebook,miami:tiktok' }],
+  ]) test('offline worker preserves Facebook hold without using approvals or transport: ' + name,
+    async () => verifyOfflineHold(memoryStore(heldState()), env));
+}

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { readFile as readNodeFile } from "fs/promises";
@@ -47,7 +48,7 @@ import { extractRevenueMockupContentSecurityPolicy } from "./revenue-engine";
 import { revenueOutreachUpdateSchema, updateRevenueOutreachDraft } from "./revenue-engine";
 import { bootstrapClipperAccounts, bootstrapClipperWorkspace, getClipperConnectAction, getClipperStatus, importClipperCredentialDropFiles, importClipperLaunchEvidenceDropFiles, importClipperMetricoolApprovalEvidence, importClipperSourceDropFiles, ingestClipperMetrics, ingestClipperTrends, prepareClipper100ClipsExecutionSprint, prepareClipperAccountCreationPack, prepareClipperAccountEvidenceVault, prepareClipperAccountIdentityKit, prepareClipperAccountLaunchKit, prepareClipperAccountSetupSession, prepareClipperAnalyticsReportingPack, prepareClipperAppReviewDemoPack, prepareClipperAppReviewSubmissionPack, prepareClipperAutomationSchedule, prepareClipperBlockerResolutionPack, prepareClipperCredentialDoctor, prepareClipperCredentialDropStarter, prepareClipperCredentialSetupCenter, prepareClipperDeveloperAppEvidenceVault, prepareClipperDeveloperApplicationDrafts, prepareClipperDraftSpecs, prepareClipperDriveWorkspace, prepareClipperDropzoneReadyPack, prepareClipperExternalAccountPermissionSprint, prepareClipperExternalConnectSprint, prepareClipperExternalExecutionHandoff, prepareClipperExternalExecutionSession, prepareClipperExternalLaunchDossier, prepareClipperExternalSetupQueue, prepareClipperGoLiveAutopilotBrief, prepareClipperGoLiveCompletionAudit, prepareClipperGoLiveOperatorBrief, prepareClipperGoLiveEvidenceBundle, prepareClipperGoLiveExecutionPack, prepareClipperHttpsTunnelPlan, prepareClipperIntakeKit, prepareClipperLaunchCommandCenter, prepareClipperLaunchEvidenceFixPack, prepareClipperLaunchLaneMatrix, prepareClipperLegalPolicyPack, prepareClipperManualPostingPack, prepareClipperMetricoolApprovalReport, prepareClipperMetricoolApprovalSession, prepareClipperMetricoolExecutionQueue, prepareClipperMetricoolMvpLaunchPack, prepareClipperMetricoolPublishingPlan, prepareClipperOAuthConnectionPack, prepareClipperOAuthGoLivePreflight, prepareClipperOfficialPermissionMatrix, prepareClipperOfficialPermissionSourceAudit, prepareClipperOwnerConnectPack, prepareClipperPermissionPack, prepareClipperPermissionRequestPack, prepareClipperPermissionSubmissionDossier, prepareClipperPermissionTracker, prepareClipperPlatformPortalChecklist, prepareClipperPlatformReadinessMatrix, prepareClipperProductionQueue, prepareClipperProductionUrlSetup, prepareClipperPublisherConnectors, prepareClipperPublisherExecutionQueue, prepareClipperPublishingPackage, prepareClipperRightsEvidenceLedger, prepareClipperRightsOutreachPack, prepareClipperRobertNextActions, prepareClipperSourceAcquisitionPlan, prepareClipperSourceDiscoveryHandoff, prepareClipperSourceHuntSheet, prepareClipperSourceIngestionSprint, prepareClipperSourceScout, prepareClipperSourceScoutDailySprint, prepareClipperSourceScoutExactUrlKit, prepareClipperSourceScoutPermissionPack, prepareClipperSourceScoutSourceFileKit, prepareClipperSourceScoutWorkQueue, prepareClipperSourceSupplyDropKit, prepareClipperTrendRightsOutreachPack, prepareClipperViralDiscoveryPack, prepareClipperWeeklyProductionFunnel, previewClipperCredentialSecretsBatch, previewClipperLaunchEvidenceBatch, readClipperReport, recordClipperAccountEvidence, recordClipperCredentialSecret, recordClipperCredentialSecretsBatch, recordClipperDeveloperAppEvidence, recordClipperLaunchEvidenceBatch, recordClipperMetricoolAccountEvidence, recordClipperOAuthCallback, recordClipperOwnerConnectProgress, recordClipperPermissionStatus, recordClipperProductionPublicUrl, recordClipperSourceIntakeBatch, recordClipperSourceRights, recordClipperSourceScoutIntake, recordClipperTrendCandidatesBatch, reloadClipperCredentials, renderClipperAppReviewDemoHtml, renderClipperDraftVideos, renderClipperPrivacyPolicyHtml, renderClipperTermsOfServiceHtml, runClipperAutomationCycle, runClipperDailyPlan, runClipperExternalCloseoutPack, runClipperExternalConnectAutopilot, runClipperGoLiveAutopilot, runClipperGoLivePrepSweep, runClipperIntakeRefreshSweep, runClipperLocalDropSync, runClipperPostConnectActivationSweep, verifyClipperProductionLocalPreflight, verifyClipperProductionUrl } from "./clippers-agent";
 import { bootstrapClipperLocalNews, getClipperLocalNewsStatus, ingestClipperLocalNewsEvents, recordClipperLocalNewsMetrics, runClipperLocalNewsCycle } from "./clippers-local-news-agent";
-import { getClipperLocalNewsMetricoolReadiness } from "./clippers-local-news-metricool";
+import { getClipperLocalNewsMetricoolReadiness, localNewsPublishingRefused } from "./clippers-local-news-metricool";
 import { deliverLocalNewsThroughPublishingSeam } from "./social-publishing/local-news";
 import { readLocalNewsDeliveryPolicy } from "./local-news-delivery-safety";
 import { getClipperLocalNewsSchedulerStatus } from "./clippers-local-news-scheduler";
@@ -501,7 +502,7 @@ export async function registerRoutes(
     <p class="notice">Fast fallback launcher. The full cached launcher was not available quickly, but the external closeout import gate and official portal links are available.</p>
     <section class="permission-section" aria-label="Next focus run">
       <h2>Official Portals</h2>
-      <p><a href="https://app.metricool.com/" target="_blank" rel="noreferrer">Metricool</a> · <a href="https://developers.tiktok.com/" target="_blank" rel="noreferrer">TikTok Developers</a> · <a href="https://developers.facebook.com/" target="_blank" rel="noreferrer">Meta Developers</a> · <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">Google Cloud YouTube API</a></p>
+      <p>Metricool (desactivado) · <a href="https://developers.tiktok.com/" target="_blank" rel="noreferrer">TikTok Developers</a> · <a href="https://developers.facebook.com/" target="_blank" rel="noreferrer">Meta Developers</a> · <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">Google Cloud YouTube API</a></p>
     </section>
   </main>
   <script></script>
@@ -2284,7 +2285,7 @@ export async function registerRoutes(
         ...(req.body?.resolveMissing !== undefined ? { resolveMissing: req.body.resolveMissing } : {}),
       };
       const cycle = await runClipperLocalNewsCycle(input);
-      const metricoolDelivery = await deliverLocalNewsThroughPublishingSeam({ status: cycle.status });
+      const metricoolDelivery = METRICOOL_DISABLED ? localNewsPublishingRefused("METRICOOL_DISABLED") : await deliverLocalNewsThroughPublishingSeam({ status: cycle.status });
       res.json({
         ...cycle, cycleExecution: "completed", metricoolDelivery,
         status: { ...cycle.status, deliveryPolicy: await readLocalNewsDeliveryPolicy(), deliverySummary: {
@@ -2332,6 +2333,7 @@ export async function registerRoutes(
   app.post("/api/clippers/local-news/sync-metricool-analytics", async (_req, res) => {
     try {
       res.set("Cache-Control", "no-store");
+      if (METRICOOL_DISABLED) return res.status(503).json({ error: "METRICOOL_DISABLED" });
       res.json(await syncMetricoolAnalytics());
     } catch (error: any) {
       res.status(500).json({ error: error.message || "Failed to sync Metricool analytics" });

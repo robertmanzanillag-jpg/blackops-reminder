@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
@@ -80,6 +81,7 @@ async function workerState(includeLocalEvidence = true) {
 }
 
 async function syncAutomaticAnalytics() {
+  if (METRICOOL_DISABLED) return;
   if (exportRunning || Date.now() < nextExportAt) return;
   exportRunning = true;
   nextExportAt = Date.now() + 30 * 60_000;
@@ -151,6 +153,7 @@ async function publicationExperiments() {
 }
 
 function wakeWorker() {
+  if (METRICOOL_DISABLED) return;
   const child = spawn(npmPath, ["run", "blackroom:worker"], { cwd: projectDir, detached: true, stdio: "ignore" });
   child.unref();
 }
@@ -192,6 +195,7 @@ async function remoteRequest(method, body, pathname = "/api/blackroom-agent/remo
 }
 
 async function syncMetricoolCsvExports(force = false) {
+  if (METRICOOL_DISABLED) return csvBridgeStatus;
   if (!remoteToken || (!force && Date.now() < nextCsvScanAt)) return csvBridgeStatus;
   nextCsvScanAt = Date.now() + csvScanMs;
   const checkedAt = new Date().toISOString();
@@ -276,7 +280,9 @@ async function syncRemoteControl() {
       localWorkerRunning: Boolean(currentWorker.running || currentWorker.workerPid || currentWorker.pid),
       lastAppliedGeneration,
     });
-    if (plan.action === "start") {
+    if (plan.action === "start" && METRICOOL_DISABLED) {
+      lastError = "METRICOOL_DISABLED";
+    } else if (plan.action === "start") {
       queue = await serializedCommand("start", { weeks: control.weeks });
       wakeWorker();
     } else if (plan.action === "pause") {
@@ -350,6 +356,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { queue, worker: await workerState() });
     }
     if (req.method === "POST" && url.pathname === "/api/start") {
+      if (METRICOOL_DISABLED) return send(res, 503, { error: "METRICOOL_DISABLED" });
       const raw = await readBody(req);
       const weeks = Math.max(2, Math.min(4, Number(JSON.parse(raw || "{}").weeks || 2)));
       const queue = await serializedCommand("start", { weeks }); wakeWorker();
@@ -371,12 +378,15 @@ server.listen(port, "127.0.0.1", () => {
   server.once("close", () => void stopScout());
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => void stopScout().finally(() => process.exit(0)));
 });
-setTimeout(recoverWorker, 1_000);
-setInterval(recoverWorker, 60_000).unref();
-// A slow/failed control-plane poll (or missing token) cannot stall a local
-// metrics collection. The guarded collector has its own backoff.
-setTimeout(() => void syncAutomaticAnalytics(), 2_000);
-setInterval(() => void syncAutomaticAnalytics(), 60_000).unref();
+if (METRICOOL_DISABLED) {
+  automaticAnalyticsStatus = { ...automaticAnalyticsStatus, setupRequired: false, errors: { session: "METRICOOL_DISABLED" } };
+  csvBridgeStatus.lastError = "METRICOOL_DISABLED";
+} else {
+  setTimeout(recoverWorker, 1_000);
+  setInterval(recoverWorker, 60_000).unref();
+  setTimeout(() => void syncAutomaticAnalytics(), 2_000);
+  setInterval(() => void syncAutomaticAnalytics(), 60_000).unref();
+}
 if (remoteToken) {
   console.info('[clippers-orchestra] origin-check', JSON.stringify(clippersOrchestraRemoteStatus));
   if(clippersOrchestraRemoteAllowed)clippersOrchestraRelay.start();

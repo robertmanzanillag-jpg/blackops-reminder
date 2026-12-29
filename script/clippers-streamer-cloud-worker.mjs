@@ -1,3 +1,6 @@
+// Offline policy takes precedence over legacy publishing flags, including injected clients.
+// Render only live-approved clips and preserve the queue for later owner review.
+import { METRICOOL_DISABLED, assertMetricoolEnabled } from '../shared/metricool-offline.mjs';
 // Cloud publisher for the streamer clip pages (GitHub Actions, $0 AI, no Mac).
 //
 // approved candidates (pending_actions approved/executed, written by clippers-streamer-discovery.mjs)
@@ -16,17 +19,19 @@
 // later run. Repository variables are not visible to a run already in progress, so to stop an in-flight run
 // cancel it in Actions. A Metricool write is never retried blindly (an uncertain outcome is reconciled
 // read-only). Each run stops taking new clips after CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES (default 20).
-// Dry runs never write state. State: agent_council_state `clippers-streamers:<owner>` -> cloudPublish.
+// Read-only previews never write state. Tracked render jobs use only their
+// own receipt namespace and never consume an approval or mutate cloudPublish.
 import { createPublishingClient } from './social-publishing/provider.mjs';
+import { renderReceipts, renderFingerprint } from './clippers-render-receipts.mjs';
 import { createHash } from 'node:crypto';
 import { seriesKeyOf } from '../shared/clippers-fair-queue.mjs';
-import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { STREAMER_STATE_NAMESPACE, STREAMER_APPROVAL_ACTION, parseStreamerState, parseStreamerStateStrict, localWorkQueue, createTwitchClient, createYoutubeClient, createPendingActionsQueue } from './clippers-streamer-discovery.mjs';
 import { resolveClipPolicy, takedownBlocks, captionHasCredit, buildCreditCaption, clipLengthAllowed, detectClipProhibition, STREAMER_CLIP_MAX_SECONDS } from '../shared/clippers-streamer-policy.mjs';
 import { sourceRightsGate, rightsDestinationDetail } from '../shared/clippers-source-authorization.mjs';
-import { autoApproveConfig, autoApprovalDecision, applyStreamerRequirements, blocklistFromTakedowns, autoApprovedToday, recordAutoApproval, autoApprovalSummary, detectStreamerRequirements, ownerDefaultPolicyGrant, recordOwnerDefaultGrant, revokeOwnerDefaultGrants } from '../shared/clippers-auto-approval.mjs';
+import { autoApproveConfig, autoApprovalDecision, prohibitionSignal, applyStreamerRequirements, blocklistFromTakedowns, autoApprovedToday, recordAutoApproval, autoApprovalSummary, detectStreamerRequirements, ownerDefaultPolicyGrant, recordOwnerDefaultGrant, revokeOwnerDefaultGrants } from '../shared/clippers-auto-approval.mjs';
 import { KNOWN_PROHIBITED_CREATORS } from '../shared/clippers-priority-creators.mjs';
 import { DESTINATIONS, destinationKey, findDestination, TIME_ZONE, localDay, localHour, canonicalDestinationKey, tiktokTitle } from './clippers-portfolio-metricool.mjs';
 export { facebookOwnerActionReason, providerHealthFromRows } from './clippers-portfolio-metricool.mjs';
@@ -67,9 +72,11 @@ export function cloudPublishConfig(env = process.env) {
   const defaults = DESTINATIONS.filter(d => d.network === 'tiktok').map(destinationKey);
   const destinations = (requested.length ? requested.filter(k => keys.has(k)) : defaults).map(k => DESTINATIONS.find(d => destinationKey(d) === k));
   return {
-    enabled: env.CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED === 'true',
+    enabled: env.CLIPPERS_STREAMERS_CLOUD_ENABLED !== 'false' && (METRICOOL_DISABLED
+      ? (env.CLIPPERS_STREAMER_CLOUD_RENDER_ENABLED || env.CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED) === 'true'
+      : env.CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED === 'true'),
     killSwitch: env.CLIPPERS_STREAMER_CLOUD_KILL_SWITCH === 'true',
-    dryRun: env.CLIPPERS_STREAMER_CLOUD_DRY_RUN === 'true',
+    dryRun: METRICOOL_DISABLED || env.CLIPPERS_STREAMER_CLOUD_DRY_RUN === 'true',
     clipsPerRun: int(env.CLIPPERS_STREAMER_CLOUD_CLIPS_PER_RUN, 4, 0, 8),
     // Account lanes (one clip -> one account, niche routing, per-account slots/caps, growth loop). On by default.
     // 'false' never restores the old fan-out: each clip still goes to ONE account (the first listed) as a draft.
@@ -99,7 +106,7 @@ export function cloudPublishConfig(env = process.env) {
     heldReleasePerRun: int(env.CLIPPERS_STREAMER_CLOUD_HELD_RELEASE_PER_RUN, 1, 0, 5),
     // Owner flag: ISO time at which Robert confirmed the Facebook identity check; clears older holds.
     holdResolvedAt: Number.isFinite(Date.parse(env.CLIPPERS_FACEBOOK_HOLD_RESOLVED_AT ?? '')) ? new Date(Date.parse(env.CLIPPERS_FACEBOOK_HOLD_RESOLVED_AT)).toISOString() : null,
-    missing: CLOUD_PUBLISH_SECRET_NAMES.filter(n => !real(env[n])),
+    missing: METRICOOL_DISABLED ? [] : CLOUD_PUBLISH_SECRET_NAMES.filter(n => !real(env[n])),
     unknownDestinations: requested.filter(k => !keys.has(k)).map(k => k.replace(/[^0-9a-z:_-]/gi, '').slice(0, 60)),
   };
 }
@@ -217,6 +224,12 @@ export function publishGate(state, candidate, options = {}) {
   if (candidate.platform === 'twitch' && !clipLengthAllowed(candidate.durationSec)) return 'clip_too_long';
   if (candidate.kind === 'live') return 'live_stream_not_clipped';
   if (!captionHasCredit(candidate.caption, candidate.handle, candidate.sourceUrl)) return 'caption_missing_credit';
+  // A render-only cycle does not persist a standing-policy revocation. Re-evaluate
+  // the creator and group on each snapshot without changing an explicit grant.
+  if (state?.sourceAuthorizations?.[candidate.id]?.basis === 'owner_default_policy') {
+    const reason = prohibitionSignal(state, candidate, { blocklist: options.blocklist });
+    if (reason) return 'rights_standing_policy_' + reason;
+  }
   const rights=sourceRightsGate(state,candidate,options);if(rights)return rights;
   const protectedClaims=(state?.cloudPublish?.mediaLedger??[]).filter(isProtectedMediaClaim);
   if(mediaConflict(protectedClaims,{candidateId:candidate.id,sourceId:candidate.sourceId,segment:options.segment??sourceSegment(candidate),mediaSha256:options.mediaSha256??null,destinationKey:options.destinationKey??''}))return 'legacy_uncertain_delivery_requires_reconciliation';
@@ -341,6 +354,7 @@ export function laneSortWeight(state, ledger, candidate, now) {
 
 /** Read-only: account analytics for each configured destination -> per-post observations + per-series stats. */
 export async function observeBrandPosts({ metricool, destinations = [], now, report }) {
+  assertMetricoolEnabled();
   const byDestination = {}, byId = new Map(), all = [];
   let ok = 0;
   for (const d of destinations) {
@@ -372,6 +386,7 @@ function seriesPerformanceFromKeys(posts) {
 
 /** Read-only growth pass: Metricool account analytics + best-time -> computeGrowth (stored in the ledger). */
 export async function refreshGrowth({ metricool, ledger, now, report, override = new Set() }) {
+  assertMetricoolEnabled();
   const accountPosts = {}, bestTimes = { ...(ledger.bestTimes ?? {}) };
   for (const d of DESTINATIONS) {
     const key = destinationKey(d);
@@ -392,6 +407,7 @@ export function clipCaption(candidate, variant) {
 
 // ---------- Temporary public media: GitHub release asset ----------
 export function createGithubReleaseStager({ token, repo, fetch: fetchImpl = globalThis.fetch, tag = 'clippers-media-staging' }) {
+  assertMetricoolEnabled();
   if (!real(token) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? '')) throw new Error('GITHUB_STAGING_UNAVAILABLE');
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'clippers-streamer-cloud' };
   let release = null;
@@ -444,15 +460,74 @@ export function createGithubReleaseStager({ token, repo, fetch: fetchImpl = glob
 }
 
 export async function verifyPublicMedia(url, fetchImpl = globalThis.fetch) {
+  assertMetricoolEnabled();
   try {
     const r = await fetchImpl(url, { headers: { Range: 'bytes=0-0' }, redirect: 'follow', signal: AbortSignal.timeout(60_000) });
     return [200, 206].includes(r.status);
   } catch { return false; }
 }
 
+// Historical dry runs did not save a receipt. A completed handoff can still
+// be reconstructed from the owner's existing approval and matching post.
+// Never infer completion from a file name, a retry row or a media hash alone.
+function priorStreamerRender(candidate, action, post, state, config, now) {
+  if (!action || !post || action.id !== candidate.approval?.pendingActionId ||
+      action.status !== 'executed' || action.resource_id !== candidate.id ||
+      action.resource_type !== 'clippers_streamer_candidate') return false;
+  const input = action.input, result = action.execution_result;
+  if (input?.candidateId !== candidate.id || (input.creatorKey && input.creatorKey !== candidate.creatorKey) ||
+      input.platform !== candidate.platform || input.sourceUrl !== candidate.sourceUrl ||
+      input.handle !== candidate.handle || input.durationSec !== candidate.durationSec ||
+      !input.caption || input.caption !== candidate.caption ||
+      result?.handoff !== 'clippers_streamer_cloud' || !Array.isArray(result.posts) || result.posts.length !== 1) return false;
+  // Old records have no independent cut offset. Only trust an exact anchor.
+  if (candidate.vodId && (!Number.isFinite(candidate.vodOffset) || candidate.vodOffset < 0)) return false;
+  const anchor = sourceSegment(candidate);
+  if (post.streamKey !== streamKeyOf(candidate) || post.segment?.key !== anchor.key ||
+      post.segment.start !== anchor.start || post.segment.end != null) return false;
+  const requested = Date.parse(candidate.approval.requestedAt);
+  const attempted = Date.parse(post.attemptedAt);
+  if (!(Date.parse(candidate.publishedAt) <= requested && requested <= attempted && attempted <= now)) return false;
+  if (post.candidateId !== candidate.id || post.creatorKey !== candidate.creatorKey || post.origin ||
+      post.status !== 'scheduled' || !post.metricoolId || !['title','teaser'].includes(post.hookVariant) ||
+      !Number.isSafeInteger(post.byteLength) || post.byteLength < 1 ||
+      typeof post.mediaSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(post.mediaSha256) ||
+      typeof post.mediaUrl !== 'string' || !post.mediaUrl.endsWith('/stc-' + post.mediaSha256.slice(0,24) + '.mp4') ||
+      !Number.isFinite(Date.parse(post.scheduledAt)) ||
+      !config.destinations.some(d => destinationKey(d) === post.destinationKey) ||
+      post.id !== 'stc-' + sha(candidate.id + '|' + post.destinationKey).slice(0,24)) return false;
+  const matches = result.posts.filter(p => p?.destination === post.destinationKey);
+  if (matches.length !== 1 || matches[0].status !== 'scheduled' ||
+      matches[0].metricoolId !== post.metricoolId || matches[0].scheduledAt !== post.scheduledAt) return false;
+  const creator = state.creators?.[candidate.creatorKey];
+  if (!creator || Boolean(post.lane) !== config.lanesEnabled) return false;
+  try {
+    if (candidate.caption !== clipCaption(candidate, 'title')) return false;
+    if (!post.lane) return post.caption === clipCaption(candidate, post.hookVariant);
+    const route = routeCandidate(candidate, {creator});
+    return route.lane === post.lane && normalizeLanguage(candidate.language) === post.language &&
+      post.caption === laneCaption({lane:post.lane,title:candidate.title,name:creator.displayName ?? candidate.handle,
+        handle:candidate.handle,platform:candidate.platform,sourceUrl:candidate.sourceUrl});
+  } catch { return false; }
+}
+
 // ---------- pending_actions (existing table) ----------
 export function createApprovalLedger(query) {
   const base = createPendingActionsQueue(query);
+  if (METRICOOL_DISABLED) return {
+    async statuses(owner, ids, evidence) {
+      if (!evidence || !ids.length) return base.statuses(owner, ids);
+      // Same scoped status read, projecting proof only for already executed
+      // approvals. No lookups against any publisher, artifact host or API.
+      const {rows} = await query(`SELECT id, status, resource_type, resource_id,
+        CASE WHEN status='executed' AND edited_input IS NULL THEN input END AS input,
+        CASE WHEN status='executed' AND edited_input IS NULL THEN execution_result END AS execution_result
+        FROM pending_actions WHERE user_id=$1 AND action_type=$2 AND id = ANY($3::varchar[])`,
+        [owner, STREAMER_APPROVAL_ACTION, ids]);
+      for (const row of rows) if (row.status === 'executed') evidence.set(String(row.id),row);
+      return new Map(rows.map(row => [String(row.id), String(row.status)]));
+    }
+  };
   return {
     statuses: (owner, ids) => base.statuses(owner, ids),
     async markExecuted(owner, id, result) {
@@ -539,15 +614,21 @@ export function funnelSummary(report) {
 }
 
 export async function runCloudPublisher({ env = process.env, now = Date.now(), owner, store, approvals, metricool, stager, fetch: fetchImpl = globalThis.fetch,
-  download = downloadSource, render = renderVerticalClip, detectLanguage = detectSpeechLanguage, makeDir = makeWorkDir, outputDir = null, minIntervalMs = 0, clock = () => Date.now(), growthOnly = false }) {
+  download = downloadSource, render = renderVerticalClip, detectLanguage = detectSpeechLanguage, makeDir = makeWorkDir, outputDir = null, receipts = null, minIntervalMs = 0, clock = () => Date.now(), growthOnly = false }) {
   // A growth-only pass (read-only analytics) runs even while publishing is off; the kill switch still stops it.
   const config = { ...cloudPublishConfig(env), ...(growthOnly ? { enabled: true } : {}), autoApprove: autoApproveConfig(env) };
+  if (METRICOOL_DISABLED) {
+    metricool = null;
+    stager = null;
+    config.autoApprove.enabled = false;
+  }
   const ns = STREAMER_STATE_NAMESPACE(owner);
   const ownerKeys = config.destinations.map(destinationKey); // owner standing-policy grants cover all of Robert's configured accounts
   const rightsWhy = (r, st, id, routed) => r === 'rights_destination_mismatch' ? rightsDestinationDetail(st, id, routed) : r;
   const report = { at: iso(now), status: 'completed', heldReasons: [], errors: [], counts: { rendered: 0, scheduled: 0, heldQueued: 0, heldReleased: 0, verificationPending: 0, deferred: 0, blocked: 0, failed: 0, reconciled: 0, observed: 0, assetsRemoved: 0 }, dryRun: config.dryRun, paidSpendUsd: 0, aiSpendUsd: 0 };
   if (!config.enabled) return { report: { ...report, status: 'disabled' }, skipped: true };
   if (config.killSwitch) return { report: { ...report, status: 'kill_switch' }, skipped: true };
+  if (METRICOOL_DISABLED && growthOnly) return { report: { ...report, status: 'disabled', heldReasons: ['METRICOOL_DISABLED'] }, skipped: true };
   report.heldReasons.push(...config.unknownDestinations.map(k => `destination_not_allowlisted:${k}`));
   if (!config.dryRun && config.missing.length) {
     report.status = 'held_missing_secrets';
@@ -842,17 +923,61 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     .filter(c => config.platforms.includes(c.platform))
     .map(c => ({ c, w: config.lanesEnabled ? laneSortWeight(state, ledger, c, now) : 1 })).filter(x => x.w > 0)
     .sort((a, b) => (b.w * (b.c.score + creatorBoostFor(learning, b.c.creatorKey))) - (a.w * (a.c.score + creatorBoostFor(learning, a.c.creatorKey)))).map(x => x.c);
-  const ids = queue.map(c => c.approval?.pendingActionId).filter(Boolean);
-  const live = approvals && ids.length ? await approvals.statuses(owner, ids) : new Map();
+  // Ordinary previews remain read-only. Only workflow runs opt into the
+  // separate render history, never the publication state or approval queue.
+  const history = METRICOOL_DISABLED && config.dryRun && outputDir ? receipts : null;
+  const known = history ? await history.known() : new Set();
+  const fingerprint = clip => renderFingerprint(clip, config, whisperConfigured(env));
+  const renderGate = (snapshot, clip) => publishGate(snapshot, clip, { now: clock(), blocklist: config.autoApprove.blocklist });
+  // Do not spend a render or expose an artifact if approval, rights or source
+  // changed during a download or a render. Reads do not consume the approval.
+  const mayRender = async (snapshot, queued) => {
+    const current = snapshot?.candidates.find(c => c.id === queued.id);
+    const action = queued.approval?.pendingActionId;
+    if (!current || !action || current.approval?.status !== 'approved' ||
+        fingerprint(current) !== fingerprint(queued) || renderGate(snapshot, current)) return false;
+    const statuses = await approvals.statuses(owner, [action]);
+    return ['approved', 'executed'].includes(statuses.get(action));
+  };
+  report.counts.renderDuplicates = 0;
+  const untracked = queue.filter(clip => {
+    if (!history || !known.has(fingerprint(clip))) return true;
+    report.counts.renderDuplicates++;
+    return false;
+  });
+  const ids = untracked.map(c => c.approval?.pendingActionId).filter(Boolean);
+  const prior = new Map();
+  if (history) for (const post of ledger.posts) {
+    // Ambiguous multi-post histories and outstanding retries stay eligible.
+    if (!post?.candidateId || ledger.clips[post.candidateId]) continue;
+    prior.set(post.candidateId, prior.has(post.candidateId) ? null : post);
+  }
+  const evidence = prior.size ? new Map() : undefined;
+  const live = approvals && ids.length ? await approvals.statuses(owner, ids, evidence) : new Map();
+  report.counts.legacyRenderDuplicates = 0;
+  const eligible = untracked.filter(clip => {
+    const id = clip.approval?.pendingActionId;
+    if (live.get(id) !== 'executed' ||
+        !priorStreamerRender(clip, evidence?.get(id), prior.get(clip.id), state, config, now)) return true;
+    report.counts.legacyRenderDuplicates++;
+    report.counts.renderDuplicates++;
+    return false;
+  });
   let processed = 0, tried = 0, botBlocked = false;
   // One Twitch client per run; channel languages fetched in batches only for clips whose language is unknown.
   const needsLanguage = c => config.lanesEnabled && routeCandidate(c, { creator: state.creators?.[c.creatorKey] ?? null, streamOwner: null }).reason === 'language_unknown';
-  const twitchLanguageIds = queue.filter(needsLanguage).map(c => String(c.creatorKey ?? '').split(':')).filter(([p, id]) => p === 'twitch' && id).map(([, id]) => id);
+  // Pending or revoked clips must never trigger a lookup or spend a render slot.
+  const mayLookUpLanguage = c => !METRICOOL_DISABLED || (
+    c.approval?.status === 'approved' &&
+    ['approved', 'executed'].includes(live.get(c.approval.pendingActionId)) &&
+    !renderGate(state, c)
+  );
+  const twitchLanguageIds = eligible.filter(needsLanguage).filter(mayLookUpLanguage).map(c => String(c.creatorKey ?? '').split(':')).filter(([p, id]) => p === 'twitch' && id).map(([, id]) => id);
   const channelLanguages = twitchLanguageIds.length ? await broadcasterLanguages({ ids: twitchLanguageIds, env, fetch: fetchImpl }) : new Map();
   const runStartedAt = clock();
   report.counts.platforms = config.platforms.join(',');
   const canStart = report.status !== 'held_missing_secrets' && (config.dryRun || canWrite);
-  for (const queued of canStart ? queue : []) {
+  for (const queued of canStart ? eligible : []) {
     let candidate = queued;
     if (processed >= config.clipsPerRun || tried >= config.clipsPerRun + 3) break;
     if (botBlocked && candidate.platform === 'youtube') continue; // one bot check is enough for this run
@@ -900,7 +1025,16 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       else report.heldReasons.push(`approval_not_live:${approval ?? 'missing'}`);
       continue;
     }
-    const gate = publishGate(parseStreamerStateStrict(await store.read(ns)), candidate, { now: clock() });
+    const gatedState = parseStreamerStateStrict(await store.read(ns));
+    if (METRICOOL_DISABLED) {
+      const latest = gatedState?.candidates.find(c => c.id === queued.id);
+      if (!latest || latest.approval?.status !== 'approved' || fingerprint(latest) !== fingerprint(queued)) {
+        report.heldReasons.push('render_approval_or_source_changed');
+        report.counts.deferred++;
+        continue;
+      }
+    }
+    const gate = renderGate(gatedState, candidate);
     if (gate) { const rightsHeld = gate.startsWith('rights_'); await setClip({ status: rightsHeld ? 'deferred' : 'blocked', reason: gate }); report.counts[rightsHeld ? 'deferred' : 'blocked']++; if (rightsHeld) report.heldReasons.push(gate); continue; }
     const fresh = await liveDescriptionCheck({ candidate, env, fetch: fetchImpl });
     if (fresh.checked && fresh.prohibited) { await update(s => revokeOwnerDefaultGrants(s, { creatorKeys: [candidate.creatorKey] }, 'live_description_prohibits_clipping', clock())); await setClip({ status: 'blocked', reason: 'live_description_prohibits_clipping', evidence: fresh.excerpt }); report.counts.blocked++; continue; }
@@ -940,7 +1074,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       let resolved = prior;
       if (whisperConfigured(env)) {
         try {
-          const languageDownloadRights = sourceRightsGate(parseStreamerStateStrict(await store.read(ns)), candidate, { now: clock() });
+          const languageDownloadRights = renderGate(parseStreamerStateStrict(await store.read(ns)), candidate);
           if (languageDownloadRights) { report.heldReasons.push(languageDownloadRights); report.counts.deferred++; await setClip({ status: 'deferred', reason: languageDownloadRights }); continue; }
           const dir = await makeDir();
           pre = { workDir: dir, source: null };
@@ -1040,9 +1174,20 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     if (autoInfo) caption = applyStreamerRequirements(caption, autoInfo.requirements, candidate);
     if (!captionHasCredit(caption, candidate.handle, candidate.sourceUrl)) { await discardPre(); await setClip({ status: 'blocked', reason: 'caption_missing_credit' }); report.counts.blocked++; continue; }
     let workDir = null, rendered = null, asset = null;
+    const receiptId = history && fingerprint(queued);
+    let claimed = false, copied = false;
     try {
-      workDir = pre?.workDir ?? await makeDir();
-      const beforeDownloadRights = sourceRightsGate(parseStreamerStateStrict(await store.read(ns)), candidate, { now: clock() });
+      workDir = pre?.workDir;
+      if (history) {
+        claimed = await history.claim(receiptId);
+        if (!claimed) {
+          report.counts.renderDuplicates++;
+          tried--;
+          continue;
+        }
+      }
+      workDir ??= await makeDir();
+      const beforeDownloadRights = renderGate(parseStreamerStateStrict(await store.read(ns)), candidate);
       if (beforeDownloadRights) { report.heldReasons.push(beforeDownloadRights); report.counts.deferred++; await setClip({ status: 'deferred', reason: beforeDownloadRights }); continue; }
       const source = pre?.source ?? await download({ candidate, workDir, targetSec: config.clipSeconds, env });
       pre = null; // owned by workDir now (removed in finally)
@@ -1052,11 +1197,38 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
         break;
       }
       const beforeRenderState = parseStreamerStateStrict(await store.read(ns));
-      const beforeRenderRights = sourceRightsGate(beforeRenderState, candidate, { now: clock() });
+      const beforeRenderRights = renderGate(beforeRenderState, candidate);
       if (beforeRenderRights) { report.heldReasons.push(beforeRenderRights); report.counts.deferred++; await setClip({ status: 'deferred', reason: beforeRenderRights }); continue; }
+      if (METRICOOL_DISABLED && !(await mayRender(beforeRenderState, queued))) {
+        report.heldReasons.push('render_approval_or_source_changed');
+        report.counts.deferred++;
+        continue;
+      }
       rendered = await render({ sourceFile: source.file, workDir, duration: Math.min(source.cut.duration, config.clipSeconds, STREAMER_CLIP_MAX_SECONDS),
         hook: lanePick ? laneHook({ variant: hookVariant, title: candidate.title, name: creatorName, language: lanePick.language }) : hookText({ variant: hookVariant, title: candidate.title, handle: candidate.handle }),
         credit: creditText(candidate), peakFirst: !!lanePick, env, language: lanePick?.language ?? 'en' });
+      if (METRICOOL_DISABLED && config.dryRun) {
+        // Recheck even for a manual preview with no receipt history. An owner
+        // may withdraw approval, edit the source or revoke rights during rendering.
+        const check = parseStreamerStateStrict(await store.read(ns));
+        if (!(await mayRender(check, queued))) {
+          report.heldReasons.push('render_approval_or_source_changed');
+          report.counts.deferred++;
+          continue;
+        }
+      }
+      if (config.dryRun && outputDir) {
+        await mkdir(outputDir, { recursive: true });
+        const file = receiptId || candidate.id.replace(/[^A-Za-z0-9_-]/g, '_');
+        const target = path.join(outputDir, file + '.mp4');
+        if (history) {
+          // A partial copy or failed receipt must never match the artifact glob.
+          await copyFile(rendered.file, target + '.part');
+          await history.ready(receiptId);
+          await rename(target + '.part', target);
+          copied = true;
+        } else await copyFile(rendered.file, target);
+      }
       // Caption evidence: word_by_word | no_speech | transcription_failed (rendered without word captions) | whisper_not_configured.
       report.captions = { ...(report.captions ?? {}), [rendered.captions ?? 'none']: ((report.captions ?? {})[rendered.captions ?? 'none'] ?? 0) + 1 };
       report.counts.rendered++;
@@ -1064,7 +1236,6 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       const base = { attempts: (ledger.clips[candidate.id]?.attempts ?? 0) + 1, rightsRetryBudget: priorAttempts, sourceUrl: candidate.sourceUrl, creatorKey: candidate.creatorKey, caption, hookVariant, hookMode, cut: source.cut, renderSha256: rendered.sha256, durationSec: rendered.durationSec, reason: null,
         captions: rendered.captions ?? null, captionsError: rendered.captionsError ?? null, captionLanguage: rendered.captionLanguage ?? null, languageEvidence };
       if (config.dryRun) {
-        if (outputDir) { await mkdir(outputDir, { recursive: true }); await copyFile(rendered.file, path.join(outputDir, `${candidate.id.replace(/[^A-Za-z0-9_-]/g, '_')}.mp4`)); }
         await setClip({ ...base, status: 'dry_run_rendered' });
         continue;
       }
@@ -1208,6 +1379,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       await setClip({ status: 'failed', attempts: (ledger.clips[candidate.id]?.attempts ?? 0) + 1, reason: code(e), mediaAsset: asset ?? null });
     } finally {
       if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+      if (claimed && !copied) await history.release(receiptId);
     }
   }
 
@@ -1231,26 +1403,40 @@ async function main() {
   const args = process.argv.slice(2);
   const config = cloudPublishConfig(process.env);
   const growthOnly = args.includes('--growth-only');
+  if (METRICOOL_DISABLED && growthOnly) { console.log('::notice::METRICOOL_DISABLED'); return; }
   if (!config.enabled && !growthOnly) { console.log('::notice::Streamer cloud publisher is off (set CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED=true).'); return; }
   if (config.killSwitch) { console.log('::notice::Streamer cloud publisher kill switch is on (CLIPPERS_STREAMER_CLOUD_KILL_SWITCH=true).'); return; }
   if (!process.env.DATABASE_URL?.trim() || !process.env.DEFAULT_USER_ID?.trim()) { console.log('::notice::Streamer cloud publisher skipped: OFFICE_DATABASE_URL / OFFICE_OWNER_ID not available.'); return; }
   const { getCouncilStore, createCouncilPool } = await import('../server/agent-council-store.ts');
   const store = await getCouncilStore();
+  const owner = process.env.DEFAULT_USER_ID.trim();
+  const tracking = args.includes('--track-renders') || args.includes('--finish-renders');
+  if (tracking && (!METRICOOL_DISABLED || !process.env.GITHUB_RUN_ID || !process.env.GITHUB_RUN_ATTEMPT))
+    throw Error('RENDER_CONTEXT_REQUIRED');
+  const receipts = tracking ? renderReceipts({ store, owner, ephemeral: process.env.RENDER_SCOPE === 'preview',
+    attempt: [process.env.GITHUB_REPOSITORY, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT].join(':') }) : null;
+  if (args.includes('--finish-renders')) {
+    const verified = process.env.RENDER_SCOPE === 'preview'
+      ? process.env.PREVIEW_COMPLETED === 'true'
+      : process.env.RENDER_CONFIRMED === 'true';
+    const confirmed = await receipts.finish(verified);
+    console.log(JSON.stringify({confirmed}));
+    return;
+  }
   const pool = await createCouncilPool('streamers-cloud');
   const query = async (sql, values) => { const client = await pool.connect(); try { return await client.query(sql, values); } finally { client.release(); } };
-  const owner = process.env.DEFAULT_USER_ID.trim();
   let metricool = null, stager = null;
-  if (!config.missing.length) {
+  if (!METRICOOL_DISABLED && !config.missing.length) {
     try { metricool = createPublishingClient({ token: process.env.METRICOOL_USER_TOKEN.trim(), userId: process.env.METRICOOL_USER_ID.trim() }, { site: 'clippers-streamer-cloud-worker' }); }
     catch (e) { console.log(`::warning::Metricool adapter unavailable: ${code(e)}`); }
-  } else console.log(`::notice::Missing secrets for publishing: ${config.missing.join(', ')}.`);
+  } else if (!METRICOOL_DISABLED) console.log(`::notice::Missing secrets for publishing: ${config.missing.join(', ')}.`);
   if (!config.dryRun && !growthOnly) {
     try { stager = createGithubReleaseStager({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY }); }
     catch (e) { console.log(`::warning::Media staging unavailable: ${code(e)}`); }
   }
   const minIntervalMs = args.includes('--respect-interval') ? int(process.env.CLIPPERS_STREAMER_CLOUD_MIN_INTERVAL_MINUTES, 180, 30, 1440) * 60_000 : 0;
   const outIndex = args.indexOf('--dry-run-output');
-  const { report, skipped } = await runCloudPublisher({ env: process.env, owner, store, approvals: createApprovalLedger(query), metricool, stager,
+  const { report, skipped } = await runCloudPublisher({ env: process.env, owner, store, receipts, approvals: createApprovalLedger(query), metricool, stager,
     outputDir: outIndex >= 0 ? path.resolve(args[outIndex + 1] ?? 'clippers-dry-run') : null, minIntervalMs, growthOnly });
   // Office evidence (Mac OFF): project the cloud ledger into clip_metrics + clip_report office source documents.
   if (!config.dryRun && process.env.CLIPPERS_OFFICE_SOURCES_SYNC !== 'false') {
@@ -1263,7 +1449,7 @@ async function main() {
       console.log(JSON.stringify({ officeSources: office }));
     } catch (e) { console.log(`::warning::Clippers office source sync failed: ${code(e)}`); }
   }
-  if (!growthOnly) {
+  if (!METRICOOL_DISABLED && !growthOnly) {
     const { runReviewedDerivatives } = await import('./clippers-reviewed-derivative-worker.mjs');
     const derivativeReport = await runReviewedDerivatives({owner,store,metricool,stager,config});
     console.log(JSON.stringify({reviewedDerivative:derivativeReport}));

@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../../shared/metricool-offline.mjs";
 // Metricool adapter for social PUBLISHING (scripts side).
 // Every Metricool-specific scheduling transport used by the .mjs scripts lives here (or in the
 // Metricool client module it wraps, ../clippers-portfolio-metricool.mjs). Call sites never import
@@ -27,6 +28,7 @@ export function parseMcpEnvelope(raw, contentType = '') {
 
 /** Write: Metricool MCP createScheduledPost (moved verbatim from clippers-metricool-autopilot.mjs). */
 export async function callMetricoolMcp(fetcher, token, args) {
+  assertMetricoolEnabled();
   const response = await fetcher(METRICOOL_MCP_URL, {
     method: 'POST',
     headers: { 'X-Mc-Auth': token, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
@@ -65,6 +67,7 @@ function schedulerUrl(blogId, userId, startDate, endDate, encodeBlog = false) {
 }
 
 export async function verifyMetricoolSchedule(fetcher, token, userId, blogId, caption, publicationDateTime, options = {}) {
+  assertMetricoolEnabled();
   const date = publicationDateTime.slice(0, 10);
   const url = schedulerUrl(blogId, userId, date, date);
   const attempts = Math.max(1, Math.min(10, Math.trunc(Number(options.attempts ?? 6)) || 1));
@@ -87,6 +90,7 @@ export async function verifyMetricoolSchedule(fetcher, token, userId, blogId, ca
 }
 
 export async function listMetricoolTikTokSchedule(fetcher, token, userId, blogId, startDate, endDate) {
+  assertMetricoolEnabled();
   const response = await fetcher(schedulerUrl(blogId, userId, startDate, endDate), {
     headers: { 'X-Mc-Auth': token, accept: 'application/json' }, signal: AbortSignal.timeout(60_000),
   });
@@ -112,6 +116,7 @@ const publicationId = (record) => clean(record?.id ?? record?.uuid ?? record?.po
 
 /** Read: scheduler row for a ledger row (moved from clippers-reconcile-publications.mjs). */
 export async function findScheduledPublication({ row, fetcher, env }) {
+  assertMetricoolEnabled();
   const token = clean(env.METRICOOL_USER_TOKEN);
   const userId = clean(env.METRICOOL_USER_ID);
   const blogId = clean(row.metricoolBlogId || env.CLIPPERS_METRICOOL_BLOG_ID);
@@ -146,6 +151,7 @@ export const metricoolPublishingProvider = Object.freeze({
   createClient: (options) => createPortfolioMetricool(options),
   legacy: Object.freeze({ callMetricoolMcp, verifyMetricoolSchedule, listMetricoolTikTokSchedule, findScheduledPublication, verifiedRecordId, objects }),
   async schedulePost(request, ctx = {}) {
+    assertMetricoolEnabled();
     const destination = destinationFor(request.accountRef);
     if (!destination) return { provider: 'metricool', status: 'refused', reason: 'destination_not_allowlisted', providerPostId: null, publicUrl: null };
     const confirmed = await clientFor(ctx).schedule(destination, {
@@ -156,6 +162,7 @@ export const metricoolPublishingProvider = Object.freeze({
       : { provider: 'metricool', status: 'unverified', reason: 'metricool_schedule_unconfirmed', providerPostId: null, publicUrl: null };
   },
   async getPublication(ref, ctx = {}) {
+    assertMetricoolEnabled();
     const destination = destinationFor(ref.accountRef);
     if (!destination) return { provider: 'metricool', status: 'unknown', reason: 'destination_not_allowlisted', providerPostId: ref.providerPostId, publicUrl: null };
     const item = { metricoolId: ref.providerPostId, scheduledAt: ref.scheduledFor, caption: ref.caption, mediaUrl: ref.mediaUrl };
@@ -169,6 +176,7 @@ export const metricoolPublishingProvider = Object.freeze({
     return { provider: 'metricool', status: 'refused', reason: 'cancel_not_supported_by_metricool_adapter', providerPostId: ref?.providerPostId ?? null };
   },
   async freeSlots({ accountRef, day }, ctx = {}) {
+    assertMetricoolEnabled();
     const env = ctx.env || process.env;
     if (clean(accountRef?.network).toLowerCase() !== 'tiktok') return { provider: 'metricool', slots: [], reason: 'free_slots_tiktok_only' };
     const rows = await listMetricoolTikTokSchedule(ctx.fetcher || fetch, clean(ctx.token ?? env.METRICOOL_USER_TOKEN), clean(ctx.userId ?? env.METRICOOL_USER_ID), clean(accountRef.providerAccountId), day, day);

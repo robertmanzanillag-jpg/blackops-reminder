@@ -1,3 +1,7 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
+import { nativeReceiptMatches, verifyMetricoolNativeBytes } from '../script/clippers-native-media-receipts.mjs';
+import { exactPost, findDestination, providerTimestamp } from '../script/clippers-portfolio-metricool.mjs';
+import { latestViews } from '../script/clippers-streamer-cloud-learning.mjs';
 import { nativeReceiptDigest, externalScheduleCollision } from '../script/clippers-native-media-receipts.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -62,6 +66,35 @@ const receipt = item => ({
 });
 const forbidden = () => assert.fail('unexpected provider request');
 
+// Keep the provider-on contract for a future reviewed policy change. Do not
+// enable the adapter to exercise it while the offline policy is in force.
+function offlineBoundary(t) {
+  const deny = t.mock.fn(forbidden);
+  t.mock.method(globalThis, 'fetch', deny);
+  t.after(() => assert.equal(deny.mock.callCount(), 0, 'no transport, reservations, or provider reads'));
+  const client = new Proxy({}, { get: deny });
+  return {
+    deny,
+    rejectAdapter() {
+      assert.throws(() => createPortfolioMetricool({ token, userId: 12, fetcher: deny }), /METRICOOL_DISABLED/);
+    },
+    async cycle(f, now, injected = true) {
+      const env = { CLIPPERS_RUNTIME: 'cloud' };
+      for (const key of ['METRICOOL_USER_TOKEN', 'METRICOOL_USER_ID', 'CLIPPERS_CONFIG_ROOT']) {
+        Object.defineProperty(env, key, { enumerable: true, get: deny });
+      }
+      const result = await runClippersDailyLearning({ workspaceRoot: f.root, now,
+        env, adapter: injected ? client : undefined, ledgerGuard: client });
+      assert.equal(result.scheduled, 0);
+      assert.equal(result.verifiedPublications, 0);
+      assert.equal(result.paidSpendUsd, 0);
+      assert.equal(result.snapshots, 0);
+      return result;
+    }
+  };
+}
+
+
 test('empty workspace reports five honest shortages and only disconnected TikTok without calling provider', async t => {
   const f = await setup(t);
   const result = await runClippersDailyLearning({ workspaceRoot: f.root, now: NOW, adapter: new Proxy({}, { get: forbidden }) });
@@ -116,6 +149,25 @@ test('attempt is persisted before remote write, uncertain receipt is reconciled 
   const item = await approved(f), second = await approved(f, 'second', { scheduledAt: new Date(+NOW + 1_200_000).toISOString() });
   await f.configure([item, second]);
   await f.write('reports/metricool-public-media-receipts.json', [item, second].map(receipt));
+  if (METRICOOL_DISABLED) {
+    const { cycle } = offlineBoundary(t);
+    const pending = { ...item, status: 'verification_pending' };
+    const approvals = await f.read('config/clippers-daily-learning/approved-input.json');
+    await f.write(f.stateFile, { schemaVersion: 1, day: null, deliveries: [pending], observations: [], versions: {}, history: [] });
+    for (const now of [NOW, days(1)]) {
+      const result = await cycle(f, now);
+      if (now === NOW) {
+        assert.equal(result.destinations[0].eligible, 1);
+        assert.ok(result.destinations[0].blockers.includes('duplicate_delivery'));
+      }
+      const persisted = await f.state();
+      assert.deepEqual(persisted.deliveries, [pending]);
+      assert.deepEqual(persisted.observations, []);
+      assert.deepEqual(persisted.history, []);
+      assert.deepEqual(await f.read('config/clippers-daily-learning/approved-input.json'), approvals);
+    }
+    return;
+  }
   const adapter = {
     async preflight(dest) { assert.deepEqual(dest, target); },
     async crossAccountPreflight() { return { checkedDays: [] }; },
@@ -148,6 +200,21 @@ test('only timely matching snapshots persist at 24, 72 and 168 hours', async t =
   const item = await approved(f, 'public-rights-item', {}, { rightsBasis: 'public_policy', membership: 'not_required' });
   await f.configure([item]);
   await f.write('reports/metricool-public-media-receipts.json', [receipt(item)]);
+  if (METRICOOL_DISABLED) {
+    const { cycle } = offlineBoundary(t);
+    const post = { id:'123', publishedAt:item.scheduledAt, url:'https://www.tiktok.com/@streamersclips/video/123' };
+    const delivery = { ...item, post, status:'published' };
+    await f.write(f.stateFile, { schemaVersion: 1, day: null, deliveries:[delivery], observations:[], versions:{}, history:[] });
+    for (const [day,missed] of [[1,0],[3,1],[7,2]]) {
+      const now = new Date(+days(day) + 1_200_000);
+      const report = await cycle(f, now, day !== 3);
+      assert.equal(report.missedSnapshots, missed);
+      assert.equal((await runClippersDailyLearning({workspaceRoot:f.root,now})).status,'already_completed');
+      assert.deepEqual((await f.state()).observations, []);
+      assert.deepEqual((await f.state()).deliveries,[delivery]);
+    }
+    return;
+  }
   const adapter = {
     preflight: async () => {},
     crossAccountPreflight: async () => ({ checkedDays: [] }),
@@ -296,7 +363,15 @@ test('legacy-key state (observations, versions, history under streamersclips) is
   assert.deepEqual((await f.state()).history.map(row => row.action), ['activate', 'rollback']);
 });
 
-test('real request adapter binds the exact account, sends a single network, verifies receipt and rejects stale or changed evidence', async () => {
+test('real request adapter binds the exact account, sends a single network, verifies receipt and rejects stale or changed evidence', async t => {
+  if (METRICOOL_DISABLED) {
+    const boundary=offlineBoundary(t);
+    boundary.rejectAdapter();
+    assert.equal(findDestination(DESTINATIONS[3]).network,'facebook');
+    assert.equal(findDestination({...DESTINATIONS[3],network:'tiktok'}),undefined);
+    assert.equal(findDestination({...target,brandId:0}),undefined);
+    return;
+  }
   const fb = DESTINATIONS[3];
   const item = { id: 'clip', scheduledAt: '2026-11-18T16:30:00.000Z', caption: 'Approved reel', mediaUrl: 'https://drive.google.com/uc?id=clip' };
   let posts = [], analytics = [], calls = 0;
@@ -345,7 +420,18 @@ test('real request adapter binds the exact account, sends a single network, veri
   assert.equal(observed.views, 15);
 });
 
-test('actual TikTok response can prove owner and published time without fabricating observation freshness', async () => {
+test('actual TikTok response can prove owner and published time without fabricating observation freshness', async t => {
+  if (METRICOOL_DISABLED) {
+    const boundary=offlineBoundary(t);
+    boundary.rejectAdapter();
+    const parsed=exactPost('https://www.tiktok.com/@streamersclips/video/123?share=1',target);
+    assert.equal(parsed.id,'123');
+    assert.equal(parsed.url,'https://www.tiktok.com/@streamersclips/video/123');
+    assert.equal(exactPost('https://www.tiktok.com/@other/video/123',target),null);
+    assert.equal(providerTimestamp('2026-11-18T11:00:00-05:00'),'2026-11-18T16:00:00.000Z');
+    assert.equal(providerTimestamp('2026-11-18T11:00:00'),null);
+    return;
+  }
   const item = { id: 'test', metricoolId: 'mc-id', caption: 'Proof', mediaUrl: 'https://drive.google.com/uc?id=test',
     scheduledAt: '2026-11-18T16:30:00.000Z' };
   const publishedAt = '2026-11-18T16:31:00.000Z';
@@ -373,7 +459,18 @@ test('actual TikTok response can prove owner and published time without fabricat
   assert.equal(observed.views, 42);
 });
 
-test('published post missing from the scheduler list is attributed from analytics only on a unique title+time match', async () => {
+test('published post missing from the scheduler list is attributed from analytics only on a unique title+time match', async t => {
+  if (METRICOOL_DISABLED) {
+    const boundary=offlineBoundary(t);
+    boundary.rejectAdapter();
+    const rows=['unrelated','confirmed'].map((id,i)=>({id,views:10+i,publishedAt:iso(NOW),observedAt:iso(days(1))}));
+    const entry={scheduledAt:iso(NOW)};
+    assert.equal(latestViews(entry,rows,{allowTimeFallback:false}),null);
+    entry.observation={platformPostId:'confirmed'};
+    assert.equal(latestViews(entry,rows,{allowTimeFallback:false}).views,11);
+    assert.equal(latestViews(entry,rows.slice(0,1)),null);
+    return;
+  }
   const item = { id: 'fb1', metricoolId: 'mc-gone', caption: 'Ibai pierde la cabeza en directo\n#clips', mediaUrl: 'https://drive.google.com/uc?id=x',
     scheduledAt: '2026-11-18T16:30:00.000Z' };
   const postUrl = 'https://www.tiktok.com/@streamersclips/video/777';
@@ -397,7 +494,16 @@ test('published post missing from the scheduler list is attributed from analytic
   assert.equal(await other.publication(target, item, days(1)), null);
 });
 
-test('brand settings fallback is only for omitted identities; conflicts never become authorized', async () => {
+test('brand settings fallback is only for omitted identities; conflicts never become authorized', async t => {
+  if (METRICOOL_DISABLED) {
+    const boundary=offlineBoundary(t);
+    boundary.rejectAdapter();
+    assert.equal(findDestination({...target,account:'streamersclips'}),target);
+    assert.equal(findDestination({...target,account:''}),undefined);
+    assert.equal(findDestination({...target,account:'reconnected-account'}),undefined);
+    assert.equal(findDestination({...target,account:DESTINATIONS[1].account}),undefined);
+    return;
+  }
   for (const connected of [undefined, null, false, { username: target.account, connected: false }, 'other-account']) {
     let mcpReads = 0;
     const adapter = createPortfolioMetricool({ token, userId: 12, fetcher: async (resource) => {
@@ -456,6 +562,20 @@ test('a destination schedules at most five distinct, freshest eligible items', a
   await f.configure(assets);
   await f.write('reports/metricool-public-media-receipts.json', assets.map(receipt));
   const calls = [];
+  if (METRICOOL_DISABLED) {
+    const { cycle } = offlineBoundary(t);
+    const report = await cycle(f,NOW);
+    const first = report.destinations[0];
+    assert.equal(first.target,5);
+    assert.equal(first.eligible,6);
+    assert.equal(first.confirmedScheduledOrPublished,0);
+    assert.ok(first.blockers.includes('publisher_unavailable_or_disabled'));
+    assert.deepEqual(report.destinations.map(d=>d.shortfall),[5,5,5,5,5]);
+    assert.deepEqual((await f.state()).deliveries,[]);
+    assert.deepEqual((await f.read('config/clippers-daily-learning/approved-input.json')).assets,assets);
+    assert.deepEqual(await f.read('reports/metricool-public-media-receipts.json'),assets.map(receipt));
+    return;
+  }
   const report = await runClippersDailyLearning({ workspaceRoot: f.root, now: NOW, adapter: {
     preflight: async () => {},
     crossAccountPreflight: async () => ({ checkedDays: [] }),
@@ -466,7 +586,21 @@ test('a destination schedules at most five distinct, freshest eligible items', a
   assert.deepEqual(report.destinations.slice(1).map(row => row.shortfall), [5, 5, 5, 5]);
 });
 
-test('a normalized provider video must match the approved hash and never receives the account credential', async () => {
+test('a normalized provider video must match the approved hash and never receives the account credential', async t => {
+  if (METRICOOL_DISABLED) {
+    const boundary=offlineBoundary(t);
+    boundary.rejectAdapter();
+    const mediaUrl='https://static.metricool.com/video/123/202611/fixture.mp4';
+    const asset={...target,id:'clip',mediaSha256:digest('media'),renderReceiptSha256:digest('render')};
+    const native={schemaVersion:1,provider:'metricool',kind:'metricool_native_media_receipt',status:'ready',
+      destination:target,assetId:asset.id,renderReceiptSha256:asset.renderReceiptSha256,sha256:asset.mediaSha256,
+      sizeBytes:10,mediaUrl,resource:{kind:'metricool_cdn_url',url:mediaUrl},verifiedAt:iso(NOW),
+      verification:'anonymous_exact_bytes_sha256',paidSpendAllowed:false,paidSpendUsd:0,authorizedManifestSha256:digest('manifest')};
+    assert.ok(nativeReceiptMatches(native,asset,10,NOW));
+    assert.equal(nativeReceiptMatches({...native,sha256:digest('modified')},asset,10,NOW),false);
+    await assert.rejects(verifyMetricoolNativeBytes(mediaUrl,asset.mediaSha256,10,{fetcher:boundary.deny}),/METRICOOL_DISABLED/);
+    return;
+  }
   const bytes = Buffer.from('reviewed fixture bytes');
   const media = 'https://static.metricool.com/normalized.mp4';
   const item = { id: 'known', scheduledAt: '2026-11-18T16:30:00.000Z', caption: 'Proof',
@@ -490,7 +624,19 @@ test('a normalized provider video must match the approved hash and never receive
   assert.equal(await adapter.confirmSchedule(target, item), null);
 });
 
-test('schedule rereads the destination and holds when its connection changes after preflight', async () => {
+test('schedule rereads the destination and holds when its connection changes after preflight', async t => {
+  if (METRICOOL_DISABLED) {
+    const boundary=offlineBoundary(t);
+    boundary.rejectAdapter();
+    const f=await setup(t);
+    const item=await approved(f,'scope-race');
+    await f.configure([{...item,account:'reconnected-account'}]);
+    await f.write('reports/metricool-public-media-receipts.json',[receipt(item)]);
+    const result=await boundary.cycle(f,NOW);
+    assert.ok(result.destinations.every(d=>d.eligible===0));
+    assert.deepEqual((await f.state()).deliveries,[]);
+    return;
+  }
   let profileReads = 0, writes = 0;
   const item = { id: 'scope-race', scheduledAt: '2026-11-18T16:30:00.000Z', caption: 'Approved edit',
     mediaUrl: 'https://drive.google.com/uc?id=scope-race' };

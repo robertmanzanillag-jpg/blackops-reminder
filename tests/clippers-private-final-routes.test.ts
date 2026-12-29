@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -77,6 +78,40 @@ test('private final upload/readback gives exact owner-only ranges and HEAD, then
   const absentOrigin=await fetch(f.base+f.prefix+'/preview',{headers:{'x-fixture-auth':'fixture-owner'}});assert.equal(absentOrigin.status,403);
  }finally{await f.close();}
 });
+test('private owner protocol requires all attestations and forbids replay after approval or revocation',async()=>{
+ const f=await fixture();
+ try {
+  const record=await f.propose();
+  await f.upload(record);
+  const approval=f.approval(record), ref={id:approval.id,expectedDigest:approval.expectedDigest};
+  const before=f.values.get(STREAMER_STATE_NAMESPACE('fixture-owner'));
+  for(const route of ['/approve','/revoke']){
+   const body=route==='/approve'?approval:ref;
+   assert.equal((await f.call(route,{body,actor:''})).status,401);
+   assert.equal((await f.call(route,{body,actor:'not-owner'})).status,403);
+   assert.equal((await f.call(route,{body,origin:'https://foreign.invalid'})).status,403);
+   assert.equal((await f.call(route,{body:{...body,expectedDigest:'0'.repeat(64)}})).status,409);
+  }
+  for(const key of ['attestRights','attestMembership','attestExternalQa','attestSourceBaseline']){
+   assert.equal((await f.call('/approve',{body:{...approval,[key]:false}})).status,409);
+  }
+  assert.equal(f.values.get(STREAMER_STATE_NAMESPACE('fixture-owner')),before);
+  const accepted=await f.call('/approve',{body:approval});
+  assert.equal(accepted.status,200);
+  const approved=await accepted.json() as any;
+  assert.equal(approved.approval.principal,'fixture-owner');
+  assert.equal(approved.privateFinalInspection.sha256,f.manifest.media.sha256);
+  assert.equal(approved.approval.method,'authenticated_owner_authorized_operator');
+  assert.equal((await f.call('/approve',{body:approval})).status,409);
+  const revoked=await f.call('/revoke',{body:ref});
+  assert.equal(revoked.status,200);
+  assert.equal((await revoked.json() as any).revokedBy,'fixture-owner');
+  assert.equal((await f.call('/approve',{body:approval})).status,409);
+  const state=JSON.parse(f.values.get(STREAMER_STATE_NAMESPACE('fixture-owner'))!);
+  assert.equal(state.reviewedDerivatives.records[ref.id].status,'revoked');
+  assert.equal(state.sourceAuthorizations,undefined);
+ } finally {await f.close();}
+});
 test('populated private review proposal stays inside mobile and desktop viewports', async () => {
  const f = await fixture();
  try {
@@ -139,6 +174,7 @@ test('real owner browser uploads only the exact private MP4, previews it and the
   const file=path.join(directory,'preview.mp4');await exec('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','color=c=black:s=1080x1920:r=1:d=20','-an','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-movflags','+faststart',file]);
   f=await fixture(await readFile(file),undefined,'real');browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});const context=await browser.newContext({extraHTTPHeaders:{'x-fixture-auth':'fixture-owner'}}),page=await context.newPage();page.setDefaultTimeout(15000);
   const errors:string[]=[],requests:string[]=[];page.on('pageerror',(error:any)=>errors.push(error.message));page.on('request',(request:any)=>requests.push(request.url()));
+  if(METRICOOL_DISABLED)await page.route('**/*',(route:any)=>new URL(route.request().url()).origin===f!.origin?route.continue():route.abort());
   await page.goto(f.base+'/review');await page.locator('#manifest').setInputFiles({name:'private-proposal.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(f.manifest))});await page.getByRole('button',{name:'Preparar para revisar'}).click();await page.locator('legend').filter({hasText:'proposed'}).waitFor();
   const approve=page.getByRole('button',{name:'Aprobar este archivo y horario'});assert.equal(await approve.isDisabled(),true);
   await page.getByLabel('Archivo final privado para '+f.manifest.id,{exact:true}).setInputFiles({name:'wrong.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(f.bytes.length,0x99)});await page.getByRole('button',{name:'Cargar y verificar archivo privado'}).click();await page.getByText('El archivo seleccionado no coincide con la huella revisada.',{exact:true}).first().waitFor();assert.equal(requests.some(url=>url.endsWith('/reserve')),false);
@@ -147,10 +183,18 @@ test('real owner browser uploads only the exact private MP4, previews it and the
   await page.getByRole('textbox',{name:'Operador autorizado'}).fill('Owner private upload fixture');for(const check of await page.getByRole('checkbox').all())await check.check();await approve.click();await page.locator('legend').filter({hasText:'approved'}).waitFor();assert.deepEqual(errors,[]);
   const nativeUrl='https://static.metricool.com/fixture/verified-native-preview.mp4';
   await f.backend.transact(STREAMER_STATE_NAMESPACE('fixture-owner'),async raw=>{const state=JSON.parse(raw!);state.reviewedDerivatives.records[f!.manifest.id].delivery={id:'native-copy',status:'scheduled',writeStartedAt:new Date(NOW).toISOString(),copyVerifiedAt:new Date(0).toISOString(),confirmedMediaUrl:nativeUrl,confirmedMediaSha256:f!.manifest.media.sha256,confirmedByteLength:f!.bytes.length};return JSON.stringify(state);});
-  const stored=JSON.parse(f.values.get(STREAMER_STATE_NAMESPACE('fixture-owner'))!).reviewedDerivatives.records[f.manifest.id];const reclaimed=await f.call(f.prefix+'/cleanup',{body:{expectedDigest:stored.manifestSha256}});assert.equal(reclaimed.status,200);assert.equal((await reclaimed.json() as any).bytesReclaimed,f.bytes.length);
+  const stored=JSON.parse(f.values.get(STREAMER_STATE_NAMESPACE('fixture-owner'))!).reviewedDerivatives.records[f.manifest.id];const reclaimed=await f.call(f.prefix+'/cleanup',{body:{expectedDigest:stored.manifestSha256}});assert.equal(reclaimed.status,200);assert.equal((await reclaimed.json() as any).bytesReclaimed,METRICOOL_DISABLED?0:f.bytes.length);
   await page.route(nativeUrl,async(route:any)=>route.fulfill({status:200,contentType:'video/mp4',body:f!.bytes}));
-  const previousPreviews=requests.filter(url=>url.endsWith('/preview')).length;await page.reload();await page.getByRole('button',{name:'Ver copia nativa verificada',exact:true}).click();await page.getByText('Vista previa cargada de la copia nativa verificada. El archivo privado ya se liberó.',{exact:true}).waitFor();assert.equal(await page.locator('video').getAttribute('src'),nativeUrl);assert.equal(requests.filter(url=>url.endsWith('/preview')).length,previousPreviews);
-  await f.backend.transact(STREAMER_STATE_NAMESPACE('fixture-owner'),async raw=>{const state=JSON.parse(raw!);state.reviewedDerivatives.records[f!.manifest.id].delivery.confirmedMediaSha256='a'.repeat(64);return JSON.stringify(state);});await page.reload();assert.equal(await page.locator('video').getAttribute('src'),null,'a mismatched native-copy hash must never become a preview source');await page.getByText('Falta cargar y verificar el archivo final privado.',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Ver copia nativa verificada',exact:true}).count(),0);assert.deepEqual(errors,[]);
+  if(METRICOOL_DISABLED){
+    await page.reload();
+    await page.getByRole('button',{name:'Ver archivo privado',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Ver copia nativa verificada',exact:true}).count(),0);
+    assert.equal(await page.locator('video').getAttribute('src'),null);
+    assert.ok(!requests.includes(nativeUrl),'a historical receipt must not trigger external playback');
+  }else{
+    const previousPreviews=requests.filter(url=>url.endsWith('/preview')).length;await page.reload();await page.getByRole('button',{name:'Ver copia nativa verificada',exact:true}).click();await page.getByText('Vista previa cargada de la copia nativa verificada. El archivo privado ya se liberó.',{exact:true}).waitFor();assert.equal(await page.locator('video').getAttribute('src'),nativeUrl);assert.equal(requests.filter(url=>url.endsWith('/preview')).length,previousPreviews);
+  }
+  await f.backend.transact(STREAMER_STATE_NAMESPACE('fixture-owner'),async raw=>{const state=JSON.parse(raw!);state.reviewedDerivatives.records[f!.manifest.id].delivery.confirmedMediaSha256='a'.repeat(64);return JSON.stringify(state);});await page.reload();assert.equal(await page.locator('video').getAttribute('src'),null,'a mismatched native-copy hash must never become a preview source');if(METRICOOL_DISABLED)await page.getByRole('button',{name:'Ver archivo privado',exact:true}).waitFor();else await page.getByText('Falta cargar y verificar el archivo final privado.',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Ver copia nativa verificada',exact:true}).count(),0);assert.deepEqual(errors,[]);
  }finally{await browser?.close();await f?.close();await rm(directory,{recursive:true,force:true});}
 });
 
@@ -167,21 +211,63 @@ test('private final multi-chunk range readback spans exact stored chunks and rep
 });
 
 
+test('private owner protocol checks access to the last local copy after a historical receipt',async()=>{
+ const f=await fixture();
+ try {
+  const record=await f.propose();
+  await f.upload(record);
+  assert.equal((await f.call('/approve',{body:f.approval(record)})).status,200);
+  await f.backend.transact(STREAMER_STATE_NAMESPACE('fixture-owner'),async raw=>{
+   const state=JSON.parse(raw!);
+   state.reviewedDerivatives.records[f.manifest.id].delivery={
+    id:'historical-copy',status:'scheduled',writeStartedAt:new Date(NOW-1000).toISOString(),
+    copyVerifiedAt:new Date(NOW).toISOString(),confirmedMediaUrl:'https://static.metricool.com/fixture/previous.mp4',
+    confirmedMediaSha256:f.manifest.media.sha256,confirmedByteLength:f.bytes.length,
+   };
+   return JSON.stringify(state);
+  });
+  const body={expectedDigest:record.manifestSha256};
+  const result=await f.call(f.prefix+'/cleanup',{body});
+  assert.equal(result.status,200);
+  assert.equal((await result.json() as any).bytesReclaimed,METRICOOL_DISABLED?0:f.bytes.length);
+  if(METRICOOL_DISABLED){
+   const preview=await f.call(f.prefix+'/preview');
+   assert.equal(preview.status,200);
+   assert.deepEqual(Buffer.from(await preview.arrayBuffer()),f.bytes);
+   assert.equal((await f.call(f.prefix+'/preview',{actor:'not-owner'})).status,403);
+   assert.equal((await f.call('/revoke',{body:{id:f.manifest.id,...body}})).status,200);
+   const retried=await f.call(f.prefix+'/cleanup',{body});
+   assert.equal(retried.status,200);
+   assert.equal((await retried.json() as any).bytesReclaimed,0);
+   assert.equal((await (await f.call(f.prefix+'/status')).json() as any).ready,true);
+  }
+ } finally {await f.close();}
+});
 test('owner cleanup is bound to the stored proposal and retains unknown sends; native reconciliation stamps exact copy identity before reclaim',async()=>{
  for(const scenario of ['revoked_unused','unknown_send','native_copy']){
   const proof={id:'777',uuid:'private-copy-uuid',status:'scheduled',mediaUrl:'https://static.metricool.com/fixture/native-copy.mp4',commercialDisclosureVerified:true};
-  const f=await fixture(undefined,async()=>proof);try{
+  let lookups=0;const f=await fixture(undefined,async()=>{lookups++;return proof;});try{
    const r=await f.propose();await f.upload(r);assert.equal((await f.call('/approve',{body:f.approval(r)})).status,200);
    if(scenario!=='revoked_unused')await f.backend.transact(STREAMER_STATE_NAMESPACE('fixture-owner'),async raw=>{const state=JSON.parse(raw!);state.reviewedDerivatives.records[f.manifest.id].delivery={id:'copy-write',status:'verification_pending',writeStartedAt:new Date(NOW).toISOString(),metricoolId:'777',metricoolUuid:'private-copy-uuid'};state.cloudPublish={version:1,clips:{},posts:[{id:'copy-write',status:'verification_pending',scheduledAt:f.manifest.scheduledAt}],holds:{},heldQueue:[]};return JSON.stringify(state);});
    if(scenario==='native_copy'){
-    const reconciled=await f.call('/reconcile',{body:{id:f.manifest.id,expectedDigest:r.manifestSha256}});assert.equal(reconciled.status,200);const record=await reconciled.json() as any;
-    assert.equal(record.delivery.confirmedMediaSha256,f.manifest.media.sha256);assert.equal(record.delivery.confirmedByteLength,f.bytes.length);assert.equal(record.delivery.copyVerifiedAt,new Date(NOW).toISOString());
+  if(METRICOOL_DISABLED){
+    const before=Array.from(f.values);
+    const response=await f.call('/reconcile',{body:{id:f.manifest.id,expectedDigest:r.manifestSha256}});
+    assert.equal(response.status,503);
+    assert.deepEqual(await response.json(),{error:'METRICOOL_DISABLED'});
+    assert.equal(lookups,0);
+    assert.deepEqual(Array.from(f.values),before,'an unverified remote copy cannot authorize cleanup');
+  }else{
+      const reconciled=await f.call('/reconcile',{body:{id:f.manifest.id,expectedDigest:r.manifestSha256}});assert.equal(reconciled.status,200);const record=await reconciled.json() as any;
+      assert.equal(record.delivery.confirmedMediaSha256,f.manifest.media.sha256);assert.equal(record.delivery.confirmedByteLength,f.bytes.length);assert.equal(record.delivery.copyVerifiedAt,new Date(NOW).toISOString());
+  }
    }else assert.equal((await f.call('/revoke',{body:{id:f.manifest.id,expectedDigest:r.manifestSha256}})).status,200);
    const body={expectedDigest:r.manifestSha256};assert.equal((await f.call(f.prefix+'/cleanup',{body,actor:'different-owner'})).status,403);assert.equal((await f.call(f.prefix+'/cleanup',{body,origin:'https://evil.example'})).status,403);
    assert.equal((await f.call(f.prefix+'/cleanup',{body:{...body,refs:['arbitrary']}})).status,409);
    const response=await f.call(f.prefix+'/cleanup',{body});assert.equal(response.status,200);const result=await response.json() as any;
-   assert.equal(result.bytesReclaimed,scenario==='unknown_send'?0:f.bytes.length);
-   const status=await(await f.call(f.prefix+'/status')).json() as any;assert.equal(status.ready,scenario==='unknown_send');
+   const retained='unknown_send'===scenario||(METRICOOL_DISABLED&&scenario==='native_copy');
+   assert.equal(result.bytesReclaimed,retained?0:f.bytes.length);
+   const status=await(await f.call(f.prefix+'/status')).json() as any;assert.equal(status.ready,retained);
   }finally{await f.close();}
  }
 });

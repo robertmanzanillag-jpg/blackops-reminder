@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -126,6 +127,7 @@ function developerAppStatusFor(developerKit, platform) {
 }
 
 function metricoolConnectionFor(queue, account, platform) {
+  if (METRICOOL_DISABLED) return { connected: false, connectedNetworks: [], rightsReadyAssets: 0 };
   const categories = Array.isArray(queue?.sourceReadiness?.categories) ? queue.sourceReadiness.categories : [];
   const row = categories.find((category) => category.category === account.category || category.accountId === account.accountId);
   const connectedNetworks = Array.isArray(row?.connectedNetworks) ? row.connectedNetworks : [];
@@ -142,7 +144,7 @@ function metricoolQueueGuard(queue) {
   const unsafeItem = items.find((item) => item?.canSendNow === true || item?.status === "ready_to_send");
   const connectedCategories = Array.isArray(queue?.sourceReadiness?.categories) ? queue.sourceReadiness.categories : [];
   return {
-    safe: queue?.realPublishEnabled === false
+    safe: !METRICOOL_DISABLED && queue?.realPublishEnabled === false
       && queue?.publishMode === "approval_required"
       && queue?.status === "approval_required"
       && (queue?.totals?.readyToSend || 0) === 0
@@ -151,6 +153,7 @@ function metricoolQueueGuard(queue) {
       && (queue?.sourceReadiness?.totals?.rightsReadyAssets || 0) > 0
       && connectedCategories.length > 0,
     blockers: [
+      METRICOOL_DISABLED ? "METRICOOL_DISABLED" : null,
       queue?.realPublishEnabled !== false ? "Metricool realPublishEnabled is not false" : null,
       queue?.publishMode !== "approval_required" ? "Metricool publishMode is not approval_required" : null,
       queue?.status !== "approval_required" ? "Metricool status is not approval_required" : null,
@@ -485,7 +488,10 @@ async function main() {
       const metricool = metricoolConnectionFor(queue, account, platform.platform);
       const permissionRow = permissionRows.find((row) => row.platform === platform.platform);
       const developerRow = developerRows.find((row) => row.platform === platform.platform);
-      const accountStatus = evidence?.status === "verified" ? "verified" : evidence?.status || "missing";
+      // An automatic provider sync alone is not independent account evidence.
+      const providerSync = /^Metricool live sync detected/i.test(String(evidence?.notes || "").trim());
+      const accountStatus = METRICOOL_DISABLED && providerSync && evidence?.status === "verified"
+        ? "needs_review" : evidence?.status || "missing";
       const readyForMetricoolApproval = accountStatus === "verified"
         && metricool.connected
         && metricool.rightsReadyAssets > 0
@@ -495,7 +501,7 @@ async function main() {
         && permissionRow?.status === "approved";
       const metricoolBlockers = [
         accountStatus !== "verified" ? "account evidence not verified" : null,
-        !metricool.connected ? "not connected in Metricool for this platform" : null,
+        METRICOOL_DISABLED ? "METRICOOL_DISABLED" : !metricool.connected ? "not connected in Metricool for this platform" : null,
         metricool.connected && metricool.rightsReadyAssets <= 0 ? "no rights-ready source assets for this category" : null,
         metricool.connected && !metricoolGuard.safe ? metricoolGuard.blockers[0] || "Metricool queue guard is blocked" : null,
       ].filter(Boolean);
@@ -537,14 +543,14 @@ async function main() {
     permissionGroupsApproved: permissionRows.filter((row) => row.status === "approved").length,
   };
   const localOwnedSourceAssets = queue?.sourceReadiness?.localOwnedSourceTotals?.total || 0;
-  const connectedMetricoolRightsReadyAssets = queue?.sourceReadiness?.totals?.rightsReadyAssets || 0;
+  const connectedMetricoolRightsReadyAssets = METRICOOL_DISABLED ? 0 : queue?.sourceReadiness?.totals?.rightsReadyAssets || 0;
   const externalProofsNeedEvidence = externalCloseout?.totals?.proofFilesNeedRealEvidence || 0;
   const externalOperatorActions = externalCloseout?.totals?.tasks || externalCloseout?.rows?.length || 0;
   const externalEvidenceRepairRows = externalProofsNeedEvidence;
   const metricoolMvpReady = totals.metricoolReadyLanes >= 2 && connectedMetricoolRightsReadyAssets > 0;
   const fullReadinessGapRows = [
     progressRow("accounts", "Account profiles", totals.verifiedAccounts, totals.accountProfiles, accountRows.find((row) => row.accountStatus !== "verified")?.nextStep || "All account profiles verified."),
-    progressRow("metricool", "Metricool approval lanes", totals.metricoolReadyLanes, Math.min(2, totals.accountProfiles), "Keep SPORT and memes connected in Metricool approval_required mode."),
+    progressRow("metricool", "Metricool approval lanes", totals.metricoolReadyLanes, Math.min(2, totals.accountProfiles), METRICOOL_DISABLED ? "METRICOOL_DISABLED" : "Keep SPORT and memes connected in Metricool approval_required mode."),
     progressRow("developer_apps", "Developer apps", totals.developerAppsApproved, totals.developerApps, developerRows.find((row) => row.status !== "approved")?.nextStep || "All developer apps approved."),
     progressRow("permissions", "Platform permission groups", totals.permissionGroupsApproved, totals.permissionGroups, permissionRows.find((row) => row.status !== "approved")?.nextStep || "All platform permissions approved."),
     progressRow("external_proofs", "External proof files", Math.max(0, externalOperatorActions - externalProofsNeedEvidence), externalOperatorActions, externalCloseout?.operatorQueue?.[0]?.operatorAction || "All external proof files are complete."),
@@ -564,7 +570,7 @@ async function main() {
   const summary = {
     status,
     generatedAt: new Date().toISOString(),
-    launchMode: "metricool_approval_required",
+    launchMode: METRICOOL_DISABLED ? "disabled" : "metricool_approval_required",
     directSocialApisRequired: false,
     paths: {
       json: outJsonPath,
@@ -577,10 +583,10 @@ async function main() {
     sourceReadiness: {
       localOwnedSourceAssets,
       connectedMetricoolRightsReadyAssets,
-      realPublishEnabled: queue?.realPublishEnabled === true,
-      publishMode: queue?.publishMode || queue?.status || "unknown",
-      queueStatus: queue?.status || "unknown",
-      readyToSend: queue?.totals?.readyToSend || 0,
+      realPublishEnabled: METRICOOL_DISABLED ? false : queue?.realPublishEnabled === true,
+      publishMode: METRICOOL_DISABLED ? "disabled" : queue?.publishMode || queue?.status || "unknown",
+      queueStatus: METRICOOL_DISABLED ? "disabled" : queue?.status || "unknown",
+      readyToSend: METRICOOL_DISABLED ? 0 : queue?.totals?.readyToSend || 0,
       guardSafe: metricoolGuard.safe,
       blockers: metricoolGuard.blockers,
     },
@@ -623,7 +629,7 @@ async function main() {
         : "No next evidence rows remain.",
     },
     nextEvidenceDropPath: evidenceDropPath,
-    nextStep: status === "metricool_mvp_ready"
+    nextStep: METRICOOL_DISABLED ? "Review local account and permission evidence. Metricool is disabled." : status === "metricool_mvp_ready"
       ? "Open Metricool and manually review approved queued clips; all external blockers are clear."
       : status === "metricool_mvp_ready_with_external_blockers"
         ? "Use Metricool in approval_required mode for connected lanes. Complete developer apps and permissions later only if you want direct API publishing."

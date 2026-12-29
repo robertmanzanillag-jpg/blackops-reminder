@@ -1,4 +1,5 @@
 import {
+  blackRoomMetricoolDisabled,
   callMetricoolMcpTool,
   listMetricoolMcpTools,
   BLACKROOM_METRICOOL_BLOG_ID,
@@ -1201,7 +1202,10 @@ export async function collectBlackRoomMetricoolAnalytics(options: {
   const importedTotal = Object.values(importedSamplesByNetwork).reduce((total, samples) => total + samples.length, 0);
   let tools: Awaited<ReturnType<typeof listMetricoolMcpTools>> = [];
   let catalogError = "";
-  try {
+  if (blackRoomMetricoolDisabled()) {
+    if (!importedTotal) throw new Error("METRICOOL_DISABLED");
+    catalogError = "METRICOOL_DISABLED";
+  } else try {
     tools = await listMetricoolMcpTools({ env, fetch: fetcher });
   } catch (error) {
     if (!importedTotal) throw error;

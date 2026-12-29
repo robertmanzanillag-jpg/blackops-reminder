@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -85,7 +86,7 @@ test("keeps a scheduled post pending during the grace period and does not create
   }
 });
 
-test("supports an injected fetcher for the default Metricool lookup without real credentials", async () => {
+test(METRICOOL_DISABLED ? "default lookup blocks before the injected fetcher" : "supports an injected fetcher for the default Metricool lookup without real credentials", async () => {
   const root = await workspace([scheduled({ metricoolBlogId: 6431687 })]);
   let calls = 0;
   try {
@@ -108,6 +109,18 @@ test("supports an injected fetcher for the default Metricool lookup without real
         }] }), { status: 200, headers: { "content-type": "application/json" } });
       },
     });
+    if (METRICOOL_DISABLED) {
+      assert.equal(calls, 0);
+      assert.equal(result.status, "attention_required");
+      assert.equal(result.blocked, 1);
+      assert.equal(result.published, 0);
+      assert.equal(result.results[0].reason, "METRICOOL_DISABLED");
+      const [row] = JSON.parse(await readFile(result.ledgerPath, "utf8"));
+      assert.equal(row.status, "scheduled");
+      assert.equal(row.publicUrl, undefined);
+      assert.deepEqual(JSON.parse(await readFile(result.metricsPath, "utf8")), []);
+      return;
+    }
     assert.equal(calls, 1);
     assert.equal(result.published, 1);
     assert.equal(result.results[0].publicUrl, "https://www.tiktok.com/@streamersclipusa/video/7530000000000000008");
@@ -154,7 +167,7 @@ test("is idempotent and rejects a published URL from another TikTok account", as
   }
 });
 
-test("refreshes views for already-published clips from Metricool post analytics so the growth CEO can learn", async () => {
+test(METRICOOL_DISABLED ? "retains publication evidence with unverified views and no analytics calls" : "refreshes views for already-published clips from Metricool post analytics so the growth CEO can learn", async () => {
   const url = "https://www.tiktok.com/@streamersclipusa/video/7530000000000000007";
   const root = await workspace([scheduled({
     status: "published",
@@ -182,6 +195,17 @@ test("refreshes views for already-published clips from Metricool post analytics 
       },
     });
     assert.equal(result.status, "completed");
+    if (METRICOOL_DISABLED) {
+      assert.equal(calls.length, 0);
+      assert.equal(result.results[0].reason, "already_reconciled");
+      const [row] = JSON.parse(await readFile(result.metricsPath, "utf8"));
+      assert.equal(row.metricEvidenceVerified, false);
+      assert.equal(row.views, undefined);
+      assert.equal(row.earningsUsd, undefined);
+      const report = JSON.parse(await readFile(result.reportPath, "utf8"));
+      assert.deepEqual(report.analyticsRefresh, { provider: "metricool", refreshed: 0, errors: ["METRICOOL_DISABLED"] });
+      return;
+    }
     assert.equal(calls.length, 1);
     assert.equal(calls[0].blogId, "6431687");
     const metrics = JSON.parse(await readFile(path.join(root, "research", "paid-streamer-campaign-metrics.json"), "utf8"));
@@ -205,14 +229,18 @@ test("an analytics failure never invents metrics and does not block reconciliati
       workspaceRoot: root,
       now: new Date("2026-08-08T15:00:00.000Z"),
       env: { CLIPPERS_TIKTOK_ACCOUNT: "streamersclipusa" },
-      dependencies: { async getPostAnalytics() { throw new Error("metricool_analytics_http_500"); } },
+      dependencies: {
+        // Keep testing the actual failure handler with a synthetic independent provider.
+        ...(METRICOOL_DISABLED ? { analyticsProvider: { name: "fixture", async getPostAnalytics() { throw new Error("fixture_http_500"); } } }
+          : { async getPostAnalytics() { throw new Error("metricool_analytics_http_500"); } }),
+      },
     });
     assert.equal(result.status, "completed");
     const metrics = JSON.parse(await readFile(path.join(root, "research", "paid-streamer-campaign-metrics.json"), "utf8"));
     assert.equal(metrics[0].views, undefined);
     assert.equal(metrics[0].metricEvidenceVerified, false);
     const report = JSON.parse(await readFile(path.join(root, "reports", "metricool-publication-reconciliation.json"), "utf8"));
-    assert.deepEqual(report.analyticsRefresh.errors, ["metricool_analytics_http_500"]);
+    assert.deepEqual(report.analyticsRefresh.errors, [METRICOOL_DISABLED ? "fixture_http_500" : "metricool_analytics_http_500"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

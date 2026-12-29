@@ -236,6 +236,7 @@ function createFetcher(ctx: BlackRoomTeamContext): Fetcher {
 
   async function hostAllowed(url: string): Promise<boolean> {
     if (!safePublicUrl(url)) return false;
+    if (/(^|\.)metricool\.com\.*$/i.test(new URL(url).hostname)) return false;
     if (!lookup) return true;
     try {
       const records = await lookup(new URL(url).hostname);

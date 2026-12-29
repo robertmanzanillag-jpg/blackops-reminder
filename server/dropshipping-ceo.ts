@@ -1,3 +1,4 @@
+import { assertSocialWebhookAllowed, canOpenSocialResult } from "../shared/metricool-offline.mjs";
 import { assertCeoDomainActive, ceoDomainStatus } from "./ceo-domain-policy";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,7 +6,6 @@ import { z } from "zod";
 import { mirrorOfficeSourceFile } from "./office-source-document-sync";
 import { storage } from "./storage";
 import { sendTelegramPlainMessage } from "./telegram";
-import { getMetricoolConfigStatus } from "./metricool-tracking";
 
 function envMoney(name: string, fallback: number, min: number, max: number) {
   const raw = Number(process.env[name] || fallback);
@@ -4238,16 +4238,13 @@ function platformLabel(platform: DropshippingSocialPlatform) {
 }
 
 function getSocialPublisherConfig() {
-  const metricool = getMetricoolConfigStatus();
-  const webhookUrl = (process.env.DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL || "").trim();
+  const destination = (process.env.DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL || "").trim();
+  const webhookUrl = canOpenSocialResult(destination) ? destination : "";
   const webhookToken = (process.env.DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_TOKEN || "").trim();
   return {
     webhookUrl,
     webhookToken,
-    metricoolMcpUrl: metricool.mcpUrl,
-    metricoolReady: metricool.readyForMcp,
-    metricoolMissingEnv: metricool.missingEnv,
-    mode: webhookUrl ? "webhook" as const : metricool.readyForMcp ? "metricool_mcp" as const : "manual" as const,
+    mode: webhookUrl ? "webhook" as const : "manual" as const,
   };
 }
 
@@ -4299,7 +4296,7 @@ function buildDropshippingExecutionSetupCenter(): DropshippingExecutionSetup {
   const shopifyMissing = missingEnv(["SHOPIFY_SHOP_DOMAIN", "SHOPIFY_ADMIN_ACCESS_TOKEN"]);
   const socialConfig = getSocialPublisherConfig();
   const socialMissing = socialConfig.mode === "manual"
-    ? ["DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL or METRICOOL_USER_TOKEN + METRICOOL_USER_ID"]
+    ? ["DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL"]
     : [];
   const telegramMissing = missingEnv(["TELEGRAM_BOT_TOKEN"]);
   const supplierConfig = getSupplierExecutionConfig();
@@ -4335,22 +4332,16 @@ function buildDropshippingExecutionSetupCenter(): DropshippingExecutionSetup {
       ownerAgent: "Social Media Manager",
       capabilities: socialMissing.length
         ? ["crear posts", "cola interna", "registro manual de URL publicada"]
-        : socialConfig.mode === "metricool_mcp"
-          ? ["preparar posts aprobados para Metricool", "mantener cola interna", "registrar URL publicada o usar wrapper webhook compatible"]
-          : ["enviar posts aprobados por webhook", "guardar respuesta externa", "mantener posts queued si falla"],
-      requiredEnv: ["DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL", "DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_TOKEN", "or METRICOOL_USER_TOKEN + METRICOOL_USER_ID"],
+        : ["enviar posts aprobados por webhook", "guardar respuesta externa", "mantener posts queued si falla"],
+      requiredEnv: ["DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL"],
       missingEnv: socialMissing,
       approvalGate: "Robert aprueba publish_social antes de publicar.",
       nextAction: socialMissing.length
-        ? "Conectar webhook de publisher, configurar Metricool MCP o publicar manual registrando URL."
-        : socialConfig.mode === "metricool_mcp"
-          ? "Usar Metricool como publisher controlado; para POST automatico agrega un wrapper webhook compatible."
-          : "Ejecutar dry-run antes del primer publish real.",
+        ? "Configurar un webhook social permitido o registrar manualmente la URL publicada."
+        : "Ejecutar dry-run antes del primer publish real.",
       evidence: socialMissing.length
-        ? ["Sin webhook social ni Metricool MCP listo."]
-        : socialConfig.mode === "metricool_mcp"
-          ? [`Metricool MCP listo en ${socialConfig.metricoolMcpUrl}.`]
-          : ["Webhook social detectado."],
+        ? ["Sin webhook social permitido."]
+        : ["Webhook social detectado."],
     },
     {
       id: "telegram",
@@ -4638,7 +4629,7 @@ function buildDropshippingLaunchReadinessCenter(input: {
       "Postgres DATABASE_URL para Trust Center persistente.",
       "Shopify + payment processor para checkout real y orden de prueba.",
       "Telegram Bot + chat para reportes diarios reales.",
-      "Redes/social publisher: webhook compatible o Metricool MCP con publicacion aprobada.",
+      "Redes/social publisher: webhook permitido con publicacion aprobada.",
       "Supplier portal/API para fulfillment real por orden pagada.",
     ],
     hardBlocks,
@@ -4647,7 +4638,7 @@ function buildDropshippingLaunchReadinessCenter(input: {
       "Abrir Approvals > Revisar y luego Migrar outbox local.",
       "Conectar Shopify/payment y hacer una orden de prueba.",
       "Conectar Telegram y enviar reporte de prueba.",
-      "Conectar redes por Metricool o webhook social y publicar solo posts aprobados.",
+      "Conectar redes por webhook social permitido y publicar solo posts aprobados.",
       "Validar supplier primario/backup y pedir sample solo con approval.",
     ],
   };
@@ -4847,7 +4838,9 @@ export async function publishDropshippingSocialPost(
   }
 
   try {
+    assertSocialWebhookAllowed(config.webhookUrl);
     const response = await fetchImpl(config.webhookUrl, {
+      redirect: "error",
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -6545,10 +6538,8 @@ export function getDropshippingCeoSnapshot() {
         label: "Publisher social",
         status: socialPublisherReady ? "ready" as const : "needs_setup" as const,
         detail: socialPublisherReady
-          ? socialPublisherConfig.mode === "metricool_mcp"
-            ? "Metricool MCP listo para cola social aprobada."
-            : "Webhook social configurado para posts aprobados."
-          : "Sin webhook social/Metricool; usar cola/manual hasta conectar redes.",
+          ? "Webhook social configurado para posts aprobados."
+          : "Sin webhook social permitido. Usar la cola manual.",
       },
       {
         id: "live_product_signals",

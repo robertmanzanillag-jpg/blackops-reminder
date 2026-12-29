@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { measuredPosts, buildKongVideoBrief, renderKongVideoBriefMarkdown, hookOf, languageOf, formatOf, lengthBucket, safeText, KONG_ANALYTICS_BRANDS } from '../shared/kong-video-brief.mjs';
 import { runKongVideoBrief, publishDecision } from '../script/kong-video-brief.mjs';
 
@@ -59,26 +56,28 @@ test('publishing is never enabled from this job', () => {
   assert.equal(publishDecision({ KONG_CLIPS_PUBLISH: 'true' }).publish, false);
 });
 
-test('run: reads both KONG brands via the seam, writes the brief, stores office state only when not dry-run', async () => {
-  const seen = [];
-  const registry = { metricool: { getPostAnalytics: async ({ blogId }) => { seen.push(blogId); return blogId === 6475033 ? rows : rows.slice(0, 1); } } };
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kong-brief-'));
-  const observed = [];
-  const ops = { observe: async input => observed.push(input) };
-  const dry = await runKongVideoBrief({ env: {}, now: NOW, registry, dryRun: true, out: path.join(dir, 'a.md'), ops });
-  assert.deepEqual(seen, [6475033, 6431692]);
-  assert.equal(dry.office, 'skipped');
-  assert.equal(observed.length, 0);
-  assert.equal(dry.counts.posts, 3);
-  const live = await runKongVideoBrief({ env: {}, now: NOW, registry, out: path.join(dir, 'b.md'), ops });
-  assert.equal(live.office, 'stored');
-  assert.equal(observed[0].posts.length, 3);
-  assert.match(await readFile(path.join(dir, 'b.md'), 'utf8'), /# KONG video brief/);
+test('local observations produce a dated, deduplicated brief even with legacy flags',async t=>{
+  const deny=t.mock.method(globalThis,'fetch',()=>{throw Error('unexpected transport')});
+  const files=new Map();
+  for(const dryRun of [true,false]){
+    const report=await runKongVideoBrief({now:NOW,env:{KONG_CLIPS_PUBLISH:'true'},dryRun,
+      snapshot:{account:'tiktok:@kongnightlife',generatedAt:day(0),rows},ops:{observe:deny},
+      write:async(k,v)=>files.set(k,v),registry:{metricool:{getPostAnalytics:deny}}});
+    assert.equal(report.counts.posts,3);
+    assert.equal(report.office,'skipped');
+    assert.equal(report.publish.publish,false);
+  }
+  assert.equal(files.size,1);
+  assert.ok([...files.values()][0].includes('Observaciones locales del '+day(0)));
+  assert.equal(deny.mock.callCount(),0);
 });
-
-test('run: unknown analytics provider fails closed', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'kong-brief-'));
-  const r = await runKongVideoBrief({ env: { SOCIAL_ANALYTICS_PROVIDER: 'nope' }, now: NOW, dryRun: true, out: path.join(dir, 'c.md') });
-  assert.equal(r.status, 'no_measured_posts');
-  assert.ok(r.heldReasons.some(h => h.startsWith('unknown_social_analytics_provider')));
+test('absent, stale, invalid or future data only create a separate editorial artifact',async()=>{
+  const valid={account:'tiktok:@kongnightlife',generatedAt:day(0),rows};
+  for(const snapshot of [null,{}, {...valid,account:'other'}, {...valid,generatedAt:day(15)}, {...valid,generatedAt:day(-1)}, {...valid,rows:[]},
+    {...valid,rows:rows.map(r=>({...r,network:'youtube'}))}, {...valid,rows:rows.map(r=>({...r,account:'other'}))}]) {
+    const report=await runKongVideoBrief({now:NOW,snapshot,write:async(k,v)=>{
+      assert.ok(k.endsWith('.editorial.md')); assert.match(v,/Propuesta sin medir/);
+    }});
+    assert.equal(report.status,'no_measured_posts');assert.equal(report.counts.posts,0);
+  }
 });

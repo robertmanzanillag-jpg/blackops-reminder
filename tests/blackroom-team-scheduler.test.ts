@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -36,8 +37,14 @@ test("first tick runs every enabled job once, in order, with the CEO brief last;
     const calls: string[] = [];
     const scheduler = createBlackRoomTeamScheduler({ env: {}, now: () => NOW, dataDir, ownerUserId: () => "robert", context: { modules: stubModules(calls) }, log: () => undefined });
     const ran = await scheduler.tick();
-    assert.deepEqual(ran, ["analytics-daily", "website-check", "competition-scan", "publisher-approved", "ceo-brief"]);
-    assert.equal(calls.length, 5);
+    assert.deepEqual(ran, METRICOOL_DISABLED
+      ? ["analytics-daily", "website-check", "competition-scan", "ceo-brief"]
+      : ["analytics-daily", "website-check", "competition-scan", "publisher-approved", "ceo-brief"]);
+    assert.equal(calls.length, METRICOOL_DISABLED ? 4 : 5);
+    if (METRICOOL_DISABLED) {
+      assert.equal(calls[0], 'blackroom-analytics:{"refresh":false}');
+      assert.ok(calls.every(call => !call.startsWith("blackroom-publisher:")));
+    }
     assert.ok(calls.every((call) => !/approve|schedule/.test(call)), "the scheduler never calls approve or schedule actions");
     assert.ok(calls[0].startsWith("blackroom-analytics:"));
     assert.ok(calls.at(-1)!.startsWith("blackroom-ceo:"));
@@ -54,9 +61,11 @@ test("jobs do not rerun before their interval, and survive a restart through the
     await make().tick();
     calls.length = 0;
     now = new Date(NOW.getTime() + 20 * 60_000);
-    assert.deepEqual(await make().tick(), ["publisher-approved"], "only the 15-minute job is due after 20 minutes");
+    assert.deepEqual(await make().tick(), METRICOOL_DISABLED ? [] : ["publisher-approved"]);
     now = new Date(NOW.getTime() + 7 * 60 * 60_000);
-    assert.deepEqual(await make().tick(), ["analytics-daily", "website-check", "publisher-approved"]);
+    assert.deepEqual(await make().tick(), METRICOOL_DISABLED
+      ? ["analytics-daily", "website-check"] : ["analytics-daily", "website-check", "publisher-approved"]);
+    if (METRICOOL_DISABLED) assert.equal(calls.length, 2);
   });
 });
 

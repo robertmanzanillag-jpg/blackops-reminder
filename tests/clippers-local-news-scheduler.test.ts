@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -34,6 +35,7 @@ test("uses a five-minute default and clamps configured intervals to the safe two
 });
 
 test("starts immediately, schedules every five minutes, unrefs the timer, and can stop", async () => {
+  const startup: string[] = [];
   let scheduledDelay = 0;
   let scheduledCallback: (() => void) | undefined;
   let unrefCount = 0;
@@ -50,10 +52,14 @@ test("starts immediately, schedules every five minutes, unrefs the timer, and ca
     clearInterval: (timer) => { assert.equal(timer, interval); clearCount += 1; },
     setTimeout: () => fakeTimer(),
     clearTimeout: () => {},
-    log: () => {},
+    log: (line) => { startup.push(line); },
   });
 
   assert.equal(scheduler.start().started, true);
+  if (METRICOOL_DISABLED) {
+    assert.match(startup[0], /METRICOOL_DISABLED/);
+    assert.doesNotMatch(startup[0], /delivery enabled/);
+  }
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(scheduledDelay, 5 * 60_000);
   assert.equal(unrefCount, 1);
@@ -163,7 +169,7 @@ test("timeout aborts outstanding source requests so a hung network call cannot l
   assert.equal(scheduler.status().running, false);
 });
 
-test("timeout identifies Metricool delivery and releases the lock when its request observes abort", async () => {
+if (!METRICOOL_DISABLED) test("timeout identifies Metricool delivery and releases the lock when its request observes abort", async () => {
   let fireTimeout: (() => void) | undefined;
   let deliveryAborted = false;
   const scheduler = createClipperLocalNewsScheduler({
@@ -216,7 +222,7 @@ test("cycle errors are contained without logging their potentially sensitive mes
   assert.match(scheduler.status().lastError || "", /\[redacted\]|\[url\]/);
 });
 
-test("runs Metricool delivery after a successful cycle using the cycle status", async () => {
+if (!METRICOOL_DISABLED) test("runs Metricool delivery after a successful cycle using the cycle status", async () => {
   const cycleStatus = { artifacts: { queue: "/tmp/metricool-queue.json" } } as never;
   const order: string[] = [];
   const logs: string[] = [];
@@ -241,4 +247,33 @@ test("runs Metricool delivery after a successful cycle using the cycle status", 
   assert.equal(deliveredStatus, cycleStatus);
   assert.match(logs.find((message) => message.includes("cycle completed")) || "", /sources=8; sourceFailures=0; created=3; queued=6; delivery=ready; scheduled=4; alreadyScheduled=2/);
   assert.deepEqual(logs.filter((message) => message.includes("cycle phase=")).map((message) => message.match(/phase=(\w+)/)?.[1]), ["start", "bootstrapped", "ingested", "delivered"]);
+});
+
+if (METRICOOL_DISABLED) test("offline scheduler keeps ingestion and releases each cycle without provider traffic", async t => {
+  const events: string[] = [], logs: string[] = [];
+  const timers = new Set<ReturnType<typeof fakeTimer>>();
+  const forbidden = t.mock.fn(async (): Promise<never> => { throw Error("unexpected delivery"); });
+  const scheduler = createClipperLocalNewsScheduler({
+    env: { CLIPPERS_LOCAL_NEWS_SENDER_ENABLED: "true" },
+    bootstrap: async () => { events.push("bootstrap"); return {} as never; },
+    runCycle: async () => {
+      events.push("ingest");
+      return { status: {}, fetchedSources: 8, failedSources: [], created: 3, queued: 6 } as never;
+    },
+    deliver: forbidden, fetch: forbidden,
+    setTimeout: () => { const timer = fakeTimer(); timers.add(timer); return timer; },
+    clearTimeout: timer => { if (timers.delete(timer)) events.push("clear"); },
+    log: line => logs.push(line), logError: () => assert.fail("unexpected scheduler error"),
+  });
+  for (let tick = 0; tick < 2; tick++) {
+    assert.equal(await scheduler.runNow(), "completed");
+    assert.equal(scheduler.status().running, false);
+    assert.equal(scheduler.status().currentPhase, null);
+    assert.equal(timers.size, 0);
+    assert.equal(scheduler.status().lastTimeoutPhase, null);
+  }
+  assert.equal(forbidden.mock.callCount(), 0);
+  assert.deepEqual(events, ["bootstrap", "ingest", "clear", "bootstrap", "ingest", "clear"]);
+  assert.equal(logs.filter(line => /sources=8; sourceFailures=0; created=3; queued=6; delivery=blocked; scheduled=0; alreadyScheduled=0/.test(line)).length, 2);
+  assert.equal(logs.filter(line => line.includes("phase=delivery_checked")).length, 2);
 });

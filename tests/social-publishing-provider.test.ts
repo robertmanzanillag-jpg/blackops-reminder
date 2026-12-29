@@ -19,11 +19,13 @@ function fake() {
   return { calls, provider };
 }
 
-test("server seam defaults to metricool with legacy flows", () => {
+test("server refuses the registered default and all legacy flows", () => {
   const r = resolveSocialPublishingProvider({} as NodeJS.ProcessEnv, undefined, { log: silent });
-  assert.equal(r.provider, metricoolPublishingProvider);
+  assert.equal(r.provider, null);
+  assert.equal(r.reason, "METRICOOL_DISABLED");
+  assert.equal(SOCIAL_PUBLISHING_PROVIDERS.metricool, metricoolPublishingProvider);
   assert.deepEqual(Object.keys(SOCIAL_PUBLISHING_PROVIDERS), ["metricool"]);
-  for (const k of ["scheduleBlackRoomPost", "deliverLocalNews", "scheduledCalendar"] as const) assert.equal(typeof publishingCapability(k, { env: {} as NodeJS.ProcessEnv, log: silent }), "function");
+  for (const k of ["scheduleBlackRoomPost", "deliverLocalNews", "scheduledCalendar"] as const) assert.throws(() => publishingCapability(k, { env: {} as NodeJS.ProcessEnv, log: silent }), /METRICOOL_DISABLED/);
 });
 
 test("server seam fails closed on unknown provider", async () => {

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import { fixtureGrants } from './helpers/clippers-source-authorization-fixture.mjs';
 // Unknown clip language: Twitch broadcaster_language prior, then whisper.cpp language detection on the cut.
 // Fixture whisper output only (no binary), Metricool mocked (no writes), no network.
@@ -12,7 +13,25 @@ import { runCloudPublisher as runCloudPublisherImpl, cloudPublishConfig, broadca
 import { buildCreditCaption } from '../shared/clippers-streamer-policy.mjs';
 import { STREAMER_STATE_NAMESPACE } from '../script/clippers-streamer-discovery.mjs';
 
-const runCloudPublisher = args => runCloudPublisherImpl({ ...args, clock: args.clock ?? (() => args.now ?? Date.now()) });
+const runCloudPublisher = async args => {
+  const input = { ...args, clock: args.clock ?? (() => args.now ?? Date.now()) };
+  if (!METRICOOL_DISABLED) return runCloudPublisherImpl(input);
+  const before = args.store.state;
+  const forbidden = [];
+  const deny = action => async () => { forbidden.push(action); throw Error('unexpected ' + action); };
+  const adapter = new Proxy({}, { get: (_, key) => deny(String(key)) });
+  const renders = [];
+  const result = await runCloudPublisherImpl({
+    ...input, metricool: adapter, stager: adapter,
+    approvals: { ...args.approvals, markExecuted: deny('markExecuted') },
+    store: { read: args.store.read, transact: deny('transact') },
+    render: async opts => { renders.push(opts); return args.render(opts); },
+  });
+  assert.deepEqual(forbidden, []);
+  assert.equal(result.report.counts.scheduled, 0);
+  assert.deepEqual(args.store.state, before, 'preview never consumes approvals, claims or attempts');
+  return { ...result, renders };
+};
 const NOW = Date.parse('2026-11-19T14:00:00.000Z');
 const MEMES = '6431685:tiktok:streamersus', MIAMI = '6591612:tiktok:news305miami';
 // whisper.cpp v1.8.7 stderr with -l auto -dl (fixture).
@@ -97,15 +116,26 @@ test('worker: unknown language -> whisper on the cut routes es to Miami, en to m
   const m = media({ 'twitch-clip:a': det('es', 0.87), 'twitch-clip:b': det('en', 0.95), 'twitch-clip:c': det('pt', 0.41), 'twitch-clip:d': det('ja', 0.95) });
   const mc = fakeMetricool();
   const { report } = await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...m });
-  const dests = Object.fromEntries(mc.calls.schedule.map(c => [c.item.candidateId, c.item.destinationKey]));
-  assert.equal(dests['twitch-clip:a'], MIAMI); assert.equal(dests['twitch-clip:b'], MEMES);
-  assert.equal(mc.calls.schedule.length, 2);
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.lane_miami, 1);
+    assert.equal(report.counts.lane_memes, 1);
+    assert.equal(report.counts.language_whisper, 2);
+  } else {
+    const dests = Object.fromEntries(mc.calls.schedule.map(c => [c.item.candidateId, c.item.destinationKey]));
+    assert.equal(dests['twitch-clip:a'], MIAMI); assert.equal(dests['twitch-clip:b'], MEMES);
+    assert.equal(mc.calls.schedule.length, 2);
+  }
   assert.equal(m.calls.download.filter(id => id === 'twitch-clip:a').length, 1, 'the detection download is reused for the render');
   assert.deepEqual(m.calls.render.sort(), ['en', 'es'], 'captions transcribed in the detected language');
-  const clips = store.state.cloudPublish.clips;
-  assert.deepEqual({ ...clips['twitch-clip:a'].languageEvidence }, { source: 'whisper', status: 'detected', detected: 'es', confidence: 0.87, error: null, threshold: 0.6, language: 'es' });
-  assert.equal(clips['twitch-clip:c'].status, 'held_language'); assert.equal(clips['twitch-clip:c'].reason, 'language_low_confidence');
-  assert.equal(clips['twitch-clip:c'].languageEvidence.confidence, 0.41);
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.languageHeld, 1);
+    assert.equal(report.counts.rendered, 2);
+  } else {
+    const clips = store.state.cloudPublish.clips;
+    assert.deepEqual({ ...clips['twitch-clip:a'].languageEvidence }, { source: 'whisper', status: 'detected', detected: 'es', confidence: 0.87, error: null, threshold: 0.6, language: 'es' });
+    assert.equal(clips['twitch-clip:c'].status, 'held_language'); assert.equal(clips['twitch-clip:c'].reason, 'language_low_confidence');
+    assert.equal(clips['twitch-clip:c'].languageEvidence.confidence, 0.41);
+  }
   assert.ok(report.heldReasons.includes('lane_unrouted:language_low_confidence'));
   // Confident but not served (ja): never routed, evidence kept.
   const store2 = memoryStore(state([candidate('d', 'twitch:3', 'k4sen')]));
@@ -113,8 +143,13 @@ test('worker: unknown language -> whisper on the cut routes es to Miami, en to m
   const r2 = await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store: store2, approvals, metricool: mc2, stager: stager(), fetch: async () => ({ status: 206 }), ...m });
   assert.equal(mc2.calls.schedule.length, 0);
   assert.ok(r2.report.heldReasons.includes('lane_unrouted:language_not_served:ja'));
-  assert.equal(store2.state.cloudPublish.clips['twitch-clip:d'].languageEvidence.detected, 'ja');
-  assert.equal(store2.state.cloudPublish.clips['twitch-clip:d'].status, 'held_language');
+  if (METRICOOL_DISABLED) {
+    assert.equal(r2.report.counts.rendered, 0);
+    assert.equal(r2.report.counts.languageHeld, 1);
+  } else {
+    assert.equal(store2.state.cloudPublish.clips['twitch-clip:d'].languageEvidence.detected, 'ja');
+    assert.equal(store2.state.cloudPublish.clips['twitch-clip:d'].status, 'held_language');
+  }
 });
 
 test('worker: Twitch broadcaster_language prior routes without downloading for detection; whisper off keeps it held', async () => {
@@ -130,17 +165,27 @@ test('worker: Twitch broadcaster_language prior routes without downloading for d
   assert.equal(await broadcasterLanguage({ candidate: { creatorKey: 'youtube:2' }, env, fetch: fetchImpl }), null);
   const store = memoryStore(state([candidate('p', 'twitch:2', 'westcol')]));
   const m = media({}), mc = fakeMetricool();
-  await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: fetchImpl, ...m });
+  const prior = await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: fetchImpl, ...m });
   assert.equal(m.calls.detect.length, 0, 'prior known: no whisper detection');
-  assert.equal(mc.calls.schedule[0].item.destinationKey, MIAMI);
-  assert.equal(store.state.cloudPublish.clips['twitch-clip:p'].languageEvidence.source, 'broadcaster_language');
+  if (METRICOOL_DISABLED) {
+    assert.equal(prior.report.counts.lane_miami, 1);
+    assert.deepEqual(m.calls.render, ['es']);
+  } else {
+    assert.equal(mc.calls.schedule[0].item.destinationKey, MIAMI);
+    assert.equal(store.state.cloudPublish.clips['twitch-clip:p'].languageEvidence.source, 'broadcaster_language');
+  }
 
   const store2 = memoryStore(state([candidate('q', 'twitch:1', 'kaicenat')]));
   const mc2 = fakeMetricool();
   const { report } = await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store: store2, approvals, metricool: mc2, stager: stager(), fetch: async () => ({ status: 206 }), ...media({}) });
   assert.equal(mc2.calls.schedule.length, 0);
-  const q = store2.state.cloudPublish.clips['twitch-clip:q'];
-  assert.equal(q.status, 'deferred'); assert.equal(q.attempts, 1, 'bounded by maxAttempts');
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.deferred, 1);
+    assert.equal(report.counts.rendered, 0);
+  } else {
+    const q = store2.state.cloudPublish.clips['twitch-clip:q'];
+    assert.equal(q.status, 'deferred'); assert.equal(q.attempts, 1, 'bounded by maxAttempts');
+  }
   assert.ok(report.heldReasons.includes('lane_unrouted:language_detect_whisper_not_configured'));
 });
 
@@ -159,16 +204,25 @@ test('fix 1: lane pick failure writes evidence with a retryable status; unserved
   const mc = fakeMetricool();
   // Only memes destination configured: the Spanish lane has no connected destination.
   const env = { ...TENV, CLIPPERS_STREAMER_CLOUD_DESTINATIONS: MEMES };
-  await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: twitchFetch({ 2: 'es' }), ...media({}) });
-  const clip = store.state.cloudPublish.clips['twitch-clip:l'];
-  assert.equal(mc.calls.schedule.length, 0);
-  assert.equal(clip.status, 'deferred'); assert.match(clip.reason, /^lane_destination_not_connected:/);
-  assert.equal(clip.languageEvidence.language, 'es');
+  const miss = await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: twitchFetch({ 2: 'es' }), ...media({}) });
+  if (METRICOOL_DISABLED) {
+    assert.equal(miss.report.counts.deferred, 1);
+    assert.ok(miss.report.heldReasons.some(r => /^lane_destination_not_connected:/.test(r)));
+  } else {
+    const clip = store.state.cloudPublish.clips['twitch-clip:l'];
+    assert.equal(mc.calls.schedule.length, 0);
+    assert.equal(clip.status, 'deferred'); assert.match(clip.reason, /^lane_destination_not_connected:/);
+    assert.equal(clip.languageEvidence.language, 'es');
+  }
 
   const store2 = memoryStore(state([candidate('pt', 'twitch:3', 'k4sen')]));
   const m2 = media({});
   const r2 = await runCloudPublisher({ env: TENV, now: NOW, owner: 'o', store: store2, approvals, metricool: fakeMetricool(), stager: stager(), fetch: twitchFetch({ 3: 'pt' }), ...m2 });
-  assert.equal(store2.state.cloudPublish.clips['twitch-clip:pt'].status, 'language_not_served');
+  if (METRICOOL_DISABLED) {
+    assert.equal(r2.report.counts.rendered, 0);
+  } else {
+    assert.equal(store2.state.cloudPublish.clips['twitch-clip:pt'].status, 'language_not_served');
+  }
   assert.ok(r2.report.heldReasons.includes('lane_unrouted:language_not_served:pt'));
   assert.equal(m2.calls.download.length, 0);
 });
@@ -176,10 +230,18 @@ test('fix 1: lane pick failure writes evidence with a retryable status; unserved
 test('fix 2: detection failure is failed with attempts (retried up to maxAttempts); low confidence stays held', async () => {
   const store = memoryStore(state([candidate('f', 'twitch:1', 'kaicenat')]));
   const m = media({ 'twitch-clip:f': { status: 'detection_failed', error: 'X' } });
-  for (let i = 0; i < 4; i++) await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m });
-  const clip = store.state.cloudPublish.clips['twitch-clip:f'];
-  assert.equal(clip.status, 'failed'); assert.equal(clip.reason, 'language_detect_detection_failed'); assert.equal(clip.attempts, 3);
-  assert.equal(m.calls.detect.length, 3, 'stops after maxAttempts');
+  if (METRICOOL_DISABLED) {
+    const { report } = await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store, approvals, ...m });
+    assert.equal(report.counts.failed, 1);
+    assert.ok(report.heldReasons.includes('lane_unrouted:language_detect_detection_failed'));
+    assert.equal(m.calls.detect.length, 1);
+    assert.equal(m.calls.render.length, 0);
+  } else {
+    for (let i = 0; i < 4; i++) await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m });
+    const clip = store.state.cloudPublish.clips['twitch-clip:f'];
+    assert.equal(clip.status, 'failed'); assert.equal(clip.reason, 'language_detect_detection_failed'); assert.equal(clip.attempts, 3);
+    assert.equal(m.calls.detect.length, 3, 'stops after maxAttempts');
+  }
 });
 
 test('fix 3: without whisper no download happens for detection', async () => {
@@ -204,12 +266,22 @@ test('fix 5: whisper runs even with a known channel language; confident disagree
   const m = media({ 'twitch-clip:x': { status: 'detected', language: 'en', confidence: 0.92 }, 'twitch-clip:y': { status: 'detected', language: 'en', confidence: 0.9 } });
   const mc = fakeMetricool();
   const { report } = await runCloudPublisher({ env: { ...TENV, ...WENV }, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: twitchFetch({ 2: 'es', 1: 'en' }), ...m });
-  const x = store.state.cloudPublish.clips['twitch-clip:x'];
-  assert.equal(x.status, 'held_language'); assert.equal(x.reason, 'language_conflict');
-  assert.deepEqual({ ...x.languageEvidence.conflict }, { channel: 'es', detected: 'en', confidence: 0.92 });
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.languageHeld, 1);
+    assert.deepEqual(m.calls.render, ['en']);
+  } else {
+    const x = store.state.cloudPublish.clips['twitch-clip:x'];
+    assert.equal(x.status, 'held_language'); assert.equal(x.reason, 'language_conflict');
+    assert.deepEqual({ ...x.languageEvidence.conflict }, { channel: 'es', detected: 'en', confidence: 0.92 });
+  }
   assert.ok(report.heldReasons.includes('lane_unrouted:language_conflict'));
-  assert.equal(mc.calls.schedule.length, 1); assert.equal(mc.calls.schedule[0].item.candidateId, 'twitch-clip:y');
-  assert.equal(store.state.cloudPublish.clips['twitch-clip:y'].languageEvidence.source, 'broadcaster_language');
+  if (METRICOOL_DISABLED) {
+    assert.equal(report.counts.language_broadcaster_language, 1);
+    assert.equal(report.counts.lane_memes, 1);
+  } else {
+    assert.equal(mc.calls.schedule.length, 1); assert.equal(mc.calls.schedule[0].item.candidateId, 'twitch-clip:y');
+    assert.equal(store.state.cloudPublish.clips['twitch-clip:y'].languageEvidence.source, 'broadcaster_language');
+  }
 });
 
 test('fix 6: one Twitch client per run, channel languages batched (<= 100 ids per Helix call)', async () => {
@@ -230,18 +302,35 @@ test('lane miss: transient -> deferred with attempts and reused evidence (no re-
   const store = memoryStore(state([candidate('t', 'twitch:2', 'westcol')]));
   const m = media({ 'twitch-clip:t': { status: 'detected', language: 'es', confidence: 0.9 } });
   const env = { ...WENV, CLIPPERS_STREAMER_CLOUD_DESTINATIONS: MEMES }; // Miami lane not connected
-  await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m });
-  let clip = store.state.cloudPublish.clips['twitch-clip:t'];
-  assert.equal(clip.status, 'deferred'); assert.equal(clip.attempts, 1); assert.equal(clip.languageEvidence.language, 'es');
+  const miss = await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m });
+  if (METRICOOL_DISABLED) {
+    assert.equal(miss.report.counts.deferred, 1);
+    assert.equal(m.calls.render.length, 0);
+    // A preview never persists evidence. Supply an existing deferred row for the retry.
+    const saved = store.state;
+    saved.cloudPublish = {version:1, posts:[], clips:{'twitch-clip:t':{
+      status:'deferred', attempts:1, reason:'lane_destination_not_connected:miami',
+      languageEvidence:{language:'es',source:'whisper',confidence:0.9,detected:'es',status:'detected'}
+    }}};
+    await store.transact(STREAMER_STATE_NAMESPACE('o'), async () => JSON.stringify(saved));
+  } else {
+    let clip = store.state.cloudPublish.clips['twitch-clip:t'];
+    assert.equal(clip.status, 'deferred'); assert.equal(clip.attempts, 1); assert.equal(clip.languageEvidence.language, 'es');
+  }
   const r2 = await runCloudPublisher({ env, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m });
   assert.equal(m.calls.download.length, 1, 'retry reuses the stored language: no second detection download');
   assert.equal(m.calls.detect.length, 1);
   assert.equal(r2.report.counts.language_reused, 1);
-  assert.equal(store.state.cloudPublish.clips['twitch-clip:t'].attempts, 2);
+  assert.equal(store.state.cloudPublish.clips['twitch-clip:t'].attempts, METRICOOL_DISABLED ? 1 : 2);
   // Once the lane is connected the deferred clip publishes with the stored language (render download only).
   const mc = fakeMetricool();
-  await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...m });
-  assert.equal(mc.calls.schedule[0].item.destinationKey, MIAMI);
+  const routed = await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store, approvals, metricool: mc, stager: stager(), fetch: async () => ({ status: 206 }), ...m });
+  if (METRICOOL_DISABLED) {
+    assert.equal(routed.report.counts.lane_miami, 1);
+    assert.deepEqual(m.calls.render, ['es']);
+  } else {
+    assert.equal(mc.calls.schedule[0].item.destinationKey, MIAMI);
+  }
   assert.equal(m.calls.detect.length, 1);
 
   // Permanent: the same source segment already went to the lane's account.
@@ -250,16 +339,51 @@ test('lane miss: transient -> deferred with attempts and reused evidence (no re-
   s.cloudPublish = { version: 1, clips: {}, posts: [], learning: null, lastRun: null, holds: {}, heldQueue: [], mediaLedger: [mediaEntry({ candidate: { id: 'twitch-clip:other', vodId: null }, segment: sourceSegment(cand), mediaSha256: null, destinationKey: MEMES, at: new Date(NOW).toISOString() })] };
   const store2 = memoryStore(s);
   const m2 = media({ 'twitch-clip:u': { status: 'detected', language: 'en', confidence: 0.9 } });
-  await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store: store2, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m2 });
-  const u = store2.state.cloudPublish.clips['twitch-clip:u'];
-  assert.equal(u.status, 'lane_final'); assert.match(u.reason, /already_posted|cross_account_duplicate/);
-  await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store: store2, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m2 });
-  assert.equal(m2.calls.download.length, 1, 'a final lane miss is never re-downloaded');
+  const duplicate = await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store: store2, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m2 });
+  if (METRICOOL_DISABLED) {
+    assert.equal(duplicate.report.counts.rendered, 0);
+    assert.ok(duplicate.report.heldReasons.some(r=>/already_posted|cross_account_duplicate/.test(r)));
+    assert.deepEqual(m2.calls.render, []);
+  } else {
+    const u = store2.state.cloudPublish.clips['twitch-clip:u'];
+    assert.equal(u.status, 'lane_final'); assert.match(u.reason, /already_posted|cross_account_duplicate/);
+    await runCloudPublisher({ env: WENV, now: NOW, owner: 'o', store: store2, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...m2 });
+    assert.equal(m2.calls.download.length, 1, 'a final lane miss is never re-downloaded');
+  }
 });
 
 test('whisper not configured and no channel language: final held_language whisper_not_configured after maxAttempts', async () => {
   const store = memoryStore(state([candidate('w', 'twitch:1', 'kaicenat')]));
-  for (let i = 0; i < 4; i++) await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...media({}) });
-  const w = store.state.cloudPublish.clips['twitch-clip:w'];
-  assert.equal(w.status, 'held_language'); assert.equal(w.reason, 'whisper_not_configured'); assert.equal(w.attempts, 3);
+  if (METRICOOL_DISABLED) {
+    const m = media({});
+    const { report } = await runCloudPublisher({ env: ENV, now: NOW, owner:'o', store, approvals, ...m });
+    assert.equal(report.counts.deferred, 1);
+    assert.ok(report.heldReasons.includes('lane_unrouted:language_detect_whisper_not_configured'));
+    assert.deepEqual(m.calls, {download:[],detect:[],render:[]});
+  } else {
+    for (let i = 0; i < 4; i++) await runCloudPublisher({ env: ENV, now: NOW, owner: 'o', store, approvals, metricool: fakeMetricool(), stager: stager(), fetch: async () => ({ status: 206 }), ...media({}) });
+    const w = store.state.cloudPublish.clips['twitch-clip:w'];
+    assert.equal(w.status, 'held_language'); assert.equal(w.reason, 'whisper_not_configured'); assert.equal(w.attempts, 3);
+  }
+});
+
+test('null providers never bypass rights or consume approval for unresolved speech', async () => {
+  const clip = candidate('rights', 'twitch:1', 'kaicenat');
+  const fixture = state([clip]);
+  fixture.sourceAuthorizations = {};
+  const store = memoryStore(fixture);
+  const effects = [];
+  const unexpected = async () => { effects.push('unexpected'); throw Error('unexpected side effect'); };
+  const { report } = await runCloudPublisherImpl({
+    env:{ ...WENV, CLIPPERS_STREAMER_CLOUD_DRY_RUN:'true' },
+    now:NOW, clock:()=>NOW, owner:'o', store,
+    approvals:{ statuses:approvals.statuses, markExecuted:unexpected },
+    metricool:null, stager:null, fetch:unexpected, download:unexpected, detectLanguage:unexpected, render:unexpected,
+  });
+  assert.deepEqual(effects, []);
+  assert.equal(report.counts.rendered, 0);
+  assert.equal(report.counts.scheduled, 0);
+  assert.equal(report.counts.deferred, 1);
+  assert.ok(report.heldReasons.some(r=>r.startsWith('rights_')));
+  assert.deepEqual(store.state, JSON.parse(JSON.stringify(fixture)));
 });

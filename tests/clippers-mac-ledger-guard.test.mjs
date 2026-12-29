@@ -1,5 +1,6 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -17,10 +18,24 @@ const calendar = (impl = async () => ({ checkedDays: ['2026-11-21'] })) => { con
 /** In-memory stand-in for the council store (same read/transact contract as Postgres). */
 function memoryStore(initial = null, { fail = false } = {}) {
   let raw = initial == null ? null : JSON.stringify(initial);
-  return { get raw() { return raw ? JSON.parse(raw) : null; }, async read() { return raw; },
-    async transact(_ns, update) { if (fail) throw new Error('ECONNREFUSED'); const next = await update(raw); raw = next; return next; } };
+  let transactions = 0;
+  return { get transactions() { return transactions; }, get raw() { return raw ? JSON.parse(raw) : null; }, async read() { return raw; },
+    async transact(_ns, update) { transactions++; if (fail) throw new Error('ECONNREFUSED'); const next = await update(raw); raw = next; return next; } };
 }
 async function root(t) { const dir = await mkdtemp(path.join(os.tmpdir(), 'mac-ledger-')); t.after(() => rm(dir, { recursive: true, force: true })); return dir; }
+
+// Disabled policy takes precedence over calendar, lock, provider and store access.
+async function assertNoClaim(workspaceRoot, guard, destination, candidate, metricool, store) {
+  const before = await readdir(workspaceRoot);
+  const initial = structuredClone(store?.raw);
+  const denied = await guard.reserve(destination, candidate);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.reason, 'METRICOOL_DISABLED');
+  assert.equal(denied.evidence.calendarCheck, null);
+  assert.equal(metricool.calls.length, 0);
+  assert.deepEqual(store?.raw, initial);
+  assert.deepEqual(await readdir(workspaceRoot), before);
+}
 
 test('source identity uses the cloud worker key space', () => {
   assert.equal(sourceIdentity('https://youtu.be/abcDEF12345?si=x'), 'youtube:abcDEF12345');
@@ -51,7 +66,7 @@ test('routing rules: account language, creator lane and stream owner', () => {
   assert.equal(macRoutingRefusal({ destination: SPORTS, item: item({ sourceStartSec: 2000 }), entries: owned }), null);
 });
 
-test('refuses a clip the cloud already gave to another account (Postgres ledger) and claims free ones there', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before refuses a clip the cloud already gave to another account (Postgres ledger) and claims free ones there" : 'refuses a clip the cloud already gave to another account (Postgres ledger) and claims free ones there', async t => {
   const workspaceRoot = await root(t);
   const cloudState = { version: 1, candidates: [], creators: {}, takedowns: [], cloudPublish: { version: 1, clips: {}, learning: null, lastRun: null,
     posts: [{ id: 'p1', candidateId: 'youtube:abcDEF12345', destinationKey: '6431687:tiktok:streamersclipusa', status: 'scheduled', lane: 'sports', streamKey: 'youtube:abcDEF12345', segment: { key: 'youtube:abcDEF12345', start: 10 }, mediaSha256: 'c'.repeat(64) }] } };
@@ -59,6 +74,12 @@ test('refuses a clip the cloud already gave to another account (Postgres ledger)
   const metricool = calendar();
   const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud',  OFFICE_OWNER_ID: 'owner' }, workspaceRoot, metricool, store });
   assert.equal(guard.mode, 'postgres');
+  if (METRICOOL_DISABLED) {
+    for (const candidate of [item(), item({ mediaSha256: 'c'.repeat(64) }), item({ id: 'free', sourceUrl: 'https://youtu.be/otherVideo1' })])
+      await assertNoClaim(workspaceRoot, guard, MEMES, candidate, metricool, store);
+    assert.equal(store.transactions, 0);
+    return;
+  }
   const dup = await guard.reserve(MEMES, item());
   assert.equal(dup.ok, false);
   assert.equal(dup.reason, 'stream_owned_by_other_account');
@@ -77,11 +98,19 @@ test('refuses a clip the cloud already gave to another account (Postgres ledger)
   assert.equal(again.ok, false);
 });
 
-test('without a database: calendar check is mandatory, local ledger blocks cross-account, later mirror to Postgres', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before without a database: calendar check is mandatory, local ledger blocks cross-account, later mirror to Postgres" : 'without a database: calendar check is mandatory, local ledger blocks cross-account, later mirror to Postgres', async t => {
   const workspaceRoot = await root(t);
   const metricool = calendar();
   const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool });
   assert.equal(guard.mode, 'local_plus_calendar');
+  if (METRICOOL_DISABLED) {
+    for (const dest of [MEMES, SPORTS]) await assertNoClaim(workspaceRoot, guard, dest, item(), metricool);
+    const store = memoryStore(null);
+    const mirror = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud', OFFICE_OWNER_ID: 'owner' }, workspaceRoot, metricool, store });
+    await assertNoClaim(workspaceRoot, mirror, MEMES, item(), metricool, store);
+    assert.equal(store.transactions, 0);
+    return;
+  }
   const first = await guard.reserve(MEMES, item());
   assert.equal(first.ok, true, first.reason);
   assert.equal(first.evidence.mirrored, false);
@@ -99,8 +128,22 @@ test('without a database: calendar check is mandatory, local ledger blocks cross
   assert.deepEqual(ids.sort(), ['mac:a1', 'mac:z']);
 });
 
-test('fails closed: calendar duplicate, calendar unavailable, database down, required database missing, corrupt ledger', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before fails closed: calendar duplicate, calendar unavailable, database down, required database missing, corrupt ledger" : 'fails closed: calendar duplicate, calendar unavailable, database down, required database missing, corrupt ledger', async t => {
   const workspaceRoot = await root(t);
+  if (METRICOOL_DISABLED) {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(path.join(workspaceRoot, 'reports'), { recursive: true });
+    const ledger = path.join(workspaceRoot, MAC_LEDGER_FILE);
+    await writeFile(ledger, '{not json');
+    for (const store of [null, memoryStore(null, { fail: true }), memoryStore({ version: 2 })]) {
+      const metricool = calendar(async () => { throw Error('cross_account_duplicate'); });
+      const guard = createMacLedgerGuard({ env: { CLIPPERS_LEDGER_REQUIRE_DATABASE: 'true', CLIPPERS_MAC_METRICOOL_WRITES: 'owner_override' }, workspaceRoot, metricool, store });
+      await assertNoClaim(workspaceRoot, guard, MEMES, item(), metricool, store);
+      assert.equal(store?.transactions ?? 0, 0);
+      assert.equal(await readFile(ledger, 'utf8'), '{not json');
+    }
+    return;
+  }
   const dup = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar(async () => { throw new Error('cross_account_duplicate'); }) });
   assert.deepEqual([(await dup.reserve(MEMES, item())).ok, (await dup.reserve(MEMES, item())).reason], [false, 'cross_account_duplicate']);
   const down = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar(async () => { throw new Error('HTTP 503'); }) });
@@ -121,9 +164,10 @@ test('fails closed: calendar duplicate, calendar unavailable, database down, req
   assert.match((await corrupt.reserve(MEMES, item())).reason, /^ledger_check_unavailable:/);
 });
 
-test('autopilot never calls createScheduledPost when the ledger guard refuses', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before autopilot never calls createScheduledPost when the ledger guard refuses" : 'autopilot never calls createScheduledPost when the ledger guard refuses', async t => {
   const workspaceRoot = await root(t);
   const posts = [];
+  let transports = 0, reservations = 0;
   const queueItem = { campaignId: 'c1', draftFile: 'd1.mp4', account: 'streamersclipusa', publishAllowed: true, status: 'ready_for_metricool_autopilot',
     mediaUrl: 'https://media.example.com/d1.mp4', caption: 'Wait for it #sports', requiredHashtags: [], sourceUrl: 'https://youtu.be/abcDEF12345' };
   const result = await runMetricoolAutopilot({
@@ -131,17 +175,24 @@ test('autopilot never calls createScheduledPost when the ledger guard refuses', 
     workspaceRoot, now: new Date('2026-11-20T12:00:00Z'),
     queue: { targetDailyClips: 1, items: [queueItem] }, ledger: [],
     mediaReceipts: [{ campaignId: 'c1', draftFile: 'd1.mp4', fileId: 'f1', mediaUrl: queueItem.mediaUrl, sha256: 'a'.repeat(64) }],
-    ledgerGuard: { reserve: async () => ({ ok: false, reason: 'cross_account_duplicate' }) },
+    ledgerGuard: { reserve: async () => { reservations++; return { ok: false, reason: 'cross_account_duplicate' }; } },
     fetch: async (url, init) => {
+      transports++;
       if (String(url).includes('/mcp')) { posts.push(init); throw new Error('must not write'); }
       return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
     },
   });
   assert.equal(posts.length, 0);
+  if (METRICOOL_DISABLED) {
+    assert.deepEqual(result, { status: 'blocked', scheduled: 0, blocked: 0, reason: 'METRICOOL_DISABLED' });
+    assert.equal(transports + reservations, 0);
+    assert.deepEqual(await readdir(workspaceRoot), []);
+    return;
+  }
   assert.ok(result.results.some(r => r.status === 'blocked' && r.blockers.includes('cross_account_ledger:cross_account_duplicate')));
 });
 
-test('Twitch: cloud claim blocks the Mac and a Mac claim blocks the cloud (clip id, VOD and moment keys)', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before Twitch: cloud claim blocks the Mac and a Mac claim blocks the cloud (clip id, VOD and moment keys)" : 'Twitch: cloud claim blocks the Mac and a Mac claim blocks the cloud (clip id, VOD and moment keys)', async t => {
   const { mediaConflict, mediaEntry, sourceSegment } = await import('../shared/clippers-account-lanes.mjs');
   // Cloud clip without VOD: segment twitch-moment:..., candidateId twitch-clip:<slug>.
   const cloudCandidate = { id: 'twitch-clip:FunnySlug-abc', platform: 'twitch', creatorKey: 'twitch:123', publishedAt: '2026-11-20T15:00:00Z' };
@@ -149,6 +200,16 @@ test('Twitch: cloud claim blocks the Mac and a Mac claim blocks the cloud (clip 
   assert.match(cloudEntry.segment.key, /^twitch-moment:/);
   const store = memoryStore({ version: 1, candidates: [], creators: {}, takedowns: [], cloudPublish: { version: 1, clips: {}, posts: [], mediaLedger: [cloudEntry] } });
   const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud',  OFFICE_OWNER_ID: 'o' }, workspaceRoot: await root(t), metricool: calendar(), store });
+  if (METRICOOL_DISABLED) {
+    const workspaceRoot = await root(t);
+    const metricool = calendar();
+    const blocked = createMacLedgerGuard({ env: { GITHUB_ACTIONS: 'true' }, workspaceRoot, metricool, store });
+    for (const sourceUrl of ['https://www.twitch.tv/kai/clip/FunnySlug-abc', 'https://clips.twitch.tv/OtherSlug', 'https://www.twitch.tv/videos/777'])
+      await assertNoClaim(workspaceRoot, blocked, MEMES, item({ sourceUrl }), metricool, store);
+    assert.equal(store.transactions, 0);
+    assert.equal(mediaConflict([cloudEntry], { candidateId: cloudCandidate.id, destinationKey: '6431685:tiktok:streamersus', segment: cloudEntry.segment })?.reason, 'cross_account_duplicate');
+    return;
+  }
   // Same clip URL (no timing info on the Mac side): matched through sourceId <-> candidateId.
   const r1 = await guard.reserve(MEMES, item({ id: 'm1', sourceUrl: 'https://www.twitch.tv/kai/clip/FunnySlug-abc', mediaSha256: '1'.repeat(64) }));
   assert.match(r1.reason, /^(cross_account_duplicate|stream_owned_by_other_account)$/);
@@ -168,12 +229,18 @@ test('Twitch: cloud claim blocks the Mac and a Mac claim blocks the cloud (clip 
   assert.equal(hit2?.reason, 'cross_account_duplicate');
 });
 
-test('local ledger lock: concurrent reserves never double-claim; a held lock refuses; a stale lock is broken', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before local ledger lock: concurrent reserves never double-claim; a held lock refuses; a stale lock is broken" : 'local ledger lock: concurrent reserves never double-claim; a held lock refuses; a stale lock is broken', async t => {
   const workspaceRoot = await root(t);
   let release;
   const slow = calendar(() => new Promise(r => { release = r; }));
   const g1 = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: slow });
-  const g2 = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar() });
+  const secondCalendar = calendar();
+  const g2 = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: secondCalendar });
+  if (METRICOOL_DISABLED) {
+    await Promise.all([assertNoClaim(workspaceRoot, g1, MEMES, item(), slow), assertNoClaim(workspaceRoot, g2, SPORTS, item(), secondCalendar)]);
+    assert.equal(release, undefined);
+    return;
+  }
   const first = g1.reserve(MEMES, item());
   await new Promise(r => setTimeout(r, 50));
   const second = g2.reserve(SPORTS, item({ id: 'x2', mediaSha256: '9'.repeat(64) }));
@@ -193,12 +260,20 @@ test('local ledger lock: concurrent reserves never double-claim; a held lock ref
   assert.equal(after.ok, true, after.reason);
 });
 
-test('reasons are fixed codes (no hostnames) and refused runs still mirror pending local entries', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before reasons are fixed codes (no hostnames) and refused runs still mirror pending local entries" : 'reasons are fixed codes (no hostnames) and refused runs still mirror pending local entries', async t => {
   const { safeCode } = await import('../script/clippers-mac-ledger-guard.mjs');
   assert.equal(safeCode(Object.assign(new Error('connect ECONNREFUSED db.internal.example:5432'), { code: 'ECONNREFUSED' })), 'database_unreachable');
   assert.equal(safeCode(Object.assign(new Error('password authentication failed for user "x"'), { code: '28P01' })), 'database_auth_failed');
   assert.equal(safeCode(new Error('getaddrinfo ENOTFOUND secret-host')), 'internal_error');
   const workspaceRoot = await root(t);
+  if (METRICOOL_DISABLED) {
+    const store = memoryStore(null);
+    const metricool = calendar(async () => { throw Error('sensitive fixture'); });
+    const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool, store });
+    await assertNoClaim(workspaceRoot, guard, SPORTS, item(), metricool, store);
+    assert.equal(store.transactions, 0);
+    return;
+  }
   const leak = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar(async () => { throw new Error('GET https://app.metricool.com/api?token=abc failed'); }) });
   assert.equal((await leak.reserve(MEMES, item())).reason, 'calendar_check_failed:provider_error');
   assert.equal((await createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar() }).reserve(MEMES, item({ id: 'p1' }))).ok, true);
@@ -208,25 +283,35 @@ test('reasons are fixed codes (no hostnames) and refused runs still mirror pendi
   assert.deepEqual(cloudPublishOf(store.raw).mediaLedger.map(e => e.candidateId), ['mac:p1']);
 });
 
-test('lock: holder refreshes mtime while held; stale break never removes a fresh lock that raced in', async t => {
+test(METRICOOL_DISABLED ? "Offline refusal before lock: holder refreshes mtime while held; stale break never removes a fresh lock that raced in" : 'lock: holder refreshes mtime while held; stale break never removes a fresh lock that raced in', async t => {
   const mod = await import('../script/clippers-mac-ledger-guard.mjs');
   const { writeFile, utimes, stat: st, readFile: rf } = await import('node:fs/promises');
   const workspaceRoot = await root(t);
   const lock = path.join(workspaceRoot, MAC_LEDGER_FILE) + '.lock';
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  let release, mtimes = [];
-  const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar(() => new Promise(r => { release = r; })) });
-  const pending = guard.reserve(MEMES, item());
-  await new Promise(r => setImmediate(r)); await new Promise(r => setTimeout(r, 30));
-  const old = new Date(Date.now() - 10 * 60_000);
-  await utimes(lock, old, old);
-  t.mock.timers.tick(mod.LEDGER_LOCK_HEARTBEAT_MS);
-  await new Promise(r => setTimeout(r, 30));
-  mtimes.push((await st(lock)).mtimeMs);
-  assert.ok(Date.now() - mtimes[0] < 60_000, 'heartbeat refreshed the lock');
-  release({ checkedDays: [] });
-  assert.equal((await pending).ok, true);
-  t.mock.timers.reset();
+  if (METRICOOL_DISABLED) {
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(path.dirname(lock), { recursive: true });
+    await writeFile(lock, 'foreign-holder');
+    const metricool = calendar();
+    const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool });
+    await assertNoClaim(workspaceRoot, guard, MEMES, item(), metricool);
+    assert.equal(await rf(lock, 'utf8'), 'foreign-holder');
+  } else {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    let release, mtimes = [];
+    const guard = createMacLedgerGuard({ env: { CLIPPERS_RUNTIME: 'cloud' }, workspaceRoot, metricool: calendar(() => new Promise(r => { release = r; })) });
+    const pending = guard.reserve(MEMES, item());
+    await new Promise(r => setImmediate(r)); await new Promise(r => setTimeout(r, 30));
+    const old = new Date(Date.now() - 10 * 60_000);
+    await utimes(lock, old, old);
+    t.mock.timers.tick(mod.LEDGER_LOCK_HEARTBEAT_MS);
+    await new Promise(r => setTimeout(r, 30));
+    mtimes.push((await st(lock)).mtimeMs);
+    assert.ok(Date.now() - mtimes[0] < 60_000, 'heartbeat refreshed the lock');
+    release({ checkedDays: [] });
+    assert.equal((await pending).ok, true);
+    t.mock.timers.reset();
+  }
   // Stale info refers to an old inode; the file now at lockPath is a different (fresh) lock -> it is put back.
   await writeFile(lock, 'old'); const staleInfo = await st(lock);
   const { rename: mv } = await import('node:fs/promises'); await mv(lock, lock + '.keep'); await writeFile(lock, 'fresh'); // old inode stays alive

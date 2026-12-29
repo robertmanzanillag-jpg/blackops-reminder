@@ -6,6 +6,30 @@ import path from "node:path";
 import test from "node:test";
 
 import { runClipperFreeLocalWorker } from "../script/clippers-free-local-worker.mjs";
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
+
+function assertLocalOnly(result, calls) {
+  assert.equal(result.status, "completed");
+  assert.equal(result.retryable, false);
+  assert.equal(result.failedStage, null);
+  assert.deepEqual(result.configurationBlockers, []);
+  assert.equal(result.metricoolDeliveryEnabled, false);
+  assert.equal(result.publicMediaUploadEnabled, false);
+  assert.equal(result.cleanupExecuteEnabled, false);
+  assert.equal(result.delivery.skipped, true);
+  assert.equal(result.delivery.stderr, "METRICOOL_DISABLED");
+  assert.equal(result.publishingSurface, "disabled");
+  assert.deepEqual(calls.map(({args}) => args.at(-1)), [
+    "clippers:marketplace-refresh", "clippers:marketplace-intake", "clippers:render-campaign-drafts",
+    "clippers:streamer-growth-ceo", "script/clippers-cleanup-published-vyro-media.mjs",
+  ]);
+  for (const child of calls) {
+    if (!child.env) continue;
+    assert.equal(child.env.CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED, "false");
+    for (const key of ["METRICOOL_USER_TOKEN", "METRICOOL_USER_ID", "CLIPPERS_METRICOOL_BLOG_ID",
+      "GOOGLE_DRIVE_REFRESH_TOKEN", "OPENAI_API_KEY"]) assert.equal(child.env[key], undefined);
+  }
+}
 
 test("writes an observable running report before starting marketplace work", async () => {
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-free-worker-start-report-"));
@@ -76,7 +100,7 @@ test("stops honestly when no fresh authorized marketplace supply is available", 
   assert.equal(result.delivery.status, null);
 });
 
-test("runs local CEO planning but reports a clear blocker when publishing is not authorized", async () => {
+test("local CEO planning finishes without retrying a disabled delivery", async () => {
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-free-worker-"));
   const calls = [];
   const result = await runClipperFreeLocalWorker({
@@ -86,6 +110,15 @@ test("runs local CEO planning but reports a clear blocker when publishing is not
       return { command: [command, ...args].join(" "), status: 0, signal: null, stdout: "ok", stderr: "" };
     },
   });
+  if (METRICOOL_DISABLED) {
+    assertLocalOnly(result, calls);
+    const saved = JSON.parse(await readFile(result.reportPath, "utf8"));
+    assert.match(saved.note, /Metricool disabled/);
+    assert.equal(result.paidAiUsed, false);
+    assert.equal(result.paidSpendAllowed, false);
+    assert.equal(calls[0].env.CLIPPERS_TARGET_DAILY_CLIPS, "5");
+    return;
+  }
   assert.equal(result.status, "blocked");
   assert.equal(result.failedStage, "delivery");
   assert.equal(result.retryable, true);
@@ -139,7 +172,7 @@ test("strips paid AI credentials from subprocesses", async () => {
   assert.equal(observedEnv.PATH, process.env.PATH);
 });
 
-test("passes only Metricool delivery credentials after explicit authorization", async () => {
+test("the provider pause takes priority over a previous authorization", async () => {
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-free-worker-live-"));
   const calls = [];
   const result = await runClipperFreeLocalWorker({
@@ -157,6 +190,7 @@ test("passes only Metricool delivery credentials after explicit authorization", 
     },
   });
   assert.equal(result.status, "completed");
+  if (METRICOOL_DISABLED) return assertLocalOnly(result, calls);
   assert.equal(result.metricoolDeliveryEnabled, true);
   assert.deepEqual(calls.map(({ command, args }) => [command, ...args]), [
     ["npm", "run", "clippers:marketplace-refresh"],
@@ -197,6 +231,7 @@ test("reloads selected project authorization on every run instead of freezing La
   });
   assert.equal(result.status, "completed");
   assert.deepEqual(result.loadedConfigurationFiles, [".env.local"]);
+  if (METRICOOL_DISABLED) return assertLocalOnly(result, calls);
   assert.equal(calls.some(({ args }) => args.includes("script/clippers-metricool-autopilot.mjs")), true);
 });
 
@@ -222,6 +257,7 @@ test("loads selected credentials from a separate config root", async () => {
   assert.equal(result.status, "completed");
   assert.equal(result.configRoot, configRoot);
   assert.deepEqual(result.loadedConfigurationFiles, [".env.local"]);
+  if (METRICOOL_DISABLED) return assertLocalOnly(result, calls);
   assert.equal(calls[4].env.METRICOOL_USER_TOKEN, "metricool-from-config-root");
   assert.equal(calls[4].env.OPENAI_API_KEY, undefined);
 });
@@ -246,7 +282,7 @@ test("loads the marketplace refresh adapter configuration without passing unrela
   assert.equal(refreshEnv.OPENAI_API_KEY, undefined);
 });
 
-test("uploads public campaign media before CEO planning when explicitly authorized", async () => {
+test("temporary public media upload requires an active destination", async () => {
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-free-worker-media-"));
   const calls = [];
   const result = await runClipperFreeLocalWorker({
@@ -264,6 +300,7 @@ test("uploads public campaign media before CEO planning when explicitly authoriz
       return { command: [command, ...args].join(" "), status: 0, signal: null, stdout: "", stderr: "" };
     },
   });
+  if (METRICOOL_DISABLED) return assertLocalOnly(result, calls);
   assert.equal(result.status, "blocked");
   assert.equal(result.publicMediaUploadEnabled, true);
   assert.deepEqual(calls.map(({ command, args }) => [command, ...args]), [
@@ -298,7 +335,7 @@ test("continues with a fresh verified snapshot when every live provider refresh 
   assert.equal(calls.some((call) => call.includes("clippers:streamer-growth-ceo")), true);
 });
 
-test("reconciles earlier Metricool posts even when today's marketplace intake is blocked", async () => {
+test("intake failures remain visible without querying a paused provider", async () => {
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), "clippers-free-worker-reconcile-without-supply-"));
   const calls = [];
   const result = await runClipperFreeLocalWorker({
@@ -320,7 +357,7 @@ test("reconciles earlier Metricool posts even when today's marketplace intake is
   assert.deepEqual(calls, [
     ["npm", "run", "clippers:marketplace-refresh"],
     ["npm", "run", "clippers:marketplace-intake"],
-    ["npm", "run", "clippers:reconcile-publications"],
+    ...(METRICOOL_DISABLED ? [] : [["npm", "run", "clippers:reconcile-publications"]]),
   ]);
 });
 

@@ -1,3 +1,5 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
+import { seriesPerformance } from '../shared/clippers-fair-queue.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seriesKeyOf, seriesDailyQuota, fairSlotDecision, planFairDay, STREAMER_SERIES } from '../shared/clippers-fair-queue.mjs';
@@ -37,14 +39,27 @@ test('planFairDay prefers best series first and mixes', () => {
   assert.deepEqual(picked, ['s1', 'c1', 's2', 'c2', 's3']);
 });
 
-test('brand observation measures every published post on the account, including the SDO series', async () => {
+test('brand observation measures every published post on the account, including the SDO series', async t => {
   const { observeBrandPosts } = await import('../script/clippers-streamer-cloud-worker.mjs');
   const d = { brandId: 6591612, network: 'tiktok', account: 'news305miami' };
-  const metricool = { accountAnalytics: async () => ({ posts: [
+  const posts = [
     { id: '7711769662740122911', publishedAt: '2026-11-24T16:00:00.000Z', observedAt: '2026-11-26T16:00:00.000Z', views: 120, text: 'Serie educativa: manchas solares (SDO)' },
     { id: '7712635025379970335', publishedAt: '2026-11-25T16:00:00.000Z', observedAt: '2026-11-26T16:00:00.000Z', views: 80, text: 'Serie educativa: erupciones' },
-  ] }) };
+  ];
+  const metricool = { accountAnalytics: t.mock.fn(async () => ({ posts })) };
   const report = { counts: {}, heldReasons: [] };
+  if (METRICOOL_DISABLED) {
+    const request = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected transport'));
+    const before = structuredClone(posts);
+    await assert.rejects(observeBrandPosts({metricool,destinations:[d],now:Date.parse('2026-11-26T16:00:00Z'),report}),/METRICOOL_DISABLED/);
+    assert.equal(metricool.accountAnalytics.mock.callCount(),0);
+    assert.equal(request.mock.callCount(),0);
+    assert.deepEqual(report,{counts:{},heldReasons:[]});
+    assert.deepEqual(seriesPerformance([...posts,{...sdo(3),views:-1},{...sdo(4),views:1.5}]).serie_educativa,
+      {posts:2,medianViews:100,totalViews:200});
+    assert.deepEqual(posts,before);
+    return;
+  }
   const r = await observeBrandPosts({ metricool, destinations: [d], now: Date.parse('2026-11-26T16:00:00Z'), report });
   assert.equal(report.counts.observedBrand, 2);
   assert.equal(r.byId.get('6591612:tiktok:news305miami:7711769662740122911').views, 120);

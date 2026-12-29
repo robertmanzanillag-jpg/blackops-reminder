@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 export type MetricoolNetwork =
   | "tiktok"
   | "instagram"
@@ -148,7 +149,7 @@ export function getMetricoolConfigStatus(env: NodeJS.ProcessEnv = process.env): 
     userTokenConfigured: hasRealValue(env.METRICOOL_USER_TOKEN),
     userIdConfigured: hasRealValue(env.METRICOOL_USER_ID),
     mcpUrl: hasRealValue(env.METRICOOL_MCP_URL) ? env.METRICOOL_MCP_URL! : METRICOOL_MCP_URL,
-    readyForMcp: missingEnv.length === 0,
+    readyForMcp: !METRICOOL_DISABLED && missingEnv.length === 0,
     missingEnv,
   };
 }
@@ -189,7 +190,7 @@ export function getMetricoolTrackingPlan(brands = METRICOOL_BRAND_PLAN): Metrico
 
 export function buildMetricoolMcpClientConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
-    mcpServers: {
+    mcpServers: METRICOOL_DISABLED ? {} : {
       "mcp-metricool": {
         command: "uvx",
         args: ["--upgrade", "mcp-metricool"],

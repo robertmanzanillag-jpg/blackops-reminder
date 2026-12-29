@@ -41,37 +41,62 @@ test("an unknown provider fails closed: records nothing, logs the reason", async
 test("missing credentials or disabled config records nothing (fail-closed)", async () => {
   let calls = 0;
   const record = () => { calls++; return 0; };
-  assert.equal((await syncMarketingSocialMetrics({ env: {}, record, now })).error, "missing_metricool_credentials");
+  assert.equal((await syncMarketingSocialMetrics({ env: {}, record, now })).error, "disabled_by_configuration");
   assert.equal((await syncMarketingSocialMetrics({ env: { ...env, MARKETING_SOCIAL_METRICS_SYNC_ENABLED: "false" }, record, now })).status, "blocked");
   assert.equal(calls, 0);
 });
 
-test("Metricool uses the REST analytics endpoint (not an MCP tool), records snapshots, then learning once", async () => {
-  const urls: URL[] = []; let recorded: SocialSnapshot[] = []; const learned: string[] = [];
-  const fetch = (async (url: unknown, init?: RequestInit) => {
-    const u = new URL(String(url)); urls.push(u);
-    assert.equal(init?.method ?? "GET", "GET");
-    assert.equal((init?.headers as Record<string, string>)["X-Mc-Auth"], "tok-real");
-    return new Response(JSON.stringify({ data: [{ shareUrl: "https://x/video/" + urls.length, views: 11 }] }), { status: 200, headers: { "content-type": "application/json" } });
-  }) as typeof fetch;
-  const result = await syncMarketingSocialMetrics({ env, fetch, now, record: (items) => { recorded = items; return items.length; }, learn: async (k) => { learned.push(k); } });
-  assert.ok(urls.every((u) => u.origin === "https://app.metricool.com" && u.pathname === "/api/v2/analytics/posts/tiktok"));
-  for (const k of ["blogId", "userId", "from", "to", "timezone"]) assert.ok(urls[0].searchParams.get(k), k);
-  assert.equal(urls.length, getMarketingSocialSyncConfig(env).blogIds.length);
-  assert.equal(result.status, "completed"); assert.equal(result.recorded, 2); assert.equal(recorded.length, 2);
-  assert.deepEqual(learned, ["2026-11-24"]); assert.equal(result.learningRecorded, true);
+test("Metricool is blocked before any adapter, transport, storage or learning action", async () => {
+  let calls = 0;
+  const deny = (): never => { calls++; throw Error("unexpected side effect"); };
+  for (const value of [undefined, "metricool", " MeTrIcOoL "]) {
+    const config = { ...env, SOCIAL_ANALYTICS_PROVIDER:value };
+    const blocked = await syncMarketingSocialMetrics({
+      env:config, now, record:deny, fetch:deny, learn:deny,
+      provider:{ name:"metricool", isConfigured:deny, getPostAnalytics:deny },
+    });
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.error, "disabled_by_configuration");
+    assert.equal(blocked.recorded,0);
+    assert.equal(blocked.learningRecorded,false);
+    const scheduler = createMarketingSocialScheduler({ env:config, now, sync:deny, setInterval:deny });
+    assert.equal(scheduler.start(),false);
+    assert.equal(await scheduler.tick(),false);
+  }
+  assert.equal(calls,0);
 });
 
-test("failed fetch leaves source untouched and skips learning", async () => {
-  let learned = 0, wrote = 0;
-  const fetch = (async () => new Response("denied", { status: 403 })) as typeof fetch;
-  const result = await syncMarketingSocialMetrics({ env, fetch, now, record: () => { wrote++; return 0; }, learn: async () => { learned++; } });
-  assert.equal(result.status, "blocked"); assert.equal(wrote, 0); assert.equal(learned, 0);
+test("only new evidence from an independent provider records snapshots and runs learning once", async () => {
+  const env = { SOCIAL_ANALYTICS_PROVIDER:"fixture" } as NodeJS.ProcessEnv;
+  for (const failed of [false,true]) {
+    const ids:string[] = [], learned:string[] = [];
+    const snapshots:SocialSnapshot[] = [];
+    const provider:SocialAnalyticsProvider = {
+      name:"fixture", isConfigured:()=>true,
+      getPostAnalytics:async ({accountId,from,to,platform}) => {
+        ids.push(accountId);
+        assert.equal(platform,"tiktok");
+        assert.equal(Date.parse(to)-Date.parse(from),14*86400000);
+        if (failed) throw Error("offline fixture");
+        return [{provider:"fixture",url:"",postId:accountId,videoId:accountId,publishedAt:to,views:11}];
+      }
+    };
+    const result = await syncMarketingSocialMetrics({
+      env, now, provider, record: items => snapshots.push(...items),
+      learn: async key => { learned.push(key); },
+    });
+    assert.deepEqual(ids,getMarketingSocialSyncConfig(env).blogIds);
+    assert.equal(result.status,failed ? "blocked" : "completed");
+    assert.equal(result.recorded,failed ? 0 : 2);
+    assert.equal(snapshots.length,failed ? 0 : 2);
+    assert.deepEqual(learned,failed ? [] : ["2026-11-24"]);
+    assert.equal(result.learningRecorded,!failed);
+  }
 });
 
 test("scheduler runs at most once per New York day after the configured time", async () => {
   let clock = new Date("2026-11-24T11:00:00Z"); let runs = 0;
-  const s = createMarketingSocialScheduler({ env, now: () => clock, setInterval: () => ({}), log: () => undefined, sync: async () => { runs++; return { status: "completed", brands: 2, recorded: 1, learningRecorded: true, error: null, at: clock.toISOString() }; } });
+  const s = createMarketingSocialScheduler({ env: { SOCIAL_ANALYTICS_PROVIDER:"fixture" }, now: () => clock, setInterval: () => ({}), log: () => undefined, sync: async () => { runs++; return { status: "completed", brands: 2, recorded: 1, learningRecorded: true, error: null, at: clock.toISOString() }; } });
   assert.equal(await s.tick(), false); // 06:00 NY, before 07:10
   clock = new Date("2026-11-24T13:00:00Z"); assert.equal(await s.tick(), true); assert.equal(await s.tick(), false);
   clock = new Date("2026-11-25T13:00:00Z"); assert.equal(await s.tick(), true); assert.equal(runs, 2);

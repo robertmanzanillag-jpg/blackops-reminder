@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../../shared/metricool-offline.mjs";
 // Provider seam for social PUBLISHING (scripts side). Mirror of ../social-analytics/provider.mjs.
 // Selected with env SOCIAL_PUBLISHING_PROVIDER (default "metricool"). Contract (docs/social-publishing-provider.md):
 //   schedulePost(request, ctx) -> { provider, status, providerPostId, publicUrl, reason? }
@@ -14,6 +15,7 @@ const defaultLog = (message) => console.warn(message);
 
 export function resolveSocialPublishingProvider(env = process.env, registry = SOCIAL_PUBLISHING_PROVIDERS, { site = 'unknown', log = defaultLog } = {}) {
   const name = String(env?.SOCIAL_PUBLISHING_PROVIDER || 'metricool').trim().toLowerCase();
+  if (METRICOOL_DISABLED && name === "metricool") return { provider: null, name, reason: "METRICOOL_DISABLED" };
   const provider = Object.prototype.hasOwnProperty.call(registry, name) ? registry[name] : null;
   if (!provider || REQUIRED.some((m) => typeof provider[m] !== 'function')) {
     const reason = `unknown_social_publishing_provider:${name.slice(0, 40)}`;
