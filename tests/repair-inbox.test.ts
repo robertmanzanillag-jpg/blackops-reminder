@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomUUID, randomBytes, sign } from "node:crypto";
+import { createServer } from "node:http";
+import express from "express";
+import { createRepairInbox, repairLinkIdentity, repairContent, type RepairLinkMessage } from "../server/repair-inbox";
+import { registerRepairInboxRoutes, REPAIR_LINK_PATH } from "../server/repair-inbox-routes";
+import { requireAppUser } from "../server/user-context";
+
+const hex = () => randomBytes(32).toString("hex");
+function setup() {
+  let raw: string | null = null, tail: Promise<unknown> = Promise.resolve(), time = Date.parse("2026-12-29T12:00:00Z");
+  const store = { read: async () => raw, transact: (_: string, update: (raw: string | null) => Promise<string>) => {
+    const run = tail.then(async () => (raw = await update(raw))); tail = run.catch(() => undefined); return run; } };
+  const keys = generateKeyPairSync("ed25519"), identity = repairLinkIdentity(keys.publicKey.export({ type: "spki", format: "pem" }).toString())!;
+  const make = () => createRepairInbox({ store, owner: "robert", identity, now: () => time });
+  const seal = (message: RepairLinkMessage, extra: Record<string, unknown> = {}, key = keys.privateKey) => {
+    const body = Buffer.from(JSON.stringify({ protocol: "ceo-private-v1", at: new Date(time).toISOString(), nonce: hex(), message, ...extra }));
+    return [body, sign(null, body, key).toString("base64")] as const;
+  };
+  return { store, identity, make, seal, mac: (message: RepairLinkMessage) => make().link(...seal(message)), advance: (ms: number) => { time += ms; }, order: () => ({ requestId: randomUUID(), problem: "El Top 3 sale vacío", expected: "Muestra tres prioridades" }) };
+}
+const code = (value: string) => (error: any) => error?.code === value;
+async function receive(s: ReturnType<typeof setup>) {
+  const { order } = await s.make().create(s.order());
+  await s.mac({ type: "observed", delivery: order.delivery });
+  await s.mac({ type: "witness", delivery: order.delivery, value: { delivery: order.delivery, recipient: order.recipient, content: order.content, commit: hex() } });
+  return order;
+}
+const steps = (delivery: string, candidate: string) => (["diagnosing", "repairing", "testing", "reviewing", "awaiting_approval"] as const).map((stage, i) => ({ type: "progress" as const, delivery,
+  event: { seq: i + 1, stage, summary: stage, ...(stage === "awaiting_approval" ? { candidate, tests: { passed: 29, failed: 0 }, evidence: [{ label: "pruebas", sha256: hex() }] } : {}) } }));
+
+test("ten simultaneous retries create one order; changed text under the same id is refused", async () => {
+  const s = setup(), input = s.order();
+  const all = await Promise.all(Array.from({ length: 10 }, () => s.make().create(input)));
+  assert.equal(new Set(all.map(r => r.order.ticket)).size, 1);
+  assert.equal(all.filter(r => r.created).length, 1);
+  await assert.rejects(s.make().create({ ...input, problem: "otro" }), code("REPAIR_REQUEST_REUSED"));
+  for (const bad of [{ ...input, admin: true }, { ...input, requestId: "x" }, { ...input, problem: "a".repeat(1501) }]) await assert.rejects(s.make().create(bad), code("REPAIR_ORDER_INVALID"));
+});
+
+test("an observed order is never offered twice; a lost answer repeats only the check", async () => {
+  const s = setup(), { order } = await s.make().create(s.order());
+  const offer: any = await s.mac({ type: "poll" });
+  assert.equal(offer.type, "offer"); assert.equal(offer.payload.content, repairContent(order.problem, order.expected));
+  assert.equal((await s.mac({ type: "observed", delivery: order.delivery })).type, "check");
+  assert.equal((await s.mac({ type: "poll" })).type, "check");
+  const value = { delivery: order.delivery, recipient: order.recipient, content: order.content, commit: hex() };
+  assert.equal((await s.mac({ type: "witness", delivery: order.delivery, value: null })).type, "pending");
+  await assert.rejects(s.mac({ type: "witness", delivery: order.delivery, value: { ...value, content: hex() } }), code("REPAIR_WITNESS_MISMATCH"));
+  const first = await s.mac({ type: "witness", delivery: order.delivery, value });
+  assert.deepEqual(await s.mac({ type: "witness", delivery: order.delivery, value }), first);
+  await assert.rejects(s.mac({ type: "witness", delivery: order.delivery, value: { ...value, commit: hex() } }), code("REPAIR_RECEIPT_CONFLICT"));
+  assert.equal((await s.mac({ type: "poll" })).type, "empty");
+  assert.equal((await s.make().view()).orders[0].events.length, 0, "an acknowledgment is not progress");
+});
+
+test("nothing is applied without evidence and the owner's approval of that exact candidate; state survives a restart", async () => {
+  const s = setup(), order = await receive(s), candidate = hex(), plan = steps(order.delivery, candidate);
+  for (const step of plan.slice(0, 4)) await s.mac(step);
+  await assert.rejects(s.mac({ ...plan[4], event: { ...plan[4].event, tests: { passed: 28, failed: 1 } } } as any), code("REPAIR_EVIDENCE_REQUIRED"));
+  await s.mac(plan[4]); await s.mac(plan[4]);
+  const applied = { type: "progress" as const, delivery: order.delivery, event: { seq: 6, stage: "applied" as const, summary: "ok", candidate } };
+  await assert.rejects(s.mac(applied), code("REPAIR_APPROVAL_REQUIRED"));
+  await assert.rejects(s.make().decide(order.ticket, hex(), "approved"), code("REPAIR_CANDIDATE_CHANGED"));
+  await s.make().decide(order.ticket, candidate, "approved");
+  assert.deepEqual(await s.mac({ type: "poll" }), { type: "decision", delivery: order.delivery, candidate, value: "approved" });
+  await assert.rejects(s.mac({ ...applied, event: { ...applied.event, candidate: hex() } }), code("REPAIR_APPROVAL_REQUIRED"));
+  await s.mac(applied);
+  assert.equal((await s.make().view()).orders[0].events.at(-1)!.stage, "applied");
+  assert.equal((await s.mac({ type: "poll" })).type, "empty");
+});
+
+test("a rejected or reworked candidate loses its approval, and stages cannot be skipped", async () => {
+  const s = setup(), order = await receive(s), candidate = hex();
+  await assert.rejects(s.mac({ type: "progress", delivery: order.delivery, event: { seq: 1, stage: "applied", summary: "x", candidate } }), code("REPAIR_STAGE_INVALID"));
+  for (const step of steps(order.delivery, candidate)) await s.mac(step);
+  await s.make().decide(order.ticket, candidate, "approved");
+  await s.mac({ type: "progress", delivery: order.delivery, event: { seq: 6, stage: "repairing", summary: "cambio" } });
+  assert.equal((await s.make().view()).orders[0].decision, undefined);
+  await assert.rejects(s.mac({ type: "progress", delivery: order.delivery, event: { seq: 9, stage: "testing", summary: "x" } }), code("REPAIR_EVENT_OUT_OF_ORDER"));
+});
+
+test("the link refuses other keys, tampering, replays, old messages and a missing key", async () => {
+  const s = setup(), other = generateKeyPairSync("ed25519").privateKey, inbox = s.make();
+  await assert.rejects(inbox.link(...s.seal({ type: "poll" }, {}, other)), code("REPAIR_LINK_UNAUTHORIZED"));
+  const [body, signature] = s.seal({ type: "poll" });
+  await assert.rejects(inbox.link(Buffer.concat([body, Buffer.from(" ")]), signature), code("REPAIR_LINK_UNAUTHORIZED"));
+  await inbox.link(body, signature);
+  await assert.rejects(inbox.link(body, signature), code("REPAIR_LINK_REPLAYED"));
+  const old = s.seal({ type: "poll" }); s.advance(6 * 60_000);
+  await assert.rejects(inbox.link(...old), code("REPAIR_LINK_EXPIRED"));
+  await assert.rejects(createRepairInbox({ store: s.store, owner: "robert" }).create(s.order()), code("REPAIR_LINK_NOT_CONFIGURED"));
+  assert.equal(repairLinkIdentity("no es una clave"), undefined);
+});
+
+test("HTTP: only the owner uses the panel routes and only a signature opens the link", async () => {
+  const s = setup(), app = express(); let owner = false;
+  app.use(express.json({ verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
+  app.use((req, res, next) => owner ? next() : requireAppUser(req, res, next));
+  registerRepairInboxRoutes(app, { inbox: async () => s.make(), owner: () => owner, sameOrigin: () => true });
+  const server = createServer(app); await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`, headers = { "content-type": "application/json" };
+  try {
+    assert.equal((await fetch(`${base}/api/office-repairs`)).status, 401);
+    assert.equal((await fetch(base + REPAIR_LINK_PATH, { method: "POST", headers, body: "{}" })).status, 401);
+    assert.equal((await fetch(`${base}${REPAIR_LINK_PATH}?x=1`, { method: "POST", headers, body: "{}" })).status, 401);
+    const [body, signature] = s.seal({ type: "poll" });
+    const ok = await fetch(base + REPAIR_LINK_PATH, { method: "POST", headers: { ...headers, "x-ceo-link-signature": signature }, body });
+    assert.deepEqual([ok.status, await ok.json()], [200, { type: "empty" }]);
+    owner = true;
+    assert.equal((await fetch(`${base}/api/office-repairs`, { method: "POST", headers, body: JSON.stringify(s.order()) })).status, 200);
+  } finally { server.close(); }
+});

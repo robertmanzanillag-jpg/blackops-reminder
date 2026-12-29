@@ -169,6 +169,10 @@ export function isPublicApiRequest(req: Request): boolean {
   if (path === "/api/integrations/kong/mirror-reports") {
     return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
   }
+  // Repair orders link: the handler requires the linked computer's Ed25519 signature and a fresh nonce.
+  if (path === "/api/integrations/office-repairs/link") {
+    return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
+  }
   return isPublicApiPath(path);
 }
 
