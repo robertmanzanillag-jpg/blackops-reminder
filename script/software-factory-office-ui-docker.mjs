@@ -6,7 +6,7 @@ import path from 'node:path';
 import { build } from 'vite';
 import { pathToFileURL } from 'node:url';
 import { OFFICE_UI_HARNESS_FILES, OFFICE_UI_STATIC_EXCLUSIONS, collectStaticBundle, materializeStaticBundle } from './software-factory-ui-static.mjs';
-import { runOfficeUiOracle } from './software-factory-office-ui-oracle.mjs';
+import { runOfficeUiOracle } from './software-factory-office-ui-docker-oracle.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const sha = /^[a-f0-9]{40}$/;

@@ -195,6 +195,14 @@ Failure leaves the web server available and exposes only a safe diagnostic code
 on the owner-only Agents board. Shutdown signals stop the worker before Replit
 terminates the process.
 
+The Replit operator is on demand and GitHub Actions is the primary lane. Without
+a paired Docker relay or a local Docker CLI the operator reports
+`FACTORY_OPERATOR_GITHUB_LANE_ONLY` and performs no query, timer or call. With a
+runner it checks once at boot, when an order is saved, and hourly (database reads
+only); it runs that preflight and the worker only for a new eligible order, only
+after the primary lane has been silent for six hours, and stops after one idle
+minute. The queue claim enforces ownership: a chain stays in the lane that began it.
+
 When no private config file is supplied, production generates an owner-scoped
 policy in memory from the existing `DEFAULT_USER_ID` and
 `SOFTWARE_FACTORY_AUTOSTART_SINCE`. It contains no credentials and is never

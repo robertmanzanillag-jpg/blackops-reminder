@@ -119,7 +119,7 @@
     },
     {
       "path": "server/software-factory-asistente-operator.ts",
-      "sha256": "a839a10d991a70a425ffc5f26aff3f5876ef5ee4ed6f685d07e9106041acf218"
+      "sha256": "931cc8db33806a8e0b73a232e1817663291c67afe8e26b08cb2d78ba906c474b"
     },
     {
       "path": "server/software-factory-asistente-review.ts",
@@ -135,7 +135,7 @@
     },
     {
       "path": "server/software-factory-object-store.ts",
-      "sha256": "2a8816db89eef0ec12dae9ceb97c3ec523a4a7827b840b8ff888a1dc7f1a185d"
+      "sha256": "7fe6851ee19daa67e2000e8291718414d7c645247363aa36cf4915a9c3fc653f"
     },
     {
       "path": "server/software-factory-openai-builder.ts",
@@ -171,7 +171,7 @@
     },
     {
       "path": "server/software-factory-store.ts",
-      "sha256": "b1dee2ce9a00aaf23eef092aece1718a91c2a7e68a35be2b631c32666cebf798"
+      "sha256": "d59c0d0de5f6d43400bd7b19498928dee7a53d87e54ce22607f2fd9aec816e3d"
     },
     {
       "path": "server/software-factory-worker.ts",

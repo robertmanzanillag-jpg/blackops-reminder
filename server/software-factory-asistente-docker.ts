@@ -9,7 +9,12 @@ import { isFactoryTestPath } from "./software-factory-company-auto";
 import type { PreparedFactoryCandidate } from "./software-factory-github-publisher";
 import type { FactoryEvidence } from "./software-factory";
 import { officeUiSimulationEvidence, OFFICE_UI_JOURNEYS } from "./software-factory-office-ui-evidence";
-import { OFFICE_UI_HARNESS_FILES } from "../script/software-factory-ui-static.mjs";
+import { RECOVERY_HARNESS_FILES as OFFICE_UI_HARNESS_FILES } from "./software-factory-build-recovery";
+
+/** Docker-lane runner and its own oracle copy, attested together. */
+const DOCKER_UI_SCRIPTS = ["script/software-factory-office-ui-docker.mjs", "script/software-factory-office-ui-docker-oracle.mjs"] as const;
+const dockerScriptsSha256 = async (root: string) => createHash("sha256").update(JSON.stringify(await Promise.all(DOCKER_UI_SCRIPTS.map(async file =>
+  [file, createHash("sha256").update(await readFile(path.join(root, file))).digest("hex")])))).digest("hex");
 
 export const FACTORY_ASISTENTE_NODE_IMAGE = "node@sha256:c0a93797ee78814ae6d32fcca2561fdbbe423149c3f5389aad32d86e9fd85bd4";
 export const FACTORY_ASISTENTE_BROWSER_IMAGE = "mcr.microsoft.com/playwright@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48";
@@ -25,7 +30,7 @@ const DOCKER_BUILD_ROOT_FILES = new Set([
 ]);
 const DOCKER_BUILD_SCRIPT_FILES = new Set([
   "script/build.ts", "script/build-provenance.ts", "script/compact-local-news-state.ts",
-  "script/office-worker.ts", "script/software-factory-worker.ts", "script/software-factory-office-ui-docker.mjs",
+  "script/office-worker.ts", "script/software-factory-worker.ts", ...DOCKER_UI_SCRIPTS,
   ...OFFICE_UI_HARNESS_FILES,
 ]);
 const DOCKER_CODE_EXTENSIONS = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|html|sql)$/i;
@@ -185,7 +190,7 @@ export function createAsistenteFactoryDockerChecks(options: {
   const verifiedSourceFiles = async (root: string, expectedHarnessSha256: string, expectedDockerScriptSha256: string) => {
     const files = await Promise.all(OFFICE_UI_HARNESS_FILES.map(async file => [file, createHash("sha256").update(await readFile(path.join(root, file))).digest("hex")]));
     const harnessSha256 = createHash("sha256").update(JSON.stringify(files)).digest("hex");
-    const dockerScriptSha256 = createHash("sha256").update(await readFile(path.join(root, "script/software-factory-office-ui-docker.mjs"))).digest("hex");
+    const dockerScriptSha256 = await dockerScriptsSha256(root);
     if (harnessSha256 !== expectedHarnessSha256 || dockerScriptSha256 !== expectedDockerScriptSha256) {
       throw Error("FACTORY_DOCKER_UI_HARNESS_MISMATCH");
     }
@@ -348,7 +353,7 @@ export function createAsistenteFactoryDockerChecks(options: {
     const localHarnessFiles = await Promise.all(OFFICE_UI_HARNESS_FILES.map(async file =>
       [file, createHash("sha256").update(await readFile(path.resolve(file))).digest("hex")]));
     const localHarnessSha256 = createHash("sha256").update(JSON.stringify(localHarnessFiles)).digest("hex");
-    const dockerScriptSha256 = createHash("sha256").update(await readFile(path.resolve("script/software-factory-office-ui-docker.mjs"))).digest("hex");
+    const dockerScriptSha256 = await dockerScriptsSha256(process.cwd());
     const harnessSha256 = input.harnessSha256 ?? localHarnessSha256;
     const workflowSha256 = input.workflowSha256 ?? createHash("sha256").update(JSON.stringify([
       "factory-asistente-docker-oracle-v1", FACTORY_ASISTENTE_NODE_IMAGE, FACTORY_ASISTENTE_BROWSER_IMAGE, dockerScriptSha256,
