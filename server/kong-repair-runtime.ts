@@ -35,8 +35,15 @@ async function prepareHandoff(entry: RepairEntry) {
   const baseBranch = "codex/kong-production-recovery-20261117";
   const base = await github.git.getRef({ owner, repo, ref: `heads/${baseBranch}` });
   if (!/^[a-f0-9]{40}$/.test(base.data.object.sha)) throw Error("REPAIR_BASE_INVALID");
+  if (process.env.KONG_DIRECT_MODE === "true") {
+    if (process.env.GITHUB_REPOSITORY !== "robertmanzanillag-jpg/blackops-reminder" ||
+      process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.GITHUB_REF !== "refs/heads/main" ||
+      process.env.GITHUB_SHA !== engineSourceCommit || entry.key !== process.env.KONG_CLOUD_REPAIR_KEY ||
+      base.data.object.sha !== process.env.KONG_DIRECT_SOURCE_SHA) throw Error("KONG_DIRECT_GATE_CLOSED");
+  } else {
   const engine = (await github.repos.getContent({ owner, repo: "blackops-reminder", path: "script/kong-repair-subscription-worker.mjs", ref: engineSourceCommit })).data;
   if (Array.isArray(engine) || engine.type !== "file") throw Error("REPAIR_ENGINE_UNREADABLE");
+  }
   const source = { version: 1, company: "kong", repository: KONG_REPAIR_REPOSITORY, repairKey: entry.key,
     sourceTaskId: entry.payload.sourceTaskId, errorId: entry.payload.errorId, fingerprint: entry.payload.fingerprint,
     generation: entry.payload.generation, evidence: entry.payload.evidence, regressionScenario: entry.payload.regressionScenario || "unsupported", summary: entry.payload.summary, reportedAt: entry.payload.reportedAt,
@@ -48,7 +55,7 @@ async function prepareHandoff(entry: RepairEntry) {
     ...(process.env.KONG_CLOUD_WORKER_ENABLED === "true" ? ["KONG cloud maker: allowed",
       "Use the factory OpenAI budget after reserving the cost in the shared credit ledger."] : ["Use the signed-in Codex subscription."]),
     "Create a branch and PR first. Add a regression test, run the repository checks, obtain an independent checker and App QA on the exact head.",
-    "Include this repair key and Fixes #<this issue number> in the PR body. Never mark the source resolved from a passing PR alone.",
+    "Include this repair key and Refs #<this issue number> in the PR body. Never mark the source resolved from a passing PR alone.",
     "Production deployment requires Robert's explicit approval. After deployment, observe /api/ready sourceSha and run the affected regression against that exact deployment; retain its successful production QA workflow receipt.",
     "Preserve uncertain credit reservations and existing claims. Never change credentials."].join("\n");
   return async () => {
@@ -64,7 +71,7 @@ export async function readProof(entry: RepairEntry, prNumber: number): Promise<R
   const pr = (await github.pulls.get({ owner, repo, pull_number: prNumber })).data;
   const issueNumber = Number(entry.issueUrl!.split("/").at(-1));
   if (pr.base.repo?.full_name !== KONG_REPAIR_REPOSITORY || pr.base.ref !== "codex/kong-production-recovery-20261117" ||
-    !pr.body?.includes(`KONG repair key: ${entry.key}`) || !new RegExp(`(?:fixes|closes|resolves)\\s+#${issueNumber}(?:\\D|$)`, "i").test(pr.body)) throw Error("REPAIR_PR_SOURCE_MISMATCH");
+    !pr.body?.includes(`KONG repair key: ${entry.key}`) || !new RegExp(`(?:refs|fixes|closes|resolves)\\s+#${issueNumber}(?:\\D|$)`, "i").test(pr.body)) throw Error("REPAIR_PR_SOURCE_MISMATCH");
   const [reviews, comments, checks, statuses] = await Promise.all([
     github.paginate(github.pulls.listReviews, { owner, repo, pull_number: prNumber, per_page: 100 }),
     github.paginate(github.issues.listComments, { owner, repo, issue_number: prNumber, per_page: 100 }),

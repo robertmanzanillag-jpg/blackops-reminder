@@ -10,9 +10,11 @@ export const KONG_REPAIR_PULL_STARTUP_RETRY_MS = [1000, 5000] as const;
 export class RepairPullInitializationError extends Error {
   constructor() { super("REPAIR_PULL_INITIALIZATION_UNCONFIRMED"); this.name = "RepairPullInitializationError"; }
 }
-const sourceSchema = z.object({ version: z.literal(1), company: z.literal("kong"), repository: z.literal(KONG_REPAIR_REPOSITORY), observedAt: z.string().datetime(), total: z.number().int().nonnegative(),
+const count=z.number().int().nonnegative();
+const directSummary=z.object({enabled:z.boolean(),verified:count,queued:count,active:count,review:count}).strict().optional();
+const sourceSchema = z.object({ direct:directSummary, version: z.literal(1), company: z.literal("kong"), repository: z.literal(KONG_REPAIR_REPOSITORY), observedAt: z.string().datetime(), total: z.number().int().nonnegative(),
   requests: z.array(z.object({ key: z.string(), payloadSha256: z.string().regex(/^[a-f0-9]{64}$/), payload: kongRepairPayloadSchema }).strict()).max(100) }).strict();
-const stateSchema = z.object({ version: z.literal(1), lastStartedAt: z.string().datetime().nullable(), lastSuccessfulSourceReadAt: z.string().datetime().nullable(),
+const stateSchema = z.object({ direct:directSummary, version: z.literal(1), lastStartedAt: z.string().datetime().nullable(), lastSuccessfulSourceReadAt: z.string().datetime().nullable(),
   lastHttpStatus: z.number().int().min(100).max(599).nullable(), sourceTotal: z.number().int().nonnegative(), returned: z.number().int().nonnegative(), newlyQueued: z.number().int().nonnegative(),
   errorCode: z.enum(["NONE", "NOT_CONFIGURED", "SOURCE_HTTP_FAILED", "SOURCE_INVALID", "PERSISTENCE_UNCONFIRMED"]) }).strict();
 const namespace = (owner: string) => JSON.stringify(["kong-repair-pull-v1", owner]);
@@ -48,9 +50,12 @@ export async function pullRepairSources(options: { bridge: ReturnType<typeof cre
     const source = sourceSchema.parse(JSON.parse(text).softwareRepairs), age = options.now() - Date.parse(source.observedAt);
     if (age < -30000 || age > 120000 || source.total < source.requests.length || new Set(source.requests.map(request => request.key)).size !== source.requests.length) throw Error();
     for (const request of source.requests) if (request.key !== repairKey(request.payload) || request.payloadSha256 !== createHash("sha256").update(canonicalRepairJson(request.payload)).digest("hex")) throw Error();
+    if (source.direct && (source.total!==0 || source.requests.length)) throw Error();
+    state.direct=source.direct;
     sourceValidated = true;
     state.lastSuccessfulSourceReadAt = new Date(options.now()).toISOString(); state.sourceTotal = source.total; state.returned = source.requests.length; state.newlyQueued = 0; state.errorCode = "NONE";
     await persist();
+    if (source.direct || process.env.KONG_DIRECT_MODE==="true") return state;
     const prior = (await options.bridge.view()).entries;
     for (const request of source.requests) {
       if (state.newlyQueued >= 10) break;

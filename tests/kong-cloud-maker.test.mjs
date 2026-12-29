@@ -94,3 +94,26 @@ test('lost acknowledgement or a changed base cannot produce a success receipt',a
     assert.doesNotMatch(x.log.at(-1),/kong-repair-maker:/);
   }
 });
+
+test('direct dispatch binds the exact issue, verifies before spend and stops on a failed regression',async()=>{
+  for(const failAt of ['load','regression','none']) {
+    const x=fixture();
+    Object.assign(x.opts.env,{KONG_DIRECT_MODE:'true',KONG_CLOUD_REPAIR_KEY:x.key,KONG_DIRECT_SOURCE_SHA:base});
+    let checks=0;
+    x.opts.direct={issueUrl:x.issue.url,sourceDigest:x.issue.body.match(/source-sha256:([0-9a-f]{64})/)[1],
+      verify:async()=>{checks++},
+      preflightModule:async()=>{if(failAt==='load') throw Error('module unavailable')},
+      regression:async()=>{if(failAt==='regression') throw Error('test failed')}};
+    if(failAt==='load') {
+      await assert.rejects(x.run(),/module unavailable/);
+      assert.deepEqual(x.log,[]);
+    } else {
+      const r=await x.run();
+      assert.ok(checks>=2);
+      assert.equal(r.state,failAt==='none'?'awaiting_checker':'maker_failed');
+      assert.equal(x.log.includes('draft'),failAt==='none');
+      assert.equal((await x.run()).state,'no_eligible_work');
+      assert.equal(x.log.filter(s=>s==='generate').length,1);
+    }
+  }
+});

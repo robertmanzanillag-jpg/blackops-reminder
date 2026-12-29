@@ -7,6 +7,12 @@ on:
         required: false
         type: boolean
         default: false
+      source_sha:
+        description: Exact deployed KONG revision for direct mode
+        type: string
+      payload_digest:
+        description: SHA256 of the sanitized CEO request
+        type: string
       repair_key:
         description: Optional CEO repair key
         required: false
@@ -20,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   repair:
-    if: github.repository == 'robertmanzanillag-jpg/blackops-reminder' && github.ref == 'refs/heads/main' && vars.KONG_CLOUD_WORKER_ENABLED == 'true'
+    if: github.repository == 'robertmanzanillag-jpg/blackops-reminder' && github.ref == 'refs/heads/main' && vars.KONG_CLOUD_WORKER_ENABLED == 'true' && ((vars.KONG_DIRECT_MODE == 'true' && github.event_name == 'workflow_dispatch' && inputs.repair_key != '' && inputs.source_sha != '' && inputs.payload_digest != '' && vars.KONG_DIRECT_RUNNER_INCLUDED == 'true') || (vars.KONG_DIRECT_MODE != 'true' && inputs.source_sha == '' && inputs.payload_digest == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -87,6 +93,13 @@ jobs:
           KONG_CLOUD_RELEASE_REVIEW_ENABLED: 'true'
           KONG_RELEASE_OWNER_BINDING: ${{ vars.KONG_RELEASE_OWNER_BINDING }}
           KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED: 'true'
+          KONG_DIRECT_MODE: ${{ vars.KONG_DIRECT_MODE }}
+          KONG_DIRECT_APPROVED_SHA: ${{ vars.KONG_DIRECT_APPROVED_SHA }}
+          KONG_DIRECT_DIGEST: ${{ inputs.payload_digest }}
+          KONG_DIRECT_SOURCE_SHA: ${{ inputs.source_sha }}
+          KONG_DIRECT_FUNDS_JSON: ${{ vars.KONG_DIRECT_FUNDS_JSON }}
+          KONG_DIRECT_IMAGE: ${{ vars.KONG_DIRECT_IMAGE }}
+          KONG_OFFICE_READ_TOKEN: ${{ vars.KONG_DIRECT_MODE == 'true' && secrets.KONG_OFFICE_READ_TOKEN || '' }}
           KONG_CLOUD_REPAIR_KEY: ${{ inputs.repair_key }}
           KONG_REPAIR_CHECKER_ENGINE_COMMIT: ${{ vars.KONG_REPAIR_CHECKER_ENGINE_COMMIT }}
           KONG_REPAIR_SOURCE_ACTORS: ${{ vars.KONG_REPAIR_SOURCE_ACTORS }}

@@ -10,7 +10,7 @@ const MAKER_MAX_AGE_MS = 45 * 60_000;
 
 type RepairResponse = {
   entries?: Array<{ status?: string } | null>;
-  pull?: { lastSuccessfulSourceReadAt?: string; lastHttpStatus?: number; errorCode?: string };
+  pull?: { direct?: {enabled:boolean;queued:number;review:number;active:number;verified:number}; lastSuccessfulSourceReadAt?: string; lastHttpStatus?: number; errorCode?: string };
   maker?: { lastSuccessfulPollAt?: string; workerConnected?: boolean; state?: string };
 };
 
@@ -53,6 +53,7 @@ async function readRepairStatus() {
     }
 
     return {
+      direct:data.pull?.direct,
       sourceReadAt: parseSignalTime(data.pull?.lastSuccessfulSourceReadAt),
       sourceReadSucceeded: data.pull?.lastHttpStatus === 200 && data.pull?.errorCode === "NONE",
       makerPollAt: parseSignalTime(data.maker?.lastSuccessfulPollAt),
@@ -129,19 +130,24 @@ export function KongRepairStatusPanel({ sessionScope }: { sessionScope: string }
           </dd>
         </div>
         <div>
+          {data.direct ? <>
+            <dt className="font-medium">Fábrica de KONG</dt>
+            <dd aria-live="polite">{!sourceFresh || !data.sourceReadSucceeded ? "Último estado sin confirmar" :
+              !data.direct.enabled ? "En pausa" : data.direct.active ? "En espera de resultados" : "En espera de solicitudes"}</dd>
+          </> : <>
           <dt className="font-medium">Ejecutor (Maker)</dt>
           <dd aria-live="polite">
             <span>{makerFresh && data.makerIdle ? "Conexión verificada · En espera"
               : makerFresh && data.makerUncertain ? "Contacto reciente · Estado incierto" : "Sin conexión reciente verificada"}</span>
             <SignalTime label="Último contacto confirmado" at={makerPollAt} />
-          </dd>
+          </dd></>}
         </div>
       </dl>
       <dl className="grid grid-cols-2 gap-2 border-t pt-2 sm:grid-cols-4">
-        <div><dt>En cola</dt><dd className="font-semibold tabular-nums">{data.counts.queued}</dd></div>
-        <div><dt>En revisión</dt><dd className="font-semibold tabular-nums">{data.counts.review}</dd></div>
-        <div><dt>Pendientes de despliegue</dt><dd className="font-semibold tabular-nums">{data.counts.deployment}</dd></div>
-        <div><dt>Verificadas</dt><dd className="font-semibold tabular-nums">{data.counts.verified}</dd></div>
+        <div><dt>En cola</dt><dd className="font-semibold tabular-nums">{data.direct?.queued ?? data.counts.queued}</dd></div>
+        <div><dt>En revisión</dt><dd className="font-semibold tabular-nums">{data.direct?.review ?? data.counts.review}</dd></div>
+        <div><dt>{data.direct ? "Enviadas al ejecutor" : "Pendientes de despliegue"}</dt><dd className="font-semibold tabular-nums">{data.direct?.active ?? data.counts.deployment}</dd></div>
+        <div><dt>Verificadas</dt><dd className="font-semibold tabular-nums">{data.direct?.verified ?? data.counts.verified}</dd></div>
       </dl>
     </> : <p role="status">Consultando reparaciones…</p>}
   </section>;

@@ -12,7 +12,7 @@ export function registerKongRepairRoutes(app: Express, options: {
   if (!options.resolve) startConfiguredRepairPull();
   const owner = options.owner || ((req: Request) => !!getAuthenticatedCurrentUserId(req) && getAuthenticatedCurrentUserId(req) === getSystemUserId());
   const secret = options.signingSecret || (() => process.env.KONG_ASISTENTE_HMAC_SECRET);
-  const handoffEnabled = options.handoffEnabled || (() => process.env.KONG_REPAIR_HANDOFF_ENABLED === "true" && /^[a-f0-9]{40}$/.test(process.env.KONG_REPAIR_CHECKER_ENGINE_COMMIT || ""));
+  const handoffEnabled = options.handoffEnabled || (() => process.env.KONG_DIRECT_MODE !== "true" && process.env.KONG_REPAIR_HANDOFF_ENABLED === "true" && /^[a-f0-9]{40}$/.test(process.env.KONG_REPAIR_CHECKER_ENGINE_COMMIT || ""));
   app.post("/api/integrations/kong/software-repairs", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
@@ -41,7 +41,7 @@ export function registerKongRepairRoutes(app: Express, options: {
   app.post("/api/integrations/kong/software-repairs/worker", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      if (process.env.KONG_REPAIR_MAKER_ENABLED !== "true") return res.status(503).json({ code: "REPAIR_MAKER_DISABLED" });
+      if (process.env.KONG_DIRECT_MODE === "true" || process.env.KONG_REPAIR_MAKER_ENABLED !== "true") return res.status(503).json({ code: "REPAIR_MAKER_DISABLED" });
       const request = verifyWorkerEnvelope(req.rawBody, req.get("x-kong-signature"), secret(), (options.now || Date.now)());
       const allowed = (process.env.KONG_REPAIR_WORKER_IDS || "").split(",").map(id => id.trim()).filter(Boolean);
       if (!allowed.includes(request.payload.workerId)) return res.status(403).json({ code: "REPAIR_WORKER_NOT_ALLOWED" });

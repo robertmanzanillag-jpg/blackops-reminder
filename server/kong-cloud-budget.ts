@@ -24,10 +24,22 @@ async function runtime() {
   const expires = Math.min(Date.parse(price.validUntil), Date.parse(pricing.validUntil), Date.parse(grant.expiresAt));
   if (expires <= Date.now()) throw Error("KONG_CREDIT_EXPIRED");
   const store = await getCouncilStore();
+  const transact = createSharedCreditTransaction(store, grant.accountScope);
+  const direct = env.KONG_DIRECT_MODE === "true";
+  const {directAllowance} = await import("./kong-direct");
   const ledger = createSharedOpenAiCreditLedger({ grant, now: () => new Date(), maximumGrantObservationAgeMs: 60000,
-    read: createSharedCreditRead(store, grant.accountScope), transact: createSharedCreditTransaction(store, grant.accountScope) });
+    read: createSharedCreditRead(store, grant.accountScope), transact: mutate => transact(state => {
+      const count=state.reservations.length;
+      const result=mutate(state);
+      if(direct && state.reservations.length>count) {
+        const added=state.reservations[count];
+        directAllowance(env,added.createdAt,state.reservations.slice(0,count),added.reservedMicroUsd,price.model,grant.id);
+      }
+      return result;
+    }) });
   // Read-only readiness must never initialize or refresh a grant.
   const view = await ledger.paceSnapshot();
+  if (direct) directAllowance(env,new Date().toISOString(),view.rows,limit,price.model,grant.id);
   let remaining = BigInt(view.grantMicroUsd);
   for (const row of view.rows) {
     if (row.status === "unknown" || (row.actualMicroUsd ?? 0) > row.reservedMicroUsd) throw Error("KONG_CREDIT_REVIEW_REQUIRED");

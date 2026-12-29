@@ -5,7 +5,7 @@ import { runKongCloudOnce } from "./kong-cloud-maker.mjs";
 // External errors can contain connection strings, tokens or issue text. Only
 // static diagnostic names and known HTTP status codes may reach Actions logs.
 const knownFailures = new Set([
-  "KONG_RELEASE_OWNER_REQUIRED", "KONG_RELEASE_BRIDGE_REQUIRED",
+  "KONG_DIRECT_GATE_CLOSED", "KONG_RELEASE_OWNER_REQUIRED", "KONG_RELEASE_BRIDGE_REQUIRED",
   "INVALID_CONFIGURATION", "PRIVATE_REPOSITORY_REQUIRED", "BASE_UNAVAILABLE",
   "SOURCE_SCAN_INCOMPLETE", "STALE_SOURCE", "UNKNOWN_CLAIM",
   "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
@@ -49,7 +49,7 @@ async function main() {
     console.log(JSON.stringify({state:"disabled"}));
     return;
   }
-  if (process.env.KONG_CLOUD_RELEASE_REVIEW_ENABLED === "true") {
+  if (process.env.KONG_DIRECT_MODE !== "true" && process.env.KONG_CLOUD_RELEASE_REVIEW_ENABLED === "true") {
     try {
       const {runKongReleaseWorker} = await import("../server/kong-repair-release");
       const review = await runKongReleaseWorker();
@@ -62,10 +62,26 @@ async function main() {
   const [{ getGitHubClient },{ kongCloudBudgetReady, generateKongPatch }] = await Promise.all([
     import("../server/github-client"), import("../server/kong-cloud-budget")
   ]);
-  const result = await runKongCloudOnce({ env:process.env, github:await getGitHubClient(), ready:kongCloudBudgetReady,
+  const github=await getGitHubClient();
+  let direct;
+  if (process.env.KONG_DIRECT_MODE==="true") {
+    const {directInputs,directSource,admitDirect}=await import("../server/kong-direct");
+    const {checkSandbox,regression,preflightModule}=await import("./kong-direct-regression");
+    const {source}=directInputs(process.env);
+    const {BASE_BRANCH,REPOSITORY}=await import("./kong-repair-subscription-worker.mjs");
+    const [owner,repo]=REPOSITORY.split("/");
+    await directSource(process.env);
+    const base=await github.git.getRef({owner,repo,ref:"heads/"+BASE_BRANCH});
+    if(base.data.object.sha!==source || !await kongCloudBudgetReady()) throw Error("KONG_DIRECT_GATE_CLOSED");
+    await checkSandbox();
+    const bridge=await (await import("../server/kong-repair-runtime")).getKongRepairBridge();
+    if(!bridge) throw Error("KONG_DIRECT_GATE_CLOSED");
+    direct={...await admitDirect(process.env,bridge),verify:()=>directSource(process.env),regression,preflightModule};
+  }
+  const result = await runKongCloudOnce({ env:process.env, github, direct, ready:kongCloudBudgetReady,
     generate:generateKongPatch, syntax });
   console.log(JSON.stringify(result));
-  if (!["no_eligible_work","awaiting_checker"].includes(result.state)) process.exitCode=1;
+  if (direct ? result.state!=="awaiting_checker" : !["no_eligible_work","awaiting_checker"].includes(result.state)) process.exitCode=1;
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   main().catch((error)=>{
