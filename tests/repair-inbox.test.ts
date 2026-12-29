@@ -9,16 +9,16 @@ import { requireAppUser } from "../server/user-context";
 
 const hex = () => randomBytes(32).toString("hex");
 function setup() {
-  let raw: string | null = null, tail: Promise<unknown> = Promise.resolve(), time = Date.parse("2026-12-29T12:00:00Z");
-  const store = { read: async () => raw, transact: (_: string, update: (raw: string | null) => Promise<string>) => {
-    const run = tail.then(async () => (raw = await update(raw))); tail = run.catch(() => undefined); return run; } };
+  const rows = new Map<string, string>(); let writes = 0, tail: Promise<unknown> = Promise.resolve(), time = Date.parse("2026-12-29T12:00:00Z");
+  const store = { read: async (key: string) => rows.get(key) ?? null, transact: (key: string, update: (raw: string | null) => Promise<string>) => {
+    const run = tail.then(async () => { const next = await update(rows.get(key) ?? null); if (/\\u0000|\\ud[89a-f]/i.test(next)) throw Error("jsonb"); rows.set(key, next); if (key.includes("inbox")) writes++; return next; }); tail = run.catch(() => undefined); return run; } };
   const keys = generateKeyPairSync("ed25519"), identity = repairLinkIdentity(keys.publicKey.export({ type: "spki", format: "pem" }).toString())!;
   const make = () => createRepairInbox({ store, owner: "robert", identity, now: () => time });
   const seal = (message: RepairLinkMessage, extra: Record<string, unknown> = {}, key = keys.privateKey) => {
     const body = Buffer.from(JSON.stringify({ protocol: "ceo-private-v1", at: new Date(time).toISOString(), nonce: hex(), message, ...extra }));
     return [body, sign(null, body, key).toString("base64")] as const;
   };
-  return { store, identity, make, seal, mac: (message: RepairLinkMessage) => make().link(...seal(message)), advance: (ms: number) => { time += ms; }, order: () => ({ requestId: randomUUID(), problem: "El Top 3 sale vacío", expected: "Muestra tres prioridades" }) };
+  return { store, writes: () => writes, identity, make, seal, mac: (message: RepairLinkMessage) => make().link(...seal(message)), advance: (ms: number) => { time += ms; }, order: () => ({ requestId: randomUUID(), problem: "El Top 3 sale vacío", expected: "Muestra tres prioridades" }) };
 }
 const code = (value: string) => (error: any) => error?.code === value;
 async function receive(s: ReturnType<typeof setup>) {
@@ -55,14 +55,15 @@ test("an observed order is never offered twice; a lost answer repeats only the c
   assert.equal((await s.make().view()).orders[0].events.length, 0, "an acknowledgment is not progress");
 });
 
-test("an order without its proof takes turns with the next one, and only unseen orders can be cancelled", async () => {
+test("an order without its proof takes turns with the next one, and a closed order is never sent", async () => {
   const s = setup(), a = (await s.make().create(s.order())).order, b = (await s.make().create(s.order())).order, c = (await s.make().create(s.order())).order;
-  await s.make().cancel(c.ticket);
+  await s.make().close(c.ticket);
   await s.mac({ type: "poll" }); await s.mac({ type: "observed", delivery: a.delivery }); await s.mac({ type: "witness", delivery: a.delivery, value: null });
   const next: any = await s.mac({ type: "poll" }); assert.equal(next.type, "offer"); assert.equal(next.payload.delivery, b.delivery);
   const again: any = await s.mac({ type: "poll" }); assert.equal(again.type, "check"); assert.equal(again.challenge.delivery, a.delivery);
-  await assert.rejects(s.make().cancel(b.ticket), code("REPAIR_ALREADY_SENT"));
-  assert.deepEqual((await s.make().view()).orders.map(o => o.ticket), [b.ticket, a.ticket]);
+  await s.make().close(b.ticket);
+  await assert.rejects(s.mac({ type: "observed", delivery: b.delivery }), code("REPAIR_ORDER_CLOSED"));
+  const before = s.writes(); await s.mac({ type: "poll" }); assert.equal(s.writes(), before, "a poll never rewrites the orders");
 });
 
 test("nothing is applied without evidence and the owner's approval of that exact candidate; state survives a restart", async () => {
@@ -77,6 +78,9 @@ test("nothing is applied without evidence and the owner's approval of that exact
   const { at, ...decision } = await s.mac({ type: "poll" }) as any;
   assert.deepEqual(decision, { type: "decision", delivery: order.delivery, candidate, value: "approved", purpose: "apply_secondary_development" });
   assert.equal(new Date(at).toISOString(), at);
+  s.advance(120_000); await s.make().decide(order.ticket, candidate, "approved");
+  assert.ok(Date.parse((await s.mac({ type: "poll" }) as any).at) > Date.parse(at), "approving again renews the date");
+  await assert.rejects(s.make().decide(order.ticket, candidate, "rejected"), code("REPAIR_ALREADY_DECIDED"));
   await assert.rejects(s.mac({ ...applied, event: { ...applied.event, candidate: hex() } }), code("REPAIR_APPROVAL_REQUIRED"));
   await s.mac(applied);
   assert.equal((await s.make().view()).orders[0].events.at(-1)!.stage, "applied");
@@ -123,4 +127,17 @@ test("HTTP: only the owner uses the panel routes and only a signature opens the 
     owner = true;
     assert.equal((await fetch(`${base}/api/office-repairs`, { method: "POST", headers, body: JSON.stringify(s.order()) })).status, 200);
   } finally { server.close(); }
+});
+
+test("a long repair can always finish, bad text is refused up front and a private key is not a public key", async () => {
+  const s = setup(), order = await receive(s), send = (seq: number, stage: any, extra = {}) => s.mac({ type: "progress", delivery: order.delivery, event: { seq, stage, summary: "paso", ...extra } });
+  await send(1, "diagnosing"); for (let i = 2; i <= 50; i++) await send(i, "repairing");
+  await send(51, "testing"); await send(52, "reviewing");
+  await assert.rejects(send(53, "repairing"), code("REPAIR_EVENTS_EXHAUSTED"));
+  const candidate = hex(); await send(53, "awaiting_approval", { candidate, tests: { passed: 3, failed: 0 }, evidence: [{ label: "pruebas", sha256: hex() }] });
+  await s.make().decide(order.ticket, candidate, "approved");
+  await send(54, "applied", { candidate }); await send(55, "reverted");
+  for (const problem of ["texto con nulo \u0000 dentro", "emoji cortado al final \ud83d"]) await assert.rejects(s.make().create({ ...s.order(), problem }), code("REPAIR_ORDER_INVALID"));
+  assert.equal((await s.make().create({ ...s.order(), problem: "emoji completo 🎧 va bien" })).created, true);
+  assert.equal(repairLinkIdentity(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString()), undefined);
 });

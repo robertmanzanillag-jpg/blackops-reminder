@@ -29,8 +29,8 @@ export function registerRepairInboxRoutes(app: Express, options: { inbox?: () =>
   app.post("/api/office-repairs", (req, res) => owner(req) && sameOrigin(req) ? send(res, async () => (await inbox()).create(req.body)) : denied(res));
   app.post("/api/office-repairs/:ticket/decision", (req, res) => owner(req) && sameOrigin(req)
     ? send(res, async () => ({ order: await (await inbox()).decide(String(req.params.ticket), req.body?.candidate, req.body?.value) })) : denied(res));
-  app.post("/api/office-repairs/:ticket/cancel", (req, res) => owner(req) && sameOrigin(req)
-    ? send(res, async () => (await inbox()).cancel(String(req.params.ticket))) : denied(res));
+  app.post("/api/office-repairs/:ticket/close", (req, res) => owner(req) && sameOrigin(req)
+    ? send(res, async () => (await inbox()).close(String(req.params.ticket))) : denied(res));
   // No browser session here: the signature of the linked computer is the only credential.
   app.post(REPAIR_LINK_PATH, (req, res) => send(res, async () => (await inbox()).link(req.rawBody as Buffer | undefined, req.get("x-ceo-link-signature"))));
 }

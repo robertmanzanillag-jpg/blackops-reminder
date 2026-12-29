@@ -18,11 +18,13 @@ const NEXT: Record<"none" | RepairStage, readonly RepairStage[]> = {
   failed: [],
   reverted: [],
 };
-const MAX_ORDERS = 200, MAX_EVENTS = 60, CLOCK_MS = 5 * 60_000;
+/** The last slots are kept for closing stages, so an order can always reach an end. */
+const MAX_ORDERS = 50, MAX_EVENTS = 60, WORK_EVENTS = 52, VIEW_EVENTS = 12, CLOCK_MS = 5 * 60_000;
 export const REPAIR_LINK_MAX_BYTES = 16_384;
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/).refine(value => !/^0+$/.test(value));
-const line = (max: number, min = 1) => z.string().trim().min(min).max(max);
+// NUL and cut emoji are valid JSON but PostgreSQL jsonb refuses them.
+const line = (max: number, min = 1) => z.string().trim().min(min).max(max).refine(value => !/[\u0000]|\p{Surrogate}/u.test(value));
 export const repairOrderInput = z.object({ requestId: z.string().uuid().regex(/^.{14}4/), problem: line(1500, 10), expected: line(600, 5) }).strict();
 /** What the owner authorizes: applying in a second private copy, never in production. */
 export const REPAIR_DECISION_PURPOSE = "apply_secondary_development" as const;
@@ -46,10 +48,12 @@ export type RepairOrder = {
   delivery: string; recipient: string; content: string; state: "queued" | "awaiting_ack" | "recorded";
   receipt?: string; recordedAt?: string; events: RepairEvent[];
   decision?: { candidate: string; value: "approved" | "rejected"; at: string };
-  /** Poll turn this order last used; the oldest turn goes first. */
-  askedAt?: number;
+  /** Closed by the owner: nothing more is sent or accepted for it. */
+  closedAt?: string;
 };
-type State = { version: 1; orders: RepairOrder[]; nonces: Array<{ value: string; at: number }>; polls?: number; lastSeenAt?: string };
+type State = { version: 1; orders: RepairOrder[] };
+/** Kept in its own small row: polls must not rewrite every order. */
+type LinkState = { version: 1; nonces: Array<{ value: string; at: number }>; turn: number; turns: Record<string, number>; lastSeenAt?: string };
 export type RepairStore = { read(owner: string): Promise<string | null>; transact(owner: string, update: (raw: string | null) => Promise<string>): Promise<string> };
 
 export class RepairInboxError extends Error { constructor(readonly code: string, readonly status: number) { super(code); } }
@@ -60,7 +64,8 @@ export const repairContent = (problem: string, expected: string) => sha(JSON.str
 
 /** The linked computer signs with its own Ed25519 key; the web only ever holds the public half. */
 export function repairLinkIdentity(publicKeyPem: string | undefined) {
-  if (!publicKeyPem?.trim()) return undefined;
+  // A private key pasted by mistake must not be accepted as if it were the public one.
+  if (!publicKeyPem?.trim() || /PRIVATE KEY/.test(publicKeyPem)) return undefined;
   try {
     const key = createPublicKey(publicKeyPem.replace(/\\n/g, "\n"));
     if (key.asymmetricKeyType !== "ed25519") return undefined;
@@ -73,9 +78,16 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
   const now = options.now || Date.now, random = options.random || (() => randomBytes(32).toString("hex"));
   const row = `office-repair-inbox:v1:${options.owner}`;
   const parse = (raw: string | null): State => {
-    if (raw === null) return { version: 1, orders: [], nonces: [] };
+    if (raw === null) return { version: 1, orders: [] };
     const state = JSON.parse(raw) as State;
-    if (state?.version !== 1 || !Array.isArray(state.orders) || !Array.isArray(state.nonces)) return fail("REPAIR_INBOX_STATE_INVALID", 503);
+    if (state?.version !== 1 || !Array.isArray(state.orders)) return fail("REPAIR_INBOX_STATE_INVALID", 503);
+    return state;
+  };
+  const linkRow = `office-repair-link:v1:${options.owner}`;
+  const parseLink = (raw: string | null): LinkState => {
+    if (raw === null) return { version: 1, nonces: [], turn: 0, turns: {} };
+    const state = JSON.parse(raw) as LinkState;
+    if (state?.version !== 1 || !Array.isArray(state.nonces) || !state.turns) return fail("REPAIR_INBOX_STATE_INVALID", 503);
     return state;
   };
   async function change<T>(update: (state: State) => T): Promise<T> {
@@ -85,23 +97,26 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
   }
   const byDelivery = (state: State, delivery: string) => state.orders.find(order => order.delivery === delivery) || fail("REPAIR_DELIVERY_UNKNOWN", 404);
   const stageOf = (order: RepairOrder) => order.events.at(-1)?.stage;
-  const closed = (order: RepairOrder) => ["applied", "failed", "reverted"].includes(stageOf(order) || "");
+  const closed = (order: RepairOrder) => !!order.closedAt || ["applied", "failed", "reverted"].includes(stageOf(order) || "");
 
-  function answer(state: State, input: z.output<typeof message>, recipient: string) {
-    if (input.type === "poll") {
-      // Orders take turns, so one that is stuck waiting for its proof never blocks the others.
-      const waiting = state.orders.filter(order => order.recipient === recipient && (order.state !== "recorded" || (order.decision && stageOf(order) === "awaiting_approval")));
-      const next = waiting.sort((a, b) => (a.askedAt || 0) - (b.askedAt || 0))[0];
-      if (!next) return { type: "empty" as const };
-      state.polls = (state.polls || 0) + 1; next.askedAt = state.polls;
-      const { delivery, content } = next;
-      if (next.state === "recorded") return { type: "decision" as const, delivery, candidate: next.decision!.candidate, value: next.decision!.value, at: next.decision!.at, purpose: REPAIR_DECISION_PURPOSE };
-      // Once observed, only the check is repeated. The order itself is never offered again.
-      if (next.state === "awaiting_ack") return { type: "check" as const, challenge: { delivery, recipient, content } };
-      return { type: "offer" as const, payload: { delivery, recipient, content, problem: next.problem, expected: next.expected } };
-    }
+  /** Orders take turns, so one that is stuck waiting for its proof never blocks the others. */
+  function nextFor(orders: RepairOrder[], link: LinkState, recipient: string) {
+    const waiting = orders.filter(order => order.recipient === recipient && !order.closedAt && (order.state !== "recorded" || (order.decision && stageOf(order) === "awaiting_approval")));
+    link.turns = Object.fromEntries(waiting.flatMap(order => link.turns[order.delivery] ? [[order.delivery, link.turns[order.delivery]]] : []));
+    const next = waiting.sort((a, b) => (link.turns[a.delivery] || 0) - (link.turns[b.delivery] || 0))[0];
+    if (!next) return { type: "empty" as const };
+    link.turns[next.delivery] = ++link.turn;
+    const { delivery, content } = next;
+    if (next.state === "recorded") return { type: "decision" as const, delivery, candidate: next.decision!.candidate, value: next.decision!.value, at: next.decision!.at, purpose: REPAIR_DECISION_PURPOSE };
+    // Once observed, only the check is repeated. The order itself is never offered again.
+    if (next.state === "awaiting_ack") return { type: "check" as const, challenge: { delivery, recipient, content } };
+    return { type: "offer" as const, payload: { delivery, recipient, content, problem: next.problem, expected: next.expected } };
+  }
+
+  function answer(state: State, input: Exclude<z.output<typeof message>, { type: "poll" }>, recipient: string) {
     const order = byDelivery(state, input.delivery);
     if (order.recipient !== recipient) return fail("REPAIR_DELIVERY_UNKNOWN", 404);
+    if (order.closedAt) return fail("REPAIR_ORDER_CLOSED", 410);
     if (input.type === "observed") {
       if (order.state === "recorded") return { type: "recorded" as const, delivery: order.delivery, receipt: order.receipt! };
       order.state = "awaiting_ack";
@@ -125,6 +140,9 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
     if (next.seq !== order.events.length + 1) return fail("REPAIR_EVENT_OUT_OF_ORDER");
     const current = stageOf(order);
     if (!NEXT[current || "none"].includes(next.stage)) return fail("REPAIR_STAGE_INVALID");
+    if (next.seq > WORK_EVENTS && ["diagnosing", "repairing", "testing", "reviewing"].includes(next.stage)) return fail("REPAIR_EVENTS_EXHAUSTED");
+    // Room must remain for "applied" and "reverted".
+    if (next.stage === "awaiting_approval" && next.seq > MAX_EVENTS - 2) return fail("REPAIR_EVENTS_EXHAUSTED");
     if (next.stage === "awaiting_approval" && (!next.candidate || !next.tests || next.tests.failed > 0 || next.tests.passed < 1 || !next.evidence.length)) return fail("REPAIR_EVIDENCE_REQUIRED", 422);
     // Applying requires the owner's decision for exactly this candidate.
     if (next.stage === "applied" && (order.decision?.value !== "approved" || next.candidate !== order.decision.candidate)) return fail("REPAIR_APPROVAL_REQUIRED", 403);
@@ -156,26 +174,28 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
       if (value !== "approved" && value !== "rejected") return fail("REPAIR_DECISION_INVALID", 400);
       return change(state => {
         const order = state.orders.find(item => item.ticket === ticket) || fail("REPAIR_ORDER_UNKNOWN", 404);
+        if (order.closedAt) return fail("REPAIR_ORDER_CLOSED", 410);
         const latest = order.events.at(-1);
         // The owner decides on the exact candidate shown on screen, never on a later one.
         if (latest?.stage !== "awaiting_approval" || latest.candidate !== candidate) return fail("REPAIR_CANDIDATE_CHANGED");
-        if (order.decision) return order.decision.value === value ? order : fail("REPAIR_ALREADY_DECIDED");
+        // Approving again renews the date: the computer only accepts a recent approval.
+        if (order.decision && order.decision.value !== value) return fail("REPAIR_ALREADY_DECIDED");
         order.decision = { candidate: latest.candidate!, value, at: new Date(now()).toISOString() };
         return order;
       });
     },
-    /** Only while no computer has seen it: afterwards the local copy may already be working. */
-    async cancel(ticket: string) {
+    /** Stops tracking an order at any point, also when its computer or key no longer exists. */
+    async close(ticket: string) {
       return change(state => {
-        const index = state.orders.findIndex(item => item.ticket === ticket);
-        if (index < 0) return fail("REPAIR_ORDER_UNKNOWN", 404);
-        if (state.orders[index].state !== "queued" || state.orders[index].askedAt) return fail("REPAIR_ALREADY_SENT");
-        return { cancelled: state.orders.splice(index, 1)[0].ticket };
+        const order = state.orders.find(item => item.ticket === ticket) || fail("REPAIR_ORDER_UNKNOWN", 404);
+        if (!closed(order)) order.closedAt = new Date(now()).toISOString();
+        return order;
       });
     },
     async view() {
-      const state = parse(await options.store.read(row));
-      return { configured: !!options.identity, lastSeenAt: state.lastSeenAt || null, orders: [...state.orders].reverse() };
+      const [state, link] = [parse(await options.store.read(row)), parseLink(await options.store.read(linkRow))];
+      const orders = [...state.orders].reverse().map(order => ({ ...order, events: order.events.slice(-VIEW_EVENTS), linked: order.recipient === options.identity?.recipient }));
+      return { configured: !!options.identity, lastSeenAt: link.lastSeenAt || null, orders };
     },
     async link(rawBody: Buffer | undefined, signature: string | undefined) {
       if (!options.identity) return fail("REPAIR_LINK_NOT_CONFIGURED", 503);
@@ -186,16 +206,20 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
       const parsed = envelope.safeParse(json);
       if (!parsed.success) return fail("REPAIR_LINK_INVALID", 400);
       const { at, nonce, message: input } = parsed.data, recipient = options.identity.recipient;
-      return change(state => {
-        const time = now();
-        if (Math.abs(time - Date.parse(at)) > CLOCK_MS) return fail("REPAIR_LINK_EXPIRED", 401);
-        state.nonces = state.nonces.filter(item => time - item.at <= 2 * CLOCK_MS);
-        if (state.nonces.some(item => item.value === nonce)) return fail("REPAIR_LINK_REPLAYED", 401);
-        const reply = answer(state, input, recipient);
-        state.nonces.push({ value: nonce, at: time });
-        state.lastSeenAt = new Date(time).toISOString();
-        return reply;
+      const time = now();
+      if (Math.abs(time - Date.parse(at)) > CLOCK_MS) return fail("REPAIR_LINK_EXPIRED", 401);
+      const orders = input.type === "poll" ? parse(await options.store.read(row)).orders : [];
+      let reply: ReturnType<typeof nextFor> | undefined;
+      await options.store.transact(linkRow, async raw => {
+        const link = parseLink(raw);
+        link.nonces = link.nonces.filter(item => time - item.at <= 2 * CLOCK_MS);
+        if (link.nonces.some(item => item.value === nonce)) return fail("REPAIR_LINK_REPLAYED", 401);
+        link.nonces.push({ value: nonce, at: time });
+        link.lastSeenAt = new Date(time).toISOString();
+        if (input.type === "poll") reply = nextFor(orders, link, recipient);
+        return JSON.stringify(link);
       });
+      return input.type === "poll" ? reply! : change(state => answer(state, input, recipient));
     },
   };
 }

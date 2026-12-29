@@ -4,12 +4,20 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { BLACKROOM_MODAL_OVERLAY_CLASS } from "@shared/blackroom-office";
-import type { RepairOrder, RepairStage } from "../../../server/repair-inbox";
+import type { RepairOrder as StoredOrder, RepairStage } from "../../../server/repair-inbox";
 
+type RepairOrder = StoredOrder & { linked: boolean };
 const KEY = ["/api/office-repairs"];
 const STAGES: Record<RepairStage, string> = { diagnosing: "Buscando la causa", repairing: "Reparando en una copia", testing: "Probando", reviewing: "En revisión", awaiting_approval: "Lista para tu aprobación", applied: "Aplicada en la copia privada", failed: "No se pudo reparar", reverted: "Revertida" };
 const RECEPTION = { queued: "En espera de la Mac", awaiting_ack: "Confirmando que llegó", recorded: "Recibida por la Mac" } as const;
 const when = (iso: string) => new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
+const FINAL: RepairStage[] = ["applied", "failed", "reverted"];
+function title(order: RepairOrder) {
+  const latest = order.events.at(-1);
+  if (order.closedAt) return "Cerrada por ti";
+  if (latest?.stage === "awaiting_approval" && order.decision) return order.decision.value === "approved" ? "Aprobada" : "Rechazada";
+  return latest ? STAGES[latest.stage] : RECEPTION[order.state];
+}
 type View = { configured: boolean; lastSeenAt: string | null; orders: RepairOrder[] };
 
 export function OfficeRepairsPanel() {
@@ -30,7 +38,7 @@ export function OfficeRepairsPanel() {
     mutationFn: async (input: { ticket: string; candidate: string; value: "approved" | "rejected" }) => { await apiRequest("POST", `/api/office-repairs/${input.ticket}/decision`, { candidate: input.candidate, value: input.value }); },
     onSettled: () => void refresh(),
   });
-  const cancel = useMutation({ mutationFn: async (ticket: string) => { await apiRequest("POST", `/api/office-repairs/${ticket}/cancel`, {}); }, onSettled: () => void refresh() });
+  const close = useMutation({ mutationFn: async (ticket: string) => { await apiRequest("POST", `/api/office-repairs/${ticket}/close`, {}); }, onSettled: () => void refresh() });
   const data = view.data, online = !!data?.lastSeenAt && Date.now() - Date.parse(data.lastSeenAt) < 90_000;
   return (
     <>
@@ -46,24 +54,27 @@ export function OfficeRepairsPanel() {
             <label className="block text-sm">Qué falla<textarea className="mt-1 w-full rounded border border-white/20 bg-slate-900 p-2" rows={3} minLength={10} maxLength={1500} required value={problem} onChange={e => setProblem(e.target.value)} data-testid="office-repairs-problem" /></label>
             <label className="block text-sm">Cómo debería funcionar<textarea className="mt-1 w-full rounded border border-white/20 bg-slate-900 p-2" rows={2} minLength={5} maxLength={600} required value={expected} onChange={e => setExpected(e.target.value)} data-testid="office-repairs-expected" /></label>
             <Button type="submit" disabled={create.isPending || !data?.configured || problem.trim().length < 10 || expected.trim().length < 5} data-testid="office-repairs-send">{create.isPending ? "Enviando…" : "Enviar reparación"}</Button>
-            {create.isError && <p role="alert" className="text-sm text-red-300">No se confirmó el envío. Puedes reintentar: no se duplicará.</p>}
+            {create.isError && <p role="alert" className="text-sm text-red-300">{String(create.error?.message).includes("REPAIR_INBOX_FULL") ? "Hay demasiadas órdenes abiertas. Cierra alguna primero." : "No se confirmó el envío. Puedes reintentar: no se duplicará."}</p>}
           </form>
           {decide.isError && <p role="alert" className="text-sm text-red-300">No se registró tu decisión. Revisa el estado más reciente.</p>}
-          <ul className="space-y-3">
+          <ul className="min-w-0 space-y-3">
             {data?.orders.map(order => {
               const latest = order.events.at(-1);
-              return <li key={order.ticket} className="rounded border border-white/15 p-3 text-sm" data-testid={`office-repair-${order.ticket}`}>
-                <p className="font-semibold">{latest ? STAGES[latest.stage] : RECEPTION[order.state]}</p>
-                <p className="whitespace-pre-wrap break-words">{order.problem}</p>
+              return <li key={order.ticket} className="min-w-0 rounded border border-white/15 p-3 text-sm [overflow-wrap:anywhere]" data-testid={`office-repair-${order.ticket}`}>
+                <p className="font-semibold">{title(order)}</p>
+                <p className="whitespace-pre-wrap">{order.problem}</p>
                 <p className="text-xs text-slate-400">{order.ticket} · {when(order.created)}</p>
                 {order.events.length > 0 && <ol className="mt-2 space-y-1 text-slate-300">{order.events.map(item => <li key={item.seq}>{when(item.at)} · {STAGES[item.stage]}: {item.summary}{item.tests && ` (${item.tests.passed} pruebas bien, ${item.tests.failed} mal)`}</li>)}</ol>}
-                {order.state === "queued" && !order.askedAt && <Button size="sm" variant="outline" className="mt-2" disabled={cancel.isPending} onClick={() => cancel.mutate(order.ticket)} data-testid="office-repair-cancel">Cancelar</Button>}
-                {latest?.stage === "awaiting_approval" && latest.candidate && (order.decision
-                  ? <p className="mt-2">{order.decision.value === "approved" ? "Aprobada. Esperando a que la Mac la aplique en la copia privada." : "Rechazada."}</p>
+                {latest?.candidate && <p className="mt-2 text-xs text-slate-400">Cambio {latest.candidate.slice(0, 12)}{latest.evidence.length > 0 && ` · Evidencias: ${latest.evidence.map(item => item.label).join(", ")}`}</p>}
+                {!order.linked && !order.closedAt && <p className="mt-2 text-amber-200">Se envió a otra vinculación de la Mac. Ciérrala y créala de nuevo.</p>}
+                {!order.closedAt && latest?.stage === "awaiting_approval" && latest.candidate && (order.decision
+                  ? <div className="mt-2 space-y-2"><p>{order.decision.value === "approved" ? `Aprobada el ${when(order.decision.at)}. Esperando a que la Mac la aplique en la copia privada.` : "Rechazada."}</p>
+                    {order.decision.value === "approved" && <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ ticket: order.ticket, candidate: latest.candidate!, value: "approved" })} data-testid="office-repair-renew">Renovar aprobación</Button>}</div>
                   : <div className="mt-2 flex gap-2">
                     <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ ticket: order.ticket, candidate: latest.candidate!, value: "approved" })} data-testid="office-repair-approve">Aprobar en copia privada</Button>
                     <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ ticket: order.ticket, candidate: latest.candidate!, value: "rejected" })} data-testid="office-repair-reject">Rechazar</Button>
                   </div>)}
+                {!order.closedAt && !(latest && FINAL.includes(latest.stage)) && <Button size="sm" variant="ghost" className="mt-2" disabled={close.isPending} onClick={() => { if (window.confirm("¿Cerrar esta orden? La Oficina dejará de seguirla.")) close.mutate(order.ticket); }} data-testid="office-repair-close">Cerrar orden</Button>}
               </li>;
             })}
           </ul>
