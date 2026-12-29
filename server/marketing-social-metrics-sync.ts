@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { createHash } from "node:crypto";
 import { resolveSocialAnalyticsProvider, type PostAnalytics, type SocialAnalyticsProvider } from "./social-analytics/provider";
 
@@ -40,7 +41,8 @@ export function getMarketingSocialSyncConfig(env: NodeJS.ProcessEnv = process.en
   const ids = (real(configured) ? configured.split(",") : DEFAULT_BLOG_IDS)
     .map((id) => id.trim()).filter((id) => /^\d{1,20}$/.test(id));
   return {
-    enabled: env.MARKETING_SOCIAL_METRICS_SYNC_ENABLED !== "false",
+    enabled: !(METRICOOL_DISABLED && (env.SOCIAL_ANALYTICS_PROVIDER || "metricool").trim().toLowerCase() === "metricool")
+      && env.MARKETING_SOCIAL_METRICS_SYNC_ENABLED !== "false",
     learningEnabled: env.MARKETING_LEARNING_DAILY_ENABLED !== "false",
     hour: int(env.MARKETING_SOCIAL_METRICS_SYNC_HOUR, 7, 0, 23),
     minute: int(env.MARKETING_SOCIAL_METRICS_SYNC_MINUTE, 10, 0, 59),
@@ -140,7 +142,7 @@ export function createMarketingSocialScheduler(deps: MarketingSocialSchedulerDep
   let lastDate: string | null = null, running = false, started = false, last: MarketingSocialSyncResult | null = null;
   const tick = async () => {
     const clock = zonedDateKey(now());
-    if (running || lastDate === clock.dateKey) return false;
+    if (!config.enabled || running || lastDate === clock.dateKey) return false;
     if (clock.hour < config.hour || (clock.hour === config.hour && clock.minute < config.minute)) return false;
     lastDate = clock.dateKey; running = true;
     try { last = await run(); log(`[Marketing social] ${last.status}: ${last.recorded} snapshot(s)`); }

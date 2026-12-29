@@ -5,6 +5,7 @@ import { recordAcademyAssessment, type AcademyJob, type AcademyAssessment, type 
 import { REVIEW_BENCHMARK_TASKS, OFFICE_REVIEW_BENCHMARK_PROFILE_ID, OFFICE_REVIEW_BENCHMARK_PROFILE_VERSION, buildReviewBenchmarkPrompt, gradeReviewBenchmark } from "./office-review-benchmarks";
 
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+const isMeteredProvider = (provider?: string) => provider === "openai" || provider === "anthropic";
 export const academyCurriculumVersion = (modules: CurriculumModule[]) => JSON.stringify(modules.map(m => [m.id, m.title, m.summary]));
 
 /** A real, read-only paired review. The scheduler persists reservation before calling this.
@@ -33,7 +34,9 @@ export function createAcademyReviewRunner(options: { run?: (prompt: string, exec
     const metadata = (result: OfficeClaudeResult) => result as OfficeClaudeResult & { provider?: string; model?: string; usage?: { totalTokens: number } };
     const usage = (result: OfficeClaudeResult) => metadata(result).usage;
     const api = !!usage(incumbent) || !!usage(candidate) || !!metadata(incumbent).provider || !!metadata(candidate).provider;
-    if (api && ([incumbent, candidate].some(result => metadata(result).provider !== "openai" || !metadata(result).model?.trim() ||
+    const provider = metadata(incumbent).provider;
+    if (api && (!isMeteredProvider(provider) || provider !== metadata(candidate).provider ||
+        [incumbent, candidate].some(result => !metadata(result).model?.trim() ||
         !usage(result) || !Number.isSafeInteger(usage(result)!.totalTokens) || usage(result)!.totalTokens < 0) || metadata(incumbent).model !== metadata(candidate).model)) throw new Error("ACADEMY_INCOMPARABLE_COST_BASIS");
     const cost = usage(candidate)?.totalTokens ?? 0;
     const incumbentCost = usage(incumbent)?.totalTokens ?? 0;
@@ -44,7 +47,7 @@ export function createAcademyReviewRunner(options: { run?: (prompt: string, exec
       profileId: OFFICE_REVIEW_BENCHMARK_PROFILE_ID, profileVersion: OFFICE_REVIEW_BENCHMARK_PROFILE_VERSION,
       incumbentPolicyVersion: job.incumbentPolicyVersion, candidatePolicyVersion: job.candidatePolicyVersion,
       candidateMeasuredCost: cost, incumbentMeasuredCost: incumbentCost, candidateDurationMs: durationMs,
-      incumbentDurationMs, costBasis, provider: api ? "openai" : "claude_subscription",
+      incumbentDurationMs, costBasis, provider: api ? provider : "claude_subscription",
       incumbentModel: metadata(incumbent).model, candidateModel: metadata(candidate).model };
     return {
       scope: "benchmark" as const, profileId: OFFICE_REVIEW_BENCHMARK_PROFILE_ID, profileVersion: OFFICE_REVIEW_BENCHMARK_PROFILE_VERSION, runId: job.id, benchmarkId: fixture.id, curriculumVersion: job.curriculumVersion,
@@ -58,7 +61,7 @@ export function createAcademyReviewRunner(options: { run?: (prompt: string, exec
   };
 }
 
-export function reserveAcademyReview(state: CompanyState, modules: CurriculumModule[], now: number, id: string = randomUUID()): { state: CompanyState; job?: AcademyJob } {
+export function reserveAcademyReview(state: CompanyState, modules: CurriculumModule[], now: number, id: string = randomUUID(), settledFailures: ReadonlySet<string> = new Set()): { state: CompanyState; job?: AcademyJob } {
   const jobs = (state.academyJobs || []).map(j => j.status === "running" && Date.parse(j.expiresAt) <= now ? { ...j, status: "unknown" as const, reason: "Execution lease expired; no automatic retry." } : j);
   let next = { ...state, academyJobs: jobs };
   if (!id.trim() || jobs.some(j => j.id === id)) return { state: next };
@@ -74,8 +77,8 @@ export function reserveAcademyReview(state: CompanyState, modules: CurriculumMod
     const version = academyCurriculumVersion(course);
     const career = state.careers[trainee.forAgentId];
     if (!career || (trainee.generation !== undefined && career.generation !== trainee.generation) || course.some(m => !trainee.modulesDone.includes(m.id))) continue;
-    if (jobs.some(j => j.traineeId === trainee.id && ["unknown", "blocked"].includes(j.status))) continue;
-    const fixture = REVIEW_BENCHMARK_TASKS.find(f => !jobs.some(j => j.traineeId === trainee.id && j.curriculumVersion === version && j.benchmarkId === f.id));
+    if (jobs.some(j => j.traineeId === trainee.id && (j.status === "unknown" || (j.status === "blocked" && !settledFailures.has(j.id))))) continue;
+    const fixture = REVIEW_BENCHMARK_TASKS.find(f => !jobs.some(j => j.traineeId === trainee.id && (j.curriculumVersion === version || settledFailures.has(j.id)) && j.benchmarkId === f.id));
     if (!fixture) continue;
     const job: AcademyJob = { id, traineeId: trainee.id, generation: career.generation, curriculumVersion: version, benchmarkId: fixture.id,
       startedAt: new Date(now).toISOString(), expiresAt: new Date(now + 5 * 60000).toISOString(), status: "running" };
@@ -103,7 +106,7 @@ export function commitAcademyReview(state: CompanyState, job: AcademyJob, result
       digest(JSON.stringify(artifacts)) === result.artifactId && result.runId === job.id && result.benchmarkId === job.benchmarkId && result.curriculumVersion === job.curriculumVersion &&
       artifacts.candidateMeasuredCost === result.cost && artifacts.incumbentMeasuredCost === result.incumbentCost &&
       artifacts.candidateDurationMs === result.durationMs && artifacts.incumbentDurationMs === result.incumbentDurationMs && artifacts.costBasis === result.costBasis &&
-      (result.costBasis === "measured_tokens_not_usd" ? artifacts.provider === "openai" && Boolean(artifacts.candidateModel?.trim()) && artifacts.candidateModel === artifacts.incumbentModel :
+      (result.costBasis === "measured_tokens_not_usd" ? isMeteredProvider(artifacts.provider) && Boolean(artifacts.candidateModel?.trim()) && artifacts.candidateModel === artifacts.incumbentModel :
         result.costBasis === "subscription_no_incremental_api_charge" && artifacts.provider === "claude_subscription" && result.cost === 0 && result.incumbentCost === 0)) {
     const candidateGrade = gradeReviewBenchmark(artifacts.candidateText, task);
     const incumbentGrade = gradeReviewBenchmark(artifacts.incumbentText, task);

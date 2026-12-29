@@ -105,6 +105,15 @@ export async function readAnthropicFactoryReservation(store: Pick<DurableStore, 
   return state.reservations.find(row => row.key === key) ?? null;
 }
 
+/** Historical office receipts stay on the permanent office ledger across monthly caps. */
+export async function readAnthropicOfficeReservations(store: Pick<DurableStore, "read">) {
+  const raw = await store.read(OFFICE_LEDGER_OWNER);
+  if (raw === null) return [];
+  const state: SharedCreditState = JSON.parse(raw);
+  checkGrant(state, OFFICE_GRANT_BASE);
+  return state.reservations;
+}
+
 /** Factory code stages use the policy's "code" tier (shared/ai-model-policy.ts); a model without
  * a factory price row falls back to ANTHROPIC_FACTORY_MODEL. */
 export const anthropicFactoryPricing = (env: NodeJS.ProcessEnv = {}) => {

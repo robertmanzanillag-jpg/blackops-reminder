@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { runClippersDailyLearning } from '../script/clippers-daily-learning.mjs';
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
+import { runClippersDailyLearning, validateApprovedClippersAsset } from '../script/clippers-daily-learning.mjs';
 import { confirmedRenderReceipt, renderClippersPortfolio } from '../script/clippers-portfolio-render.mjs';
 import { DESTINATIONS, destinationKey } from '../script/clippers-portfolio-metricool.mjs';
 
@@ -18,6 +19,10 @@ const key = destinationKey(target);
 const scoped = key.replaceAll(':', '__');
 const hasLocalRenderTools = ['ffmpeg', 'ffprobe'].every(cmd => spawnSync(cmd, ['-version']).status === 0);
 const hasMagick = spawnSync('magick', ['-version']).status === 0;
+
+test('portfolio publishing remains disabled independently of local render tools', () => {
+  assert.equal(METRICOOL_DISABLED, true);
+});
 
 test('local portfolio renderer applies reviewed parameters, binds actual bytes and rejects invalid moves', {
   skip: hasLocalRenderTools ? false : 'local ffmpeg and ffprobe required',
@@ -124,23 +129,30 @@ test('local portfolio renderer applies reviewed parameters, binds actual bytes a
   const scopedMediaLedger = 'reports/clippers-daily-learning/portfolio-media-receipts.json';
   await write(scopedMediaLedger, [{ ...publicReceipt, brandId: DESTINATIONS[1].brandId, account: DESTINATIONS[1].account }]);
   await write('reports/metricool-public-media-receipts.json', [publicReceipt]);
-  const mismatch = await runClippersDailyLearning({ workspaceRoot: root, now, env: { CLIPPERS_RUNTIME: 'cloud' }, adapter: {
-    preflight() { throw new Error('cross-account upload receipt must never reach the provider'); },
-  } });
+  const calls = [];
+  const deny = method => () => { calls.push(method); throw new Error('unexpected provider call: ' + method); };
+  const adapter = {
+    preflight: deny('preflight'),
+    crossAccountPreflight: deny('crossAccountPreflight'),
+    schedule: deny('schedule'),
+  };
+  const mismatch = await runClippersDailyLearning({ workspaceRoot: root, now, env: { CLIPPERS_RUNTIME: 'cloud' }, adapter });
+  assert.deepEqual(calls, []);
+  assert.equal(mismatch.scheduled, 0);
   assert.equal(mismatch.destinations[0].eligible, 0, 'a render is not approved by a different destination or legacy upload receipt');
   await write('reports/clippers-daily-learning/state.json', { schemaVersion: 1, day: null,
     deliveries: [], observations: [], history: [], versions: {} });
   await write(scopedMediaLedger, [publicReceipt]);
-  const report = await runClippersDailyLearning({ workspaceRoot: root, now, env: { CLIPPERS_RUNTIME: 'cloud' }, adapter: {
-    preflight: async () => {},
-    crossAccountPreflight: async () => ({ checkedDays: [] }),
-    schedule: async (_destination, verified) => {
-      assert.equal(verified.renderProof.manifestSha, candidate.manifestSha);
-      assert.equal(verified.mediaSha256, candidate.outputSha256);
-      return 'fixture-remote-schedule';
-    },
-  } });
-  assert.equal(report.scheduled, 1);
+  const report = await runClippersDailyLearning({ workspaceRoot: root, now, env: { CLIPPERS_RUNTIME: 'cloud' }, adapter });
+  assert.equal(report.destinations[0].eligible, 1);
+  assert.deepEqual(calls, []);
+  assert.equal(report.scheduled, 0);
+  assert.ok(report.destinations[0].blockers.includes('publisher_unavailable_or_disabled'));
+  const state = JSON.parse(await readFile(path.join(root, 'reports/clippers-daily-learning/state.json'), 'utf8'));
+  assert.deepEqual(state.deliveries, []);
+  const verified = await validateApprovedClippersAsset({ ...publishable, evidenceSha256 }, root, now, [publicReceipt], state);
+  assert.equal(verified.renderProof.manifestSha, candidate.manifestSha);
+  assert.equal(verified.mediaSha256, candidate.outputSha256);
   await write(policyDir + '/candidate.json', manifest('candidate', { crop: 'right', hook: 1 }));
   await assert.rejects(run('candidate'), /must_change_one_variable/);
 

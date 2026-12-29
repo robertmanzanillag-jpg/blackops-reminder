@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCouncilStore, type CouncilPool } from "../server/agent-council-store";
+import { createCouncilStore, councilOwnerKey, type CouncilPool } from "../server/agent-council-store";
 
 function harness() {
   const rows = new Map<string, unknown>();
@@ -113,4 +113,24 @@ test("every council transaction caps idle-in-transaction so a stalled holder can
   await createCouncilStore(pool).transact("owner-1", async () => "{}");
   const idx = calls.findIndex(sql => /SET LOCAL idle_in_transaction_session_timeout = '30000ms'/.test(sql));
   assert.ok(idx > calls.indexOf("BEGIN") && idx < calls.findIndex(sql => sql.includes("pg_advisory")), calls.join(" | "));
+});
+
+test("factory reads only company orders and distinguishes missing state from invalid orders", async () => {
+ let released=0;
+ const orders=[{id:"order-1"}];
+ const rows: Record<string,unknown>[][]=[[{orders}],[],[{orders:null}]];
+ const store=createCouncilStore({async connect(){return {
+  async query(sql,values){
+   assert.equal(sql,"SELECT state #> '{company,orders}' AS orders FROM agent_council_state WHERE owner_key = $1");
+   assert.deepEqual(values,[councilOwnerKey("owner")]);
+   if(!rows.length)throw Error("unavailable");
+   return {rows:rows.shift()!};
+  },
+  release(){released++;}
+ };}});
+ assert.deepEqual(await store.readCompanyOrders("owner"),{orders});
+ assert.equal(await store.readCompanyOrders("owner"),null);
+ assert.deepEqual(await store.readCompanyOrders("owner"),{orders:null});
+ await assert.rejects(store.readCompanyOrders("owner"),/unavailable/);
+ assert.equal(released,4);
 });

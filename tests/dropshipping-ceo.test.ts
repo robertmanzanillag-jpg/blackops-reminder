@@ -687,7 +687,7 @@ test("execution setup becomes ready for dry run when external readiness markers 
   assert.equal(result.executionSetup.launchSequence.every((step) => step.blockedUntil.length === 0), true);
 });
 
-test("execution setup accepts Metricool as social publisher readiness", () => {
+test("legacy credentials alone leave execution setup in manual mode", () => {
   process.env.METRICOOL_USER_TOKEN = "metricool_token";
   process.env.METRICOOL_USER_ID = "12345";
   process.env.METRICOOL_MCP_URL = "https://ai.metricool.com/mcp";
@@ -695,20 +695,22 @@ test("execution setup accepts Metricool as social publisher readiness", () => {
   const result = getDropshippingExecutionSetup();
   const social = result.executionSetup.connectors.find((connector) => connector.id === "social_publisher");
 
-  assert.equal(social?.status, "ready");
-  assert.equal(social?.mode, "metricool_mcp");
-  assert.equal(social?.missingEnv.length, 0);
+  assert.equal(social?.status, "needs_setup");
+  assert.equal(social?.mode, "manual");
+  assert.deepEqual(social?.missingEnv, ["DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL"]);
+  assert.doesNotMatch(JSON.stringify(social), /metricool/i);
 });
 
-test("snapshot readiness card accepts Metricool social publisher", () => {
+test("legacy credentials alone leave the social readiness card unconfigured", () => {
   process.env.METRICOOL_USER_TOKEN = "metricool_token";
   process.env.METRICOOL_USER_ID = "12345";
 
   const snapshot = getDropshippingCeoSnapshot();
   const socialReadiness = snapshot.readiness.find((item) => item.id === "social_publisher");
 
-  assert.equal(socialReadiness?.status, "ready");
-  assert.match(socialReadiness?.detail || "", /Metricool MCP listo/);
+  assert.equal(socialReadiness?.status, "needs_setup");
+  assert.match(socialReadiness?.detail || "", /manual/);
+  assert.doesNotMatch(socialReadiness?.detail || "", /metricool/i);
 });
 
 test("execution setup derives dropshipping policy URLs from public app URL", () => {
@@ -1380,6 +1382,40 @@ test("social post batch creates approval-required drafts from a campaign", () =>
   assert.equal(result.snapshot.metrics.socialPosts, 4);
   assert.equal(result.snapshot.metrics.approvalQueue >= 4, true);
 });
+
+for (const [label, destination, allowed] of [
+  ["legacy credentials only", "", false],
+  ["blocked social destination", "https://AI.METRICOOL.COM./mcp", false],
+  ["malformed webhook", "not-a-url", false],
+  ["direct social webhook", "https://publisher.example/webhook", true],
+] as const) {
+  test(`approved post with ${label} matches readiness and uses only an eligible webhook`, async () => {
+    process.env.METRICOOL_USER_TOKEN = "synthetic-only";
+    process.env.METRICOOL_USER_ID = "12345";
+    if (destination) process.env.DROPSHIPPING_SOCIAL_PUBLISH_WEBHOOK_URL = destination;
+    const { campaign } = createProductAndCampaign();
+    const post = createDropshippingSocialPostBatch({
+      campaignId: campaign.id, platforms: ["tiktok"], postsPerPlatform: 1, approvalToPublish: true,
+    }).posts[0];
+    const calls: Array<[string, string | undefined, RequestRedirect | undefined]> = [];
+    const result = await publishDropshippingSocialPost({
+      postId: post.id, approvalToPublish: true, dryRun: false,
+    }, async (url, init) => {
+      calls.push([String(url), init?.method, init?.redirect]);
+      return new Response("{}", { status: 200 });
+    });
+
+    assert.deepEqual(calls, allowed ? [[destination, "POST", "error"]] : []);
+    assert.equal(result.published, allowed);
+    assert.equal(result.guardrail.status, allowed ? "ready" : "blocked");
+    assert.equal(result.post?.publishResult.mode, allowed ? "webhook" : "none");
+    const social = getDropshippingExecutionSetup().executionSetup.connectors.find(item => item.id === "social_publisher");
+    assert.equal(social?.mode, allowed ? "webhook" : "manual");
+    assert.equal(social?.status, allowed ? "ready" : "needs_setup");
+    const card = getDropshippingCeoSnapshot().readiness.find(item => item.id === "social_publisher");
+    assert.equal(card?.status, social?.status);
+  });
+}
 
 test("social publish without approval is blocked and never calls webhook", async () => {
   const { campaign } = createProductAndCampaign();

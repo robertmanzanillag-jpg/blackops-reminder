@@ -1,5 +1,6 @@
 import { CompanyOffice } from "@/components/company-office/company-office";
 import { SoftwareFactoryPanel } from "@/components/software-factory-panel";
+import { OfficeRepairsPanel } from "@/components/office-repairs-panel";
 import { KongInvitationsPanel } from "@/components/kong-invitations-panel";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1431,6 +1432,7 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
               {workspace.isOwner && <Link href="/agents-office/panel" className="rounded-xl bg-cyan-100 px-3 py-2 text-xs font-bold text-slate-950 shadow-xl shadow-black/30 hover:bg-white" data-testid="office-open-central-panel">
                 Panel completo
               </Link>}
+              {workspace.isOwner && <OfficeRepairsPanel />}
               {workspace.isOwner && <AgentVitalityButton />}
               {workspace.isOwner && <div data-testid="office-kong-repairs-slot">
                 <KongRepairDialog />

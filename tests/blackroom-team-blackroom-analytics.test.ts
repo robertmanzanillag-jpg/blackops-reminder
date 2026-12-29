@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
@@ -166,7 +167,7 @@ test("token set but no per-post data: run fails honestly and status is blocked, 
   await withDir(async (dataDir) => {
     const agent = createBlackRoomAnalyticsAgent({ readSourceState: async () => ({ analyticsImports: {}, commands: [] }) });
     const ctx = createBlackRoomTeamContext("blackroom-analytics", { env: { METRICOOL_USER_TOKEN: "tok" }, now: () => NOW, fetch: failingFetch, dataDir });
-    assert.equal((await agent.getStatus(ctx)).state, "available");
+    assert.equal((await agent.getStatus(ctx)).state, METRICOOL_DISABLED ? "blocked" : "available");
     const result = await agent.run(ctx, {});
     assert.equal(result.ok, false);
     const status = await agent.getStatus(ctx);
@@ -185,7 +186,7 @@ test("invalid window is refused without touching state", async () => {
   });
 });
 
-test("refresh needs the token; with it, the collector only gets a read-only Metricool fetch", async () => {
+test(METRICOOL_DISABLED ? "refresh preserves local reports without invoking the collector" : "refresh needs the token; with it, the collector only gets a read-only Metricool fetch", async () => {
   await withDir(async (dataDir) => {
     let collectorCalls = 0;
     const agent = createBlackRoomAnalyticsAgent({
@@ -200,24 +201,34 @@ test("refresh needs the token; with it, the collector only gets a read-only Metr
     const noToken = createBlackRoomTeamContext("blackroom-analytics", { env: {}, now: () => NOW, fetch: failingFetch, dataDir });
     const first = await agent.run(noToken, { refresh: true });
     assert.equal(collectorCalls, 0);
-    assert.ok((first.report as { limitations: string[] }).limitations.some((line) => /falta METRICOOL_USER_TOKEN/.test(line)));
+    assert.ok((first.report as { limitations: string[] }).limitations.some((line) => (METRICOOL_DISABLED ? /Metricool desactivado/ : /falta METRICOOL_USER_TOKEN/).test(line)));
 
     const withToken = createBlackRoomTeamContext("blackroom-analytics", { env: { METRICOOL_USER_TOKEN: "tok" }, now: () => NOW, fetch: failingFetch, dataDir });
     const second = await agent.run(withToken, { refresh: true });
+    if (METRICOOL_DISABLED) {
+      assert.equal(collectorCalls, 0);
+      assert.equal(second.ok, true);
+      assert.deepEqual(second.report, first.report);
+      return;
+    }
     assert.equal(collectorCalls, 1);
     assert.equal((second.report as any).networks.facebook.metricoolPostsSeen, 20);
   });
 });
 
-test("read-only fetch guard lets tools/list and get* tools through", async () => {
+test(METRICOOL_DISABLED ? "blocked provider rejects reads, writes and invalid requests" : "read-only fetch guard lets tools/list and get* tools through", async () => {
   const seen: string[] = [];
   const inner = (async (_url: string, init?: RequestInit) => { seen.push(String(init?.body)); return new Response("{}"); }) as unknown as typeof fetch;
+  const checkRead = async (...args: Parameters<typeof fetch>) => {
+    if (METRICOOL_DISABLED) await assert.rejects(guarded(...args), /METRICOOL_DISABLED/);
+    else await guarded(...args);
+  };
   const guarded = createReadOnlyMetricoolFetch(inner);
-  await guarded("https://ai.metricool.com/mcp", { method: "POST", body: JSON.stringify({ method: "tools/list" }) });
-  await guarded("https://ai.metricool.com/mcp", { method: "POST", body: JSON.stringify({ method: "tools/call", params: { name: "getAnalyticsDataByMetrics" } }) });
+  await checkRead("https://ai.metricool.com/mcp", { method: "POST", body: JSON.stringify({ method: "tools/list" }) });
+  await checkRead("https://ai.metricool.com/mcp", { method: "POST", body: JSON.stringify({ method: "tools/call", params: { name: "getAnalyticsDataByMetrics" } }) });
   await assert.rejects(guarded("https://ai.metricool.com/mcp", { method: "POST", body: JSON.stringify({ method: "tools/call", params: { name: "post_schedule" } }) }));
   await assert.rejects(guarded("https://ai.metricool.com/mcp", { method: "POST", body: "not json" }));
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, METRICOOL_DISABLED ? 0 : 2);
 });
 
 test("a day without new posts widens to the last 7 days and says when the last post was", async () => {
@@ -248,39 +259,49 @@ test("old data is flagged with its date instead of being shown as current", asyn
     assert.equal(result.ok, true);
     assert.match(result.summary, /ultimos 30 dias/);
     assert.match(result.summary, /Ojo: estos numeros son de Metricool al/);
-    assert.match(result.summary, /METRICOOL_USER_TOKEN/);
+    assert.match(result.summary, METRICOOL_DISABLED ? /Metricool desactivado/ : /METRICOOL_USER_TOKEN/);
+    if (METRICOOL_DISABLED) assert.doesNotMatch(result.summary, /METRICOOL_USER_TOKEN/);
   });
 });
 
-test("without per-post detail, Metricool live totals still give a real report; failures say why", async () => {
+test(METRICOOL_DISABLED ? "no live fallback without per-post detail" : "without per-post detail, Metricool live totals still give a real report; failures say why", async () => {
   await withDir(async (dataDir) => {
+    let liveCalls = 0;
     const agent = createBlackRoomAnalyticsAgent({
       readSourceState: async () => ({ analyticsImports: {}, commands: [] }),
-      collectMetricool: async () => ({
+      collectMetricool: async () => { liveCalls++; return {
         networkSamples: { tiktok: 120, youtube: 40, facebook: 0 },
         networkErrors: { facebook: "sin datos" },
         lastCheckedAt: NOW.toISOString(),
         networkMedianViews: { tiktok: 850, youtube: 1300 },
         networkEngagementRate: { tiktok: 0.062 },
         recommendedTimesByNetwork: { tiktok: ["20:00", "22:00"] },
-      }),
+      }; },
     });
     const ctx = createBlackRoomTeamContext("blackroom-analytics", { env: { METRICOOL_USER_TOKEN: "tok" }, now: () => NOW, fetch: failingFetch, dataDir });
     const result = await agent.run(ctx, { window: "daily", refresh: true });
-    assert.equal(result.ok, true, result.summary);
-    assert.match(result.summary, /Metricool en vivo/);
-    assert.match(result.summary, /YouTube: 40 posts, mediana 1.3K vistas por post/);
-    assert.match(result.summary, /TikTok: 120 posts, mediana 850 vistas por post, engagement 6.2%, mejores horas 20:00 y 22:00/);
-    assert.match(result.summary, /Sin datos de: Facebook/);
-    const status = await agent.getStatus(ctx);
-    assert.equal(status.state, "working");
+    if (METRICOOL_DISABLED) {
+      assert.equal(liveCalls, 0);
+      assert.equal(result.error, "no_data");
+      assert.match(result.summary, /Metricool desactivado/);
+      assert.equal((await agent.getStatus(ctx)).state, "blocked");
+    } else {
+      assert.equal(result.ok, true, result.summary);
+      assert.match(result.summary, /Metricool en vivo/);
+      assert.match(result.summary, /YouTube: 40 posts, mediana 1.3K vistas por post/);
+      assert.match(result.summary, /TikTok: 120 posts, mediana 850 vistas por post, engagement 6.2%, mejores horas 20:00 y 22:00/);
+      assert.match(result.summary, /Sin datos de: Facebook/);
+      const status = await agent.getStatus(ctx);
+      assert.equal(status.state, "working");
 
+    }
     const failing = createBlackRoomAnalyticsAgent({
       readSourceState: async () => ({ analyticsImports: {}, commands: [] }),
-      collectMetricool: async () => { throw new Error("401 token invalido"); },
+      collectMetricool: async () => { liveCalls++; throw new Error("401 token invalido"); },
     });
     const bad = await failing.run(ctx, { window: "daily", refresh: true });
     assert.equal(bad.ok, false);
-    assert.match(bad.summary, /401 token invalido/);
+    assert.match(bad.summary, METRICOOL_DISABLED ? /Metricool desactivado/ : /401 token invalido/);
+    if (METRICOOL_DISABLED) assert.equal(liveCalls, 0);
   });
 });

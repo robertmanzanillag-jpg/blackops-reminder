@@ -175,25 +175,70 @@ export const tiktokProvider: SocialProvider = {
   },
 };
 
+/** First `reason` of a Google API error body (quotaExceeded, uploadLimitExceeded, …). */
+export function youtubeErrorCode(body: any): string | undefined {
+  return body?.error?.errors?.[0]?.reason ?? body?.error?.status ?? undefined;
+}
+
+/** Daily upload ceiling we enforce (the API default quota of 10k units ≈ 6 uploads/day at 1,600 each). */
+export const YOUTUBE_DAILY_UPLOAD_CAP = 3;
+const NON_RETRYABLE_YT = new Set(["quotaExceeded", "uploadLimitExceeded", "dailyLimitExceeded", "rateLimitExceeded", "forbidden", "insufficientPermissions", "youtubeSignupRequired", "invalidTitle", "invalidDescription"]);
+
+/** Thrown by the YouTube publisher; `code` is the Google reason (or a local one like dailyCapReached). */
+export class YoutubePublishError extends SocialPublishError {
+  code: string;
+  constructor(code: string, message: string, retryable: boolean) {
+    super("youtube", `${code}: ${message}`, retryable);
+    this.code = code;
+  }
+}
+
+async function youtubeFail(res: Response, stage: string): Promise<never> {
+  const body: any = await res.json().catch(() => ({}));
+  const code = youtubeErrorCode(body) ?? `HTTP_${res.status}`;
+  const hint = code === "quotaExceeded" ? "cuota diaria de la YouTube Data API agotada (≈6 subidas/día por defecto); se reinicia a medianoche hora del Pacífico"
+    : code === "uploadLimitExceeded" ? "YouTube limitó las subidas de este canal por hoy"
+    : String(body?.error?.message ?? stage).slice(0, 200);
+  throw new YoutubePublishError(code, hint, !NON_RETRYABLE_YT.has(code) && (res.status === 429 || res.status >= 500));
+}
+
+/** Shorts metadata: title ≤100 chars ending in #Shorts, description carries #Shorts too. */
+export function youtubeShortsMeta(post: SocialPost, target: SocialPostTarget) {
+  const tag = "#Shorts";
+  let title = String(target.options?.title ?? "").trim() || captionFor(post, target).split("\n")[0].trim() || "Black Room";
+  title = title.replace(/[<>]/g, "");
+  if (!/#shorts/i.test(title)) title = `${title.slice(0, 100 - tag.length - 1).trimEnd()} ${tag}`;
+  title = title.slice(0, 100);
+  let description = captionFor(post, target).replace(/[<>]/g, "");
+  if (!/#shorts/i.test(description)) description = `${description}\n${tag}`.trim();
+  return {
+    snippet: { title, description: description.slice(0, 5000), categoryId: String(target.options?.categoryId ?? "10"), tags: ["Shorts"] },
+    status: { privacyStatus: String(target.options?.privacy ?? "public"), selfDeclaredMadeForKids: false },
+  };
+}
+
 export const youtubeProvider: SocialProvider = {
   network: "youtube",
   async publish(post, target, cred, f) {
+    if (post.mediaKind !== "video" || !post.mediaUrls[0]) throw new YoutubePublishError("notAVideo", "YouTube Shorts necesita un video vertical", false);
     const media = await f(post.mediaUrls[0]);
-    if (!media.ok) throw new SocialPublishError("youtube", `no pude descargar el video (${media.status})`);
+    if (!media.ok) throw new SocialPublishError("youtube", `no pude descargar el video (${media.status})`, media.status >= 500);
     const bytes = new Uint8Array(await media.arrayBuffer());
-    const meta = {
-      snippet: { title: String(target.options?.title ?? "").slice(0, 100), description: captionFor(post, target), categoryId: String(target.options?.categoryId ?? "10") },
-      status: { privacyStatus: String(target.options?.privacy ?? "public"), selfDeclaredMadeForKids: false },
-    };
+    const type = media.headers.get("content-type")?.startsWith("video/") ? media.headers.get("content-type")! : "video/mp4";
+    // Resumable upload: 1) create the session with the metadata, 2) PUT the bytes to the session URL.
     const init = await f("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
       method: "POST",
-      headers: { Authorization: `Bearer ${cred.accessToken}`, "Content-Type": "application/json", "X-Upload-Content-Length": String(bytes.byteLength), "X-Upload-Content-Type": "video/*" },
-      body: JSON.stringify(meta),
+      headers: { Authorization: `Bearer ${cred.accessToken}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": String(bytes.byteLength), "X-Upload-Content-Type": type },
+      body: JSON.stringify(youtubeShortsMeta(post, target)),
     });
+    if (!init.ok) await youtubeFail(init, "no se pudo iniciar la subida");
     const location = init.headers.get("location");
-    if (!init.ok || !location) throw new SocialPublishError("youtube", `no se pudo iniciar la subida (${init.status})`, init.status >= 500 || init.status === 429);
-    const done = await call("youtube", f, location, { method: "PUT", headers: { "Content-Type": "video/*" }, body: bytes });
-    return { externalId: done.id, url: `https://youtu.be/${done.id}` };
+    if (!location) throw new YoutubePublishError("noUploadSession", "YouTube no devolvió la URL de subida", true);
+    const put = await f(location, { method: "PUT", headers: { "Content-Type": type, "Content-Length": String(bytes.byteLength) }, body: bytes });
+    if (!put.ok) await youtubeFail(put, "falló la subida del video");
+    const done: any = await put.json().catch(() => ({}));
+    if (!done?.id) throw new YoutubePublishError("noVideoId", "YouTube no devolvió el id del video", false);
+    return { externalId: done.id, url: `https://youtube.com/shorts/${done.id}` };
   },
 };
 

@@ -100,7 +100,7 @@ test('missing secrets per lane and the exact YouTube env allowlist', () => {
   assert.deepEqual(missingSecrets('content', {}), ['GOOGLE_DRIVE_CLIENT_ID', 'GOOGLE_DRIVE_CLIENT_SECRET', 'GOOGLE_DRIVE_REFRESH_TOKEN', 'CLIPPERS_DRIVE_WORKSPACE_FOLDER_ID']);
   assert.deepEqual(missingSecrets('youtube_delivery', { ...DRIVE_ENV, ...YT }), []);
   assert.ok(missingSecrets('youtube_delivery', DRIVE_ENV).includes('CLIPPERS_YOUTUBE_ES_REFRESH_TOKEN'));
-  assert.deepEqual(missingSecrets('marketplace', { ...DRIVE_ENV, CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: 'true' }), ['METRICOOL_USER_TOKEN', 'METRICOOL_USER_ID', 'CLIPPERS_METRICOOL_BLOG_ID']);
+  assert.deepEqual(missingSecrets('marketplace', { ...DRIVE_ENV, CLIPPERS_METRICOOL_AUTOPUBLISH_AUTHORIZED: 'true' }), []);
   assert.deepEqual(Object.keys(youtubeEnv({ ...YT, OFFICE_DATABASE_URL: 'postgres://x', GOOGLE_DRIVE_REFRESH_TOKEN: 'r' })).sort(), Object.keys(YT).sort());
 });
 

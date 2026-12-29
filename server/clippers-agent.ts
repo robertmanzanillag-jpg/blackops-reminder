@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { chmod, copyFile, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "fs/promises";
 import { withoutUnverifiedWeeklyViews,observedClipperPipeline,unverifiedClipperAgents,weeklyClipperGoalGap,missingWeeklyRecommendation } from "../shared/clipper-observed-status";
 import { existsSync, readFileSync, statSync } from "fs";
@@ -28355,6 +28356,7 @@ async function readMetricoolConnectedBrandsCache(): Promise<MetricoolConnectedBr
 }
 
 async function fetchMetricoolConnectedBrands(): Promise<MetricoolConnectedBrand[]> {
+  if (METRICOOL_DISABLED) return [];
   const configStatus = getMetricoolConfigStatus();
   if (!configStatus.readyForMcp || !process.env.METRICOOL_USER_TOKEN || !process.env.METRICOOL_USER_ID) return [];
   const controller = new AbortController();
@@ -28411,7 +28413,8 @@ async function buildClipperMetricoolPublishingSummary(
   const configStatus = getMetricoolConfigStatus();
   const plan = getMetricoolTrackingPlan();
   const metricoolBrands = new Map(plan.brands.map((brand) => [brand.id, brand]));
-  const connectedBrands = options.syncLiveBrands
+  // Cached brands are historical evidence, never a live connection or a new account proof.
+  const connectedBrands = METRICOOL_DISABLED ? [] : options.syncLiveBrands
     ? await fetchMetricoolConnectedBrands()
     : await readMetricoolConnectedBrandsCache();
   const launchAccounts = accounts.filter((account) => CLIPPER_METRICOOL_LAUNCH_ACCOUNT_IDS.includes(account.id));
@@ -28433,16 +28436,16 @@ async function buildClipperMetricoolPublishingSummary(
     const missingProfileLabels = requiredClipperPlatforms
       .filter((platform) => !connectedNetworks.includes(platform as MetricoolNetwork))
       .map((platform) => platform);
-    const connectPortalUrl = "https://app.metricool.com/";
+    const connectPortalUrl = METRICOOL_DISABLED ? "" : "https://app.metricool.com/";
     const permissionsToGrant = missingProfileLabels.map(metricoolConnectionPermissionLabel);
-    const connectionSteps = buildMetricoolConnectionSteps({ account, connectedBrand, missingProfiles: missingProfileLabels });
-    const evidenceNeeded = [
+    const connectionSteps = METRICOOL_DISABLED ? [] : buildMetricoolConnectionSteps({ account, connectedBrand, missingProfiles: missingProfileLabels });
+    const evidenceNeeded = METRICOOL_DISABLED ? [] : [
       `Screenshot de la marca Metricool "${connectedBrand?.label || brand?.name || account.name}" mostrando blogId/perfil.`,
       ...missingProfileLabels.map((platform) => `Screenshot de ${platform} conectado dentro de Metricool para ${account.name}.`),
       "Captura final de Clippers despues de presionar Metricool mostrando connectedNetworks actualizado.",
     ];
     const blockers = [
-      ...(configStatus.readyForMcp ? [] : [`Faltan credenciales Metricool: ${configStatus.missingEnv.join(", ")}`]),
+      ...(METRICOOL_DISABLED ? ["METRICOOL_DISABLED"] : configStatus.readyForMcp ? [] : [`Faltan credenciales Metricool: ${configStatus.missingEnv.join(", ")}`]),
       ...(brand ? [] : [`Falta la marca Metricool planificada para ${account.name}.`]),
       ...(connectedBrand ? [] : [`No encontre una marca Metricool real conectada para ${account.name}.`]),
       ...(connectedBrand && connectedNetworks.length === 0 ? [`La marca Metricool "${connectedBrand.label}" existe pero no tiene TikTok/Instagram/YouTube conectados.`] : []),
@@ -28493,17 +28496,17 @@ async function buildClipperMetricoolPublishingSummary(
   }, { channels: 0, readyForApprovalQueue: 0, blocked: 0, requiredProfiles: 0, connectedProfiles: 0 });
   const generatedAt = await stat(METRICOOL_PUBLISHING_PATH).then((file) => file.mtime.toISOString()).catch(() => null);
   const blockers = [
-    ...(configStatus.readyForMcp ? [] : configStatus.missingEnv.map((envName) => `Falta ${envName}.`)),
+    ...(METRICOOL_DISABLED ? ["METRICOOL_DISABLED"] : configStatus.readyForMcp ? [] : configStatus.missingEnv.map((envName) => `Falta ${envName}.`)),
     ...channels.flatMap((channel) => channel.blockers.map((blocker) => `${channel.accountName}: ${blocker}`)),
   ];
   return {
-    status: deriveMetricoolPublishingStatus(generatedAt, configStatus.readyForMcp, channels),
+    status: deriveMetricoolPublishingStatus(generatedAt, !METRICOOL_DISABLED && configStatus.readyForMcp, channels),
     generatedAt,
     manifestPath: METRICOOL_PUBLISHING_PATH,
     markdownPath: METRICOOL_PUBLISHING_MARKDOWN_PATH,
     csvPath: METRICOOL_PUBLISHING_CSV_PATH,
-    mcpUrl: configStatus.mcpUrl,
-    mcpReady: configStatus.readyForMcp,
+    mcpUrl: METRICOOL_DISABLED ? "" : configStatus.mcpUrl,
+    mcpReady: !METRICOOL_DISABLED && configStatus.readyForMcp,
     missingEnv: configStatus.missingEnv,
     requireApprovalForPublish: process.env.METRICOOL_REQUIRE_APPROVAL_FOR_PUBLISH !== "false",
     effectiveApprovalGate: true,
@@ -28513,7 +28516,7 @@ async function buildClipperMetricoolPublishingSummary(
     channels,
     totals,
     blockers,
-    nextStep: !generatedAt
+    nextStep: METRICOOL_DISABLED ? "Metricool desactivado. Se conservan las aprobaciones pendientes." : !generatedAt
       ? "Preparar Metricool publishing plan para Sports y Memes."
       : blockers[0] || "Metricool listo para recibir cola approval_required.",
   };
@@ -29019,11 +29022,13 @@ async function readMetricoolExecutionQueueSummary(): Promise<ClipperMetricoolExe
         },
         items,
         totals,
-        nextStep: needsArtifactNormalization
+        nextStep: METRICOOL_DISABLED ? "Metricool desactivado. La cola queda en espera." : needsArtifactNormalization
           ? "Cola Metricool normalizada a approval_required; revisar en Metricool antes de publicar."
           : typeof parsed.nextStep === "string" ? parsed.nextStep : "Preparar cola Metricool.",
       };
-      if (needsArtifactNormalization) {
+      // The offline view is safe in memory. Do not rewrite an older owner's
+      // files on read, including unknown metadata or unfamiliar item shapes.
+      if (!METRICOOL_DISABLED && needsArtifactNormalization) {
         await writeFile(METRICOOL_EXECUTION_QUEUE_PATH, JSON.stringify(summary, null, 2));
         await writeFile(METRICOOL_EXECUTION_QUEUE_MARKDOWN_PATH, renderMetricoolExecutionQueueMarkdown(summary));
         await writeFile(METRICOOL_EXECUTION_QUEUE_CSV_PATH, renderMetricoolExecutionQueueCsv(summary));
@@ -29058,6 +29063,9 @@ export async function prepareClipperMetricoolExecutionQueue(userId = getSystemUs
   await writeDefaultConfigIfMissing();
   await ensureClipperDirs();
   const statusBefore = await getClipperStatus(userId);
+  // Other intake jobs refresh this report, too. Do not replace the existing
+  // queue with an empty plan when connected profiles are unavailable.
+  if (METRICOOL_DISABLED) return { metricoolExecutionQueue: statusBefore.metricoolExecutionQueue, status: statusBefore };
   const draftSummary = await buildMetricoolExecutionQueueSummary({
     automation: statusBefore.automation,
     metricoolPublishing: statusBefore.metricoolPublishing,
@@ -29496,9 +29504,9 @@ function buildMetricoolApprovalSessionSummary(input: {
   metricoolMvpLaunchPack: ClipperMetricoolMvpLaunchSummary;
 }): ClipperMetricoolApprovalSessionSummary {
   const items = input.metricoolExecutionQueue.items.map<ClipperMetricoolApprovalSessionItem>((item, index) => {
-    const status: ClipperMetricoolApprovalSessionItemStatus = item.status === "queued_for_approval" ? "ready_for_review" : "blocked";
+    const status: ClipperMetricoolApprovalSessionItemStatus = !METRICOOL_DISABLED && item.status === "queued_for_approval" ? "ready_for_review" : "blocked";
     const sourceFileName = item.sourcePath ? path.basename(item.sourcePath) : "";
-    const reviewChecklist = [
+    const reviewChecklist = METRICOOL_DISABLED ? [] : [
       `Open Metricool brand ${item.metricoolBrandName}${item.metricoolBlogId ? ` / blogId ${item.metricoolBlogId}` : ""}.`,
       `Confirm network ${item.platform} is the connected destination.`,
       `Attach or verify source video ${sourceFileName || "<missing source>"}.`,
@@ -29522,8 +29530,8 @@ function buildMetricoolApprovalSessionSummary(input: {
       status,
       reviewChecklist,
       evidenceCaptureRow: metricoolApprovalEvidenceRow(item),
-      blockers: item.blockers,
-      nextStep: status === "ready_for_review"
+      blockers: METRICOOL_DISABLED ? ["METRICOOL_DISABLED", ...(item.blockers || [])] : item.blockers,
+      nextStep: METRICOOL_DISABLED ? "Metricool desactivado. Aprobación pendiente conservada." : status === "ready_for_review"
         ? `Review and approve this ${item.platform} slot in Metricool; keep evidence row unfilled until a real URL exists.`
         : item.blockers[0] || "Resolve blocked gates before this item enters Metricool approval.",
     };
@@ -29558,7 +29566,7 @@ function buildMetricoolApprovalSessionSummary(input: {
     approvalRequired: true,
     items,
     totals,
-    operatorSteps: [
+    operatorSteps: METRICOOL_DISABLED ? [] : [
       "Open Metricool and switch to the listed brand before touching each queued item.",
       "Review one row at a time: source video, caption, rights evidence, schedule time and destination network.",
       "Approve/schedule only rows marked ready_for_review.",
@@ -29572,7 +29580,7 @@ function buildMetricoolApprovalSessionSummary(input: {
       "Never paste Metricool tokens, cookies, passwords, recovery codes or private screenshots into this CSV.",
       "If a source, caption, account or rights item looks wrong, reject it and leave a note instead of posting.",
     ],
-    nextStep: status === "ready_for_operator"
+    nextStep: METRICOOL_DISABLED ? "Metricool desactivado. Se conserva la cola." : status === "ready_for_operator"
       ? `Open Metricool and review ${totals.readyForReview} ready item(s); then capture real URLs in ${METRICOOL_APPROVAL_EVIDENCE_IMPORT_CSV_PATH}.`
       : totals.items === 0
         ? "Prepare Metricool execution queue before creating an approval session."
@@ -29722,6 +29730,7 @@ export async function prepareClipperMetricoolApprovalSession(userId = getSystemU
   await writeDefaultConfigIfMissing();
   await ensureClipperDirs();
   const statusBefore = await getClipperStatus(userId);
+  if (METRICOOL_DISABLED) return { metricoolApprovalSession: statusBefore.metricoolApprovalSession, status: statusBefore };
   const metricoolApprovalSession = await writeMetricoolApprovalSessionArtifacts(buildMetricoolApprovalSessionSummary({
     metricoolExecutionQueue: statusBefore.metricoolExecutionQueue,
     metricoolMvpLaunchPack: statusBefore.metricoolMvpLaunchPack,
@@ -37009,7 +37018,7 @@ function buildClipper100ClipsExecutionSprintSummary(input: {
       ownerAction: item.status === "queued_for_approval"
         ? `Review queued Metricool post ${item.postId} for ${item.accountName}.`
         : `Resolve Metricool queue blocker for ${item.postId}.`,
-      portalUrl: "https://app.metricool.com/",
+      portalUrl: METRICOOL_DISABLED ? "" : "https://app.metricool.com/",
       artifactPath: input.metricoolExecutionQueue.markdownPath,
       requiredEvidence: sprintEvidence(item.gates.map((gate) => `${gate.label}: ${gate.evidence}`)),
       blockedBy: item.status === "blocked" ? item.blockers : [],
@@ -39727,7 +39736,7 @@ async function buildRobertNextActionsSummary(input: {
       platform: "mixed",
       actionUrl: "/api/clippers/prepare-metricool-approval-session",
       artifactPath: input.metricoolApprovalSession.markdownPath,
-      portalUrl: "https://app.metricool.com/",
+      portalUrl: METRICOOL_DISABLED ? "" : "https://app.metricool.com/",
       dropDirs: [],
       evidenceRows: input.metricoolApprovalSession.items.slice(0, 5).map((item) => item.evidenceCaptureRow),
       operatorSteps: [
@@ -43030,11 +43039,11 @@ async function buildGoLiveCompletionAuditSummary(input: {
     input.metricoolExecutionQueue.sourceReadiness.totals.missingSourceAssets > 0 ? `Metricool source readiness is missing ${input.metricoolExecutionQueue.sourceReadiness.totals.missingSourceAssets} source asset(s).` : null,
     metricoolMvpSourceLanes.length < 2 ? "Fewer than two Metricool MVP lanes have connected networks and rights-ready assets." : null,
   ].filter((item): item is string => Boolean(item));
-  const metricoolApprovalQueueReady = metricoolApprovalQueueSafe && metricoolMvpSourceReady;
-  const metricoolBridgeProgress = metricoolApprovalQueueReady
+  const metricoolApprovalQueueReady = !METRICOOL_DISABLED && metricoolApprovalQueueSafe && metricoolMvpSourceReady;
+  const metricoolBridgeProgress = !METRICOOL_DISABLED && (metricoolApprovalQueueReady
     || input.metricoolPublishing.status === "ready_to_connect"
     || input.metricoolPublishing.totals.connectedProfiles > 0
-    || input.metricoolExecutionQueue.totals.items > 0;
+    || input.metricoolExecutionQueue.totals.items > 0);
   const metricoolBridgeEvidence = `Metricool bridge=${input.metricoolPublishing.status}; ${input.metricoolPublishing.totals.readyForApprovalQueue}/${input.metricoolPublishing.totals.channels} channels ready; ${input.metricoolPublishing.totals.connectedProfiles}/${input.metricoolPublishing.totals.requiredProfiles} profiles connected; queue=${input.metricoolExecutionQueue.status} (${input.metricoolExecutionQueue.totals.queuedForApproval} approval, ${input.metricoolExecutionQueue.totals.blocked} blocked).`;
   const metricoolPublishingBlockers = input.metricoolPublishing.blockers.length
     ? input.metricoolPublishing.blockers
@@ -43227,7 +43236,7 @@ async function buildGoLiveCompletionAuditSummary(input: {
       proofSource: metricoolApprovalQueueReady ? input.metricoolExecutionQueue.markdownPath : input.oauthConnectionPack.markdownPath,
       actionUrl: metricoolApprovalQueueReady ? "/api/clippers/prepare-metricool-approval-session" : "/api/clippers/prepare-oauth-connection-pack",
       portalUrl: null,
-      blockers: metricoolApprovalQueueReady
+      blockers: metricoolApprovalQueueReady || directOAuthReady
         ? []
         : [
           ...metricoolBridgeBlockers,
@@ -43235,7 +43244,7 @@ async function buildGoLiveCompletionAuditSummary(input: {
         ].slice(0, 8),
       nextStep: metricoolApprovalQueueReady
         ? "Metricool approval bridge is connected for the first guarded queue; keep direct OAuth optional until direct API posting is needed."
-        : input.metricoolPublishing.nextStep || input.oauthConnectionPack.nextStep || input.oauthGoLive.nextStep,
+        : (!METRICOOL_DISABLED && input.metricoolPublishing.nextStep) || input.oauthConnectionPack.nextStep || input.oauthGoLive.nextStep,
     },
     {
       id: "publisher-connectors-ready",
@@ -43255,7 +43264,7 @@ async function buildGoLiveCompletionAuditSummary(input: {
       proofSource: metricoolApprovalQueueReady ? input.metricoolExecutionQueue.markdownPath : input.publisherConnectors.markdownPath,
       actionUrl: metricoolApprovalQueueReady ? "/api/clippers/prepare-metricool-approval-session" : "/api/clippers/prepare-publisher-connectors",
       portalUrl: null,
-      blockers: metricoolApprovalQueueReady
+      blockers: metricoolApprovalQueueReady || directPublisherReady
         ? []
         : [
           ...metricoolBridgeBlockers,
@@ -43263,7 +43272,7 @@ async function buildGoLiveCompletionAuditSummary(input: {
         ].slice(0, 8),
       nextStep: metricoolApprovalQueueReady
         ? input.metricoolExecutionQueue.nextStep
-        : input.metricoolPublishing.nextStep || input.publisherConnectors.nextStep || input.goLiveExecutionPack.nextStep,
+        : (!METRICOOL_DISABLED && input.metricoolPublishing.nextStep) || input.publisherConnectors.nextStep || input.goLiveExecutionPack.nextStep,
     },
     {
       id: "content-rights-supply",

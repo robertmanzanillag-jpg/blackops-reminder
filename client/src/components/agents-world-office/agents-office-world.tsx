@@ -443,7 +443,7 @@ export function AgentsOfficeWorld({
           <h2 className="text-sm font-bold text-amber-100"><span aria-hidden className="mr-1 text-zinc-500">⠿</span>Director de ciudades · KONG</h2>
           <button type="button" onClick={() => setOverlay("none")} className="rounded-full border border-white/20 px-2 py-1">Cerrar</button>
         </div>
-        <p className="text-slate-300">El coordinador de KONG asigna los turnos de los siete puestos. El director calcula los puntos con el resultado registrado y propone relevos para revisión cuando hay intentos repetidos sin éxito.</p>
+        <p className="text-slate-300">El coordinador de KONG asigna los turnos de cada puesto. El director calcula los puntos con el resultado registrado y propone relevos para revisión cuando hay intentos repetidos sin éxito.</p>
         <label className="block" htmlFor="world-director-city">Equipo de ciudad</label>
         <select id="world-director-city" className="w-full rounded border border-white/20 bg-[#120d04] px-2 py-1" value={directorCity?.city.id ?? ""} disabled={!directorCity} onChange={event => setDirectorCityId(event.target.value)}>
           {cityRooms.map(room => <option key={room.id} value={room.city.id}>{room.name}</option>)}

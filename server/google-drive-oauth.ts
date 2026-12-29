@@ -238,22 +238,26 @@ export async function getGoogleDriveOAuthClient(userId: string) {
 }
 
 export async function getGoogleDriveOAuthStatus(userId: string) {
-  const envConnected = Boolean(getGoogleDriveRefreshTokenFromEnv());
+  const envRefresh = Boolean(getGoogleDriveRefreshTokenFromEnv());
+  // Match getDriveClient: a configured OAuth client selects the user's
+  // stored authorization before the Replit connector, even if both exist.
+  const useLocalOAuth = hasGoogleDriveOAuthClientConfig();
+  const envConnected = envRefresh && useLocalOAuth;
   const replitConnectorAvailable = hasReplitGoogleConnectorEnv();
-  const replitConnectorConnected = !envConnected && replitConnectorAvailable
+  const replitConnectorConnected = !envRefresh && !useLocalOAuth && replitConnectorAvailable
     ? await hasConnectedReplitGoogleConnector()
     : false;
-  const configured = Boolean(envConnected || replitConnectorAvailable || hasGoogleDriveOAuthClientConfig());
+  const configured = Boolean(envRefresh || replitConnectorAvailable || useLocalOAuth);
   let token = null;
   let storageError: string | null = null;
 
   const localStorageAvailable = hasRealValue(process.env.DATABASE_URL);
-  if (!envConnected && !replitConnectorAvailable && hasGoogleDriveOAuthClientConfig() && localStorageAvailable) {
+  if (!envRefresh && useLocalOAuth && localStorageAvailable) {
     try {
       const storage = await getStorageForStatus();
       token = await storage.getGoogleDriveOAuthToken(userId);
-    } catch (error: any) {
-      storageError = error.message || "No se pudo leer el token de Google Drive.";
+    } catch {
+      storageError = "No se pudo consultar la conexión guardada de Google Drive.";
     }
   }
 

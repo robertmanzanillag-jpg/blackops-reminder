@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -139,7 +140,7 @@ function boundedInt(value: string | undefined, fallback: number, min: number, ma
 
 export function getMetricoolAnalyticsSyncConfig(env: NodeJS.ProcessEnv = process.env): MetricoolAnalyticsSyncConfig {
   return {
-    enabled: env.METRICOOL_ANALYTICS_SYNC_ENABLED !== "false",
+    enabled: !METRICOOL_DISABLED && env.METRICOOL_ANALYTICS_SYNC_ENABLED !== "false",
     hour: boundedInt(env.METRICOOL_ANALYTICS_SYNC_HOUR, DEFAULT_HOUR, 0, 23),
     minute: boundedInt(env.METRICOOL_ANALYTICS_SYNC_MINUTE, DEFAULT_MINUTE, 0, 59),
     lookbackDays: boundedInt(env.METRICOOL_ANALYTICS_LOOKBACK_DAYS, DEFAULT_LOOKBACK_DAYS, 1, 90),
@@ -434,6 +435,7 @@ async function fetchFacebookPostAnalytics(
 async function performMetricoolAnalyticsSync(input: MetricoolAnalyticsSyncDeps = {}): Promise<MetricoolAnalyticsSyncResult> {
   const env = input.env || process.env;
   const config = getMetricoolAnalyticsSyncConfig(env);
+  if (METRICOOL_DISABLED) return { ...emptyStatus(env, config), status: "blocked", lastError: "METRICOOL_DISABLED" };
   const dir = workspaceDir(input);
   const stateFile = path.join(dir, SYNC_FILE);
   const prior = await readStoredState(stateFile, env);

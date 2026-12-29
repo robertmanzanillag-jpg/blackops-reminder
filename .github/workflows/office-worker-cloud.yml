@@ -368,3 +368,36 @@ jobs:
       - name: Remove private configuration
         if: always()
         run: rm -rf "$RUNNER_TEMP/factory-config"
+
+  # GitHub's `schedule` for blackroom-cloud-clips.yml is unreliable here (no scheduled run for many hours
+  # after #636), so the 15-minute external dispatch of this workflow also chains the clips run: it dispatches
+  # blackroom-cloud-clips.yml (dry_run=false) when that workflow has no run created in the last 170 minutes.
+  # Gated by the same BLACKROOM_CLOUD_CLIPS_ENABLED variable. The clips workflow's concurrency group plus
+  # the Social Hub queue prevent duplicate posts; this job never publishes anything itself.
+  clips-dispatch:
+    if: >-
+      github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
+      vars.BLACKROOM_CLOUD_CLIPS_ENABLED == 'true' &&
+      (inputs.target == '' || inputs.target == 'auto')
+    concurrency:
+      group: blackroom-clips-dispatch
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch Black Room cloud clips every 3 h
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          last="$(gh api "repos/$REPO/actions/workflows/blackroom-cloud-clips.yml/runs?per_page=1" --jq '.workflow_runs[0].created_at // ""')"
+          now="$(date -u +%s)"
+          if [ -n "$last" ] && [ $(( now - $(date -u -d "$last" +%s) )) -lt $(( 170 * 60 )) ]; then
+            echo "clips: last run $last is recent; not dispatching"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/workflows/blackroom-cloud-clips.yml/dispatches" -f ref=main -f 'inputs[dry_run]=false'
+          echo "clips: dispatched (previous run: ${last:-none})"

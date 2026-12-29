@@ -109,6 +109,7 @@ import { blackRoomCurriculumModules } from "./office-role-blackroom-curricula";
 import { factoryCeoReportOrderEvidenceRef, factoryCeoReportOrderRevision } from "./software-factory-ceo-report-evidence";
 
 export type CouncilDeps = {
+  settledAcademyFailures?: (jobs: AcademyJob[]) => Promise<ReadonlySet<string>>;
   academyReview?: (state: CompanyState, job: AcademyJob) => Promise<AcademyAssessment>;
   now: () => number;
   userId: () => string;
@@ -923,13 +924,16 @@ export function createAgentCouncil(deps: CouncilDeps) {
     if ((!deps.transactState && !deps.versioned) || !deps.academyReview) throw new Error("Academy requires durable storage and an enabled trusted review executor.");
     const { reserveAcademyReview, commitAcademyReview } = await import("./office-academy-runner");
     const curriculum = await deps.loadCurriculum?.() || [];
+    const settledFailures = deps.settledAcademyFailures
+      ? await deps.settledAcademyFailures((await load()).company.academyJobs || [])
+      : undefined;
     let reservation: AcademyJob | undefined;
     const reserved = await mutate(state => {
       reservation = undefined;
       if(parseCapabilityTraining(state.officeExecution?.capabilityTraining,deps.userId()).runs.some(run=>run.status==="running" && Date.parse(run.expiresAt)>deps.now()))return state;
       if(parseRoleAcademy(state.officeExecution?.roleAcademy).jobs.some(job=>job.status==="running" && Date.parse(job.expiresAt)>deps.now()))return state;
       state = settleReviewEvaluations(state, deps.now());
-      const result = reserveAcademyReview(state.company, curriculum, deps.now());
+      const result = reserveAcademyReview(state.company, curriculum, deps.now(), undefined, settledFailures);
       reservation = result.job;
       if (!reservation) return { ...state, company: result.state };
       const trainee = result.state.trainees.find(t => t.id === reservation!.traineeId)!;
@@ -1385,6 +1389,13 @@ export function getAgentCouncil() {
   const versioned = durable ? undefined : databaseStateStore();
   const persistentStore = async () => (await import("./agent-council-store")).getCouncilStore();
   council = createAgentCouncil({
+    ...(durable ? { settledAcademyFailures: async (jobs: AcademyJob[]) => {
+      const { settledReviewerFailures } = await import("./office-academy-reconciliation");
+      return settledReviewerFailures(jobs, async () => {
+        const { readAnthropicOfficeReservations } = await import("./software-factory-anthropic-ledger");
+        return readAnthropicOfficeReservations(await persistentStore());
+      });
+    } } : {}),
     ...((durable || versioned) && process.env.OFFICE_ACADEMY_EXECUTION_ENABLED === "true" ? { academyReview: async (state: CompanyState, job: AcademyJob) => {
       const run = process.env.OFFICE_REVIEW_PROVIDER === "openai" ? (await import("./office-execution")).createOfficeExecution(getAgentCouncil()).run : undefined;
       return (await import("./office-academy-runner")).createAcademyReviewRunner({ run })(state, job);

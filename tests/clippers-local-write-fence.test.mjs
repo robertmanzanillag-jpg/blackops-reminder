@@ -62,8 +62,7 @@ test('fenced portfolio blocks cloud-owned brands before any network even with in
   const original=process.env.GITHUB_ACTIONS;
   process.env.GITHUB_ACTIONS='true';
   try {
-    for(const brandId of [6431685,6431687,6591612,6595747,undefined]) await assert.rejects(x.schedule({brandId},{}), /cloud_owned_brand_mac_write_refused/);
-    await assert.rejects(x.schedule({brandId:6475033},{}), /unfenced/);
+    for(const brandId of [6431685,6431687,6591612,6595747,undefined,6475033]) await assert.rejects(x.schedule({brandId},{}), /METRICOOL_DISABLED/);
   } finally { if(original===undefined)delete process.env.GITHUB_ACTIONS;else process.env.GITHUB_ACTIONS=original; }
 }));
 
@@ -72,10 +71,9 @@ test('autopilot fence returns blocked without reaching unfenced transport for cl
   await writeFile(path.join(runtimeRoot,GUARD_PATH),guardBytes);
   await writeFile(path.join(runtimeRoot,A),patchInstalledModule(A,originalAutopilot));
   const {run}=await import(path.join(runtimeRoot,A));
-  for(const blogId of [6431685,6431687,6591612,6595747]) {
-    assert.deepEqual(run({item:{itemId:'clip-1'},blogId}), [{itemId:'clip-1',status:'blocked',blockers:['cloud_owned_brand_mac_write_refused']}]);
+  for(const blogId of [6431685,6431687,6591612,6595747,6475033,undefined]) {
+    assert.deepEqual(run({item:{itemId:'clip-1'},blogId}), [{itemId:'clip-1',status:'blocked',blockers:['METRICOOL_DISABLED']}]);
   }
-  assert.throws(()=>run({item:{itemId:'clip-1'},blogId:6475033}), /unfenced/);
 }));
 
 

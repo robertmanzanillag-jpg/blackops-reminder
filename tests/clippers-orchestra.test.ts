@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from '../shared/metricool-offline.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp,mkdir,writeFile,readFile,rm,chmod,realpath } from 'node:fs/promises';
@@ -55,27 +56,32 @@ test('single public observation is initial baseline; fresh paired actual growth 
  await discovery(root,'2026-11-18T17:00:00.000Z',140,'2026-11-18-bbbbbbbbbbbbbbbb.json');r=await base(root);assert.ok(parseClippersOrchestraStatus(r,NOW));assert.equal(r.discovery.signals[0].label,'paired_growth_observed');assert.equal(r.discovery.signals[0].growthPerHour,20);assert.equal(r.discovery.signals[0].rights,'unknown');assert.equal(r.discovery.sources.length,20);assert.equal(r.discovery.eligibleAssets,0);
  assert.equal(r.roles.find((r:any)=>r.stage==='trends').outcomes.length,1);
 }));
-test('whole-account collector reads every exact target, never NY/KONG/BlackRoom, then reuses same-day receipt',async()=>fixture(async root=>{
+if (!METRICOOL_DISABLED) test('whole-account collector reads every exact target, never NY/KONG/BlackRoom, then reuses same-day receipt',async()=>fixture(async root=>{
  const called:string[]=[];const adapter={async accountAnalytics(d:any){called.push(destinationKey(d));return {posts:[post(d)],receivedRows:1,rejectedRows:0};}};
  const first=await collectClippersAccountAnalytics({workspaceRoot:root,now:now(),env:{},adapter});assert.equal(first.accounts.length,5);assert.deepEqual(called,DESTINATIONS.map(destinationKey));assert.equal(first.readOnly,true);assert.equal(first.paidSpendUsd,0);
  await collectClippersAccountAnalytics({workspaceRoot:root,now:now(),env:{},adapter});assert.equal(called.length,5);
  const r=await base(root);assert.ok(parseClippersOrchestraStatus(r,NOW));assert.ok(r.accounts.every((a:any)=>a.analytics.posts===1&&a.analytics.totalViews===100&&a.analytics.actualAgeHoursMin===24));assert.equal(r.learning.eligibleComparisons,null);
  assert.equal(r.roles.find((r:any)=>r.stage==='publisher').outcomes.length,0,'analytics never creates publication evidence');
 }));
-test('collector rejects another account URL and preserves provider read failures as held',async()=>fixture(async root=>{
+if (!METRICOOL_DISABLED) test('collector rejects another account URL and preserves provider read failures as held',async()=>fixture(async root=>{
  const r=await collectClippersAccountAnalytics({workspaceRoot:root,now:now(),env:{},adapter:{async accountAnalytics(d:any){return {posts:[post({...d,account:'not-authorized'})],receivedRows:1,rejectedRows:0};}}});
  assert.ok(r.accounts.every((a:any)=>a.status==='held'&&a.posts.length===0));
 }));
 test('read-only fetch facade rejects schedule, wrong brand, new host and write MCP tools before network',async()=>{
  let calls=0;const fetcher=async()=>{calls++;return new Response('{}',{status:200});},safe=readOnlyAnalyticsFetch(fetcher,new AbortController().signal);
  for(const [url,init]of [['https://app.metricool.com/api/v2/scheduler/posts',{}],['https://app.metricool.com/api/v2/analytics/posts/tiktok?blogId=6431692',{}],['https://evil.example/api/admin/simpleProfiles',{}],['https://ai.metricool.com/mcp',{method:'POST',body:JSON.stringify({method:'tools/call',params:{name:'createPost',arguments:{}}})}]])await assert.rejects(safe(url,init));
- assert.equal(calls,0);await safe('https://app.metricool.com/api/admin/simpleProfiles');assert.equal(calls,1);
+ assert.equal(calls,0);if (METRICOOL_DISABLED) {
+   await assert.rejects(safe('https://app.metricool.com/api/admin/simpleProfiles'),{message:'METRICOOL_DISABLED'});
+   assert.equal(calls,0);
+ } else {
+   await safe('https://app.metricool.com/api/admin/simpleProfiles');assert.equal(calls,1);
+ }
 });
-test('analytics deadline bounds a hung fake provider and records hold without publishing',async()=>fixture(async root=>{
+if (!METRICOOL_DISABLED) test('analytics deadline bounds a hung fake provider and records hold without publishing',async()=>fixture(async root=>{
  const start=performance.now();const r=await collectClippersAccountAnalytics({workspaceRoot:root,now:now(),env:{},maxCycleMs:30,adapter:{accountAnalytics:()=>new Promise(()=>{})}});
  assert.ok(performance.now()-start<1500);assert.ok(r.accounts.every((a:any)=>a.status==='held'));assert.equal(r.paidSpendUsd,0);
 }));
-test('adapter whole-account method requires allowlist and exact profile/URL, not just a post id',async()=>{
+if (!METRICOOL_DISABLED) test('adapter whole-account method requires allowlist and exact profile/URL, not just a post id',async()=>{
  const d=DESTINATIONS[0];const requests:string[]=[];
  const adapter=createPortfolioMetricool({token:'synthetic-token-valid',userId:'123',fetcher:async(url:any)=>{
  requests.push(String(url));return new Response(JSON.stringify(String(url).includes('simpleProfiles')?[{blogId:d.brandId,tiktokUsername:d.account,isShared:false,ownerUserId:'123'}]:[{...post(d),createTime:Math.floor((NOW-24*3600000)/1000)},{...post({...d,account:'wrong'},'101')}]),{status:200,headers:{'content-type':'application/json'}});
@@ -217,7 +223,7 @@ test('creator preference expires in local projection and durable owner view; no 
 }));
 
 // Contract from the official /api/swagger.json, verified 2026-11-18.
-test('analytics date boundaries use second-precision UTC local time and explicit timezone on TT and FB',async()=>{
+if (!METRICOOL_DISABLED) test('analytics date boundaries use second-precision UTC local time and explicit timezone on TT and FB',async()=>{
  for(const d of [DESTINATIONS[0],DESTINATIONS[3]]){
   let requests=0;const adapter=createPortfolioMetricool({token:'synthetic-token-valid',userId:'123',fetcher:async(input:any)=>{
    const u=new URL(input);requests++;if(u.pathname.endsWith('simpleProfiles'))return Response.json([{blogId:d.brandId,ownerUserId:'123',isShared:false,[d.network==='tiktok'?'tiktokUsername':'facebook']:d.account}]);
@@ -226,7 +232,7 @@ test('analytics date boundaries use second-precision UTC local time and explicit
   }});const r=await adapter.accountAnalytics(d,now());assert.equal(requests,2);assert.deepEqual(r,{posts:[],receivedRows:0,rejectedRows:0,rejectReasons:{},rejectedSampleKeys:null});
  }
 });
-test('analytics non-JSON, invalid JSON, unknown shape and HTTP errors stay held with bounded codes',async()=>fixture(async root=>{
+if (!METRICOOL_DISABLED) test('analytics non-JSON, invalid JSON, unknown shape and HTTP errors stay held with bounded codes',async()=>fixture(async root=>{
  for(const [response,code]of [
   [()=>new Response('private csv body',{headers:{'content-type':'text/csv'}}),'analytics_json_response_required'],
   [()=>new Response('private invalid body',{headers:{'content-type':'application/json'}}),'analytics_json_invalid'],
@@ -239,7 +245,7 @@ test('analytics non-JSON, invalid JSON, unknown shape and HTTP errors stay held 
  }
 }));
 
-test('a receipt from the rejected date contract is refreshed once, then the corrected contract reuses its cache',async()=>fixture(async root=>{
+if (!METRICOOL_DISABLED) test('a receipt from the rejected date contract is refreshed once, then the corrected contract reuses its cache',async()=>fixture(async root=>{
  await save(root,'reports/clippers-account-analytics/latest.json',{schemaVersion:1,date:'2026-11-18',generatedAt:now().toISOString(),readOnly:true,paidSpendUsd:0,accounts:DESTINATIONS.map(d=>({...d,status:'held',reason:'analytics_provider_read_unavailable',posts:[]}))});
  let calls=0;const adapter={async accountAnalytics(){calls++;return {posts:[],receivedRows:0,rejectedRows:0};}};
  const r=await collectClippersAccountAnalytics({workspaceRoot:root,now:now(),env:{},adapter});assert.equal(r.reused,false);assert.equal(r.adapterContract,'utc-local-v1');assert.equal(calls,5);
@@ -319,7 +325,7 @@ test('manual Metricool observations remain separate from canonical execution and
 }));
 
 
-test('New York Facebook cannot dispatch without fresh matching identity and publish permission',async()=>{
+if (!METRICOOL_DISABLED) test('New York Facebook cannot dispatch without fresh matching identity and publish permission',async()=>{
  const destination=DESTINATIONS.find(d=>d.brandId===6595747&&d.network==='facebook');
  for(const [identity,canPublish,expected] of [['1198281286708321',false,'destination_publish_permission_missing'],['1193011863901514',true,'destination_identity_unverified']]){
   const calls:any[]=[];const adapter=createPortfolioMetricool({token:'synthetic-test-token',userId:12,env:{CLIPPERS_RUNTIME:'cloud'},fetcher:async(resource:any,options:any)=>{calls.push({url:String(resource),method:options?.method??'GET'});assert.match(String(resource),/simpleProfiles/);return new Response(JSON.stringify([{id:6595747,facebookPageId:identity,canPublish}]),{headers:{'content-type':'application/json'}});}});
@@ -336,3 +342,24 @@ test('read-only observation identities track current targets and retain legacy a
 test('installed historical account names remain readable on the wire without admitting duplicate identities',async()=>fixture(async root=>{
  const r=await base(root);r.accounts=r.accounts.slice(0,4);r.accounts[0].account='streamersclips';r.accounts[0].key='6431685:tiktok:streamersclips';r.accounts[2].account='ynb4b6r6';r.accounts[2].key='6591612:tiktok:ynb4b6r6';assert.ok(parseClippersOrchestraStatus(r,NOW));const bad=structuredClone(r);bad.accounts[1]={...r.accounts[0],account:'streamersus',key:'6431685:tiktok:streamersus'};assert.equal(parseClippersOrchestraStatus(bad,NOW),null);
 }));
+
+if (METRICOOL_DISABLED) {
+ test('offline analytics refuse both injected adapters and automatic discovery without replacing local evidence',async()=>fixture(async root=>{
+  const file='reports/clippers-account-analytics/latest.json';
+  const snapshot={schemaVersion:1,date:'2026-11-17',generatedAt:'2026-11-17T18:00:00Z',readOnly:true,paidSpendUsd:0,accounts:[]};
+  await save(root,file,snapshot);
+  const before=await readFile(path.join(root,file),'utf8');
+  const touched:string[]=[];
+  const forbidden=(name:string)=>async()=>{touched.push(name);throw Error('unexpected transport');};
+  for(const adapter of [undefined,{accountAnalytics:forbidden('adapter')}]) {
+   await assert.rejects(collectClippersAccountAnalytics({workspaceRoot:root,now:now(),env:{},adapter,fetcher:forbidden('fetch')}),{message:'METRICOOL_DISABLED'});
+  }
+  assert.throws(()=>createPortfolioMetricool({token:'synthetic-test-token',userId:12,fetcher:forbidden('discovery')}),{message:'METRICOOL_DISABLED'});
+  assert.deepEqual(touched,[]);
+  assert.equal(await readFile(path.join(root,file),'utf8'),before);
+  const report=await base(root);
+  assert.ok(parseClippersOrchestraStatus(report,NOW));
+  assert.equal(report.roles.find((role:any)=>role.stage==='publisher').outcomes.length,0);
+  assert.ok(report.accounts.every((row:any)=>row.confirmedScheduledOrPublished===null));
+ }));
+}

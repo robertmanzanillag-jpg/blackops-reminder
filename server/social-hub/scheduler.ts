@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { checkedSocialFetch, mediaProblem } from "./checked-media";
 import {
   engagementOf,
   validateSocialPost,
@@ -13,7 +14,7 @@ import {
 } from "@shared/social-hub";
 import { collectPostMetrics, summarizeMetrics } from "./analytics";
 import { kvGet, kvSet } from "./persist";
-import { SOCIAL_PROVIDERS, SocialPublishError, type FetchLike, type SocialCredentialStore, type SocialProvider } from "./providers";
+import { SOCIAL_PROVIDERS, SocialPublishError, YOUTUBE_DAILY_UPLOAD_CAP, type FetchLike, type SocialCredentialStore, type SocialProvider } from "./providers";
 
 export interface SocialHubStore {
   load(): SocialHubState;
@@ -88,7 +89,7 @@ export class SocialHub {
   constructor(opts: SocialHubOptions) {
     this.opts = opts;
     this.providers = { ...SOCIAL_PROVIDERS, ...(opts.providers ?? {}) } as Record<SocialNetwork, SocialProvider>;
-    this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.fetchImpl = checkedSocialFetch(opts.fetchImpl ?? fetch);
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -105,6 +106,8 @@ export class SocialHub {
   /** Entry point for Robert, la fábrica and la oficina. */
   create(input: SocialPostInput): SocialPost {
     const problems = validateSocialPost(input);
+    const issue = mediaProblem(input.mediaUrls);
+    if (issue) problems.push(issue);
     if (problems.length) throw new SocialHubValidationError(problems);
     const state = this.opts.store.load();
     const publishAt = !input.publishAt || input.publishAt === "best"
@@ -221,7 +224,8 @@ export class SocialHub {
       const nowIso = this.now().toISOString();
       const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso);
       const done: SocialPost[] = [];
-      for (const p of due) done.push(await this.publishNow(p.id));
+      // A held legacy post must not stop unrelated clips or consume attempts.
+      for (const p of due) if (!mediaProblem(p.mediaUrls)) done.push(await this.publishNow(p.id));
       return done;
     } finally {
       this.running = false;
@@ -232,6 +236,8 @@ export class SocialHub {
     if (!this.opts.publishingEnabled) throw new Error("Publicación externa apagada (SOCIAL_HUB_PUBLISHING_ENABLED≠true).");
     const post = this.mutate(id, (p) => {
       if (p.status !== "scheduled" && p.status !== "partially_published") throw new Error(`Post en estado ${p.status}`);
+      const issue = mediaProblem(p.mediaUrls);
+      if (issue) throw new SocialHubValidationError([issue]);
       p.status = "publishing";
     });
     const maxAttempts = this.opts.maxAttempts ?? 3;
@@ -240,6 +246,11 @@ export class SocialHub {
       if (result.status === "published") continue;
       const cred = await this.opts.credentials.get(target.network, target.accountId);
       if (!cred) { result.status = "failed"; result.error = "cuenta no conectada"; continue; }
+      if (target.network === "youtube" && this.youtubeUploadsOnDay(target.accountId, post) >= YOUTUBE_DAILY_UPLOAD_CAP) {
+        result.status = "failed";
+        result.error = `youtube: dailyCapReached: ya hay ${YOUTUBE_DAILY_UPLOAD_CAP} Shorts hoy en este canal (límite para no agotar la cuota de la API)`;
+        continue;
+      }
       while (result.attempts < maxAttempts) {
         result.attempts++;
         try {
@@ -256,6 +267,14 @@ export class SocialHub {
     const ok = post.results.filter((r) => r.status === "published").length;
     post.status = ok === post.results.length ? "published" : ok > 0 ? "partially_published" : "failed";
     return this.mutate(id, (p) => { p.status = post.status; p.results = post.results; });
+  }
+
+  /** YouTube uploads already published on the post's Pacific-time day (the API quota resets at midnight PT). */
+  youtubeUploadsOnDay(accountId: string, post: Pick<SocialPost, "id" | "publishAt">): number {
+    const day = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+    const d = day(post.publishAt);
+    return this.opts.store.load().posts.filter((p) => p.id !== post.id && day(p.publishAt) === d
+      && p.results.some((r) => r.network === "youtube" && r.accountId === accountId && r.status === "published")).length;
   }
 
   private mutate(id: string, fn: (p: SocialPost) => void): SocialPost {

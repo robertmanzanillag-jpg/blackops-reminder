@@ -34,6 +34,7 @@ const PUBLIC_API_PATHS = [
   "/api/clippers/office-ingest",
   // Social Hub OAuth return: protected by the one-time state minted in the owner-only /oauth/start (server/social-hub/oauth.ts).
   "/api/social-hub/oauth/callback",
+  "/api/social-hub/youtube/oauth/callback",
 ];
 
 // These device endpoints remain protected by the BlackRoom bearer token in
@@ -166,6 +167,10 @@ export function isPublicApiRequest(req: Request): boolean {
   }
   // KONG Mirror Lab reports: the handler requires the HMAC signature and a fresh timestamp.
   if (path === "/api/integrations/kong/mirror-reports") {
+    return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
+  }
+  // Repair orders link: the handler requires the linked computer's Ed25519 signature and a fresh nonce.
+  if (path === "/api/integrations/office-repairs/link") {
     return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
   }
   return isPublicApiPath(path);

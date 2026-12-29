@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -340,7 +341,7 @@ function proofCompletionChecklist(task) {
     return [
       ...base,
       "Scope name in the CSV exactly matches the portal permission or app-review scope.",
-      "Use-case note mentions owned/permissioned clips and Metricool approval_required publishing.",
+      "Use-case note mentions owned or permissioned clips and approval_required publishing.",
       "requested means submitted and waiting; approved means the portal already granted the scope.",
     ];
   }
@@ -349,7 +350,7 @@ function proofCompletionChecklist(task) {
       ...base,
       "Profile/channel URL is real and belongs to the expected Clippers account.",
       "Manager/owner proof is referenced without storing login details or private screenshots.",
-      "Metricool connected-profile proof is included when this platform is part of the launch lane.",
+      "The owner supplied proof for the exact account and platform.",
     ];
   }
   return base;
@@ -374,7 +375,7 @@ function proofEvidenceExamples(task) {
     return [
       "Profile/channel URL for the exact account.",
       "Account manager/owner proof reference without credentials.",
-      "Metricool connected-profile proof reference when applicable.",
+      "Proof of ownership for the exact profile.",
     ];
   }
   return ["Real non-secret proof reference from the official portal."];
@@ -450,7 +451,7 @@ function accountTask(row) {
       "real profile/channel URL",
       "account owner/manager proof",
       "2FA or recovery method proof without secrets",
-      "Metricool connected profile proof when applicable",
+      "Evidence of access to the exact profile",
     ],
     safeNotes: "Do not store passwords, recovery codes, cookies, tokens, or private screenshots in this repo.",
     nextStep: row.nextStep,
@@ -503,7 +504,7 @@ function permissionTasks(row) {
       "approval screenshot or portal/ticket note without secrets",
       "reviewer use-case note showing owned/permissioned content and approval_required publishing",
     ],
-    safeNotes: "Blocked permissions keep Direct API disabled; Metricool approval_required can continue for connected TikTok lanes.",
+    safeNotes: "Blocked permissions keep direct publishing disabled. Preserve the approval_required queue.",
     nextStep: item.nextStep || row.nextStep,
   }));
 }
@@ -575,7 +576,7 @@ function operatorActionFor(row) {
   if (row.lane === "permission") {
     return `Open ${row.platform} developer portal, request or confirm ${row.scope}, then fill ${row.proofPath}.`;
   }
-  return `Open the ${row.platform} account/profile, verify ownership or Metricool connection, then fill ${row.proofPath}.`;
+  return `Open the ${row.platform} account/profile, verify account ownership, then fill ${row.proofPath}.`;
 }
 
 function proofTodoRow(task) {
@@ -874,7 +875,7 @@ function buildCloseoutWorkBlocks(operatorQueue) {
       estimatedMinutes: 60,
       doneCriteria: [
         "Permission request or approval proof recorded for every scope in this block.",
-        "Use-case notes mention owned/permissioned content and Metricool approval_required publishing.",
+        "Use-case notes mention owned or permissioned content and approval_required publishing.",
         "No OAuth tokens, client secrets, signed URLs or private screenshots are stored.",
       ],
     },
@@ -885,7 +886,7 @@ function buildCloseoutWorkBlocks(operatorQueue) {
       estimatedMinutes: 75,
       doneCriteria: [
         "Account/profile ownership or manager proof recorded for every account row.",
-        "Metricool connected-profile proof recorded when the platform is part of the MVP lane.",
+        "Owner evidence for the intended profile is recorded.",
         "2FA/recovery proof is referenced without storing recovery codes.",
       ],
     },
@@ -1038,9 +1039,9 @@ function buildGoLiveAudit(summary, artifactSafety, evidenceImport) {
     },
     {
       id: "metricool_publish_mode",
-      label: "Metricool stays approval_required with no automatic sending",
-      status: summary.metricool.publishMode === "approval_required" && summary.metricool.readyToSend === 0 ? "verified" : "blocked",
-      blocker: summary.metricool.publishMode === "approval_required" && summary.metricool.readyToSend === 0
+      label: METRICOOL_DISABLED ? "Metricool disabled. Pending approvals remain on hold." : "Metricool stays approval_required with no automatic sending",
+      status: !METRICOOL_DISABLED && summary.metricool.publishMode === "approval_required" && summary.metricool.readyToSend === 0 ? "verified" : "blocked",
+      blocker: METRICOOL_DISABLED ? "METRICOOL_DISABLED" : summary.metricool.publishMode === "approval_required" && summary.metricool.readyToSend === 0
         ? ""
         : `Metricool publish mode is ${summary.metricool.publishMode}; readyToSend is ${summary.metricool.readyToSend}.`,
     },
@@ -1266,7 +1267,7 @@ function buildPortalCloseoutBoard(rows, summary) {
           `Open the official ${platform} portal link before editing proof files.`,
           "Complete the portal action and save only a non-secret proof reference.",
           "Fill the matching proof file and external-closeout-evidence-import.csv starter row.",
-          "Run Validate before Apply; Metricool stays approval_required with ready_to_send 0.",
+          "Run Validate before Apply. The approval_required workflow cannot send a post.",
         ],
       };
     });
@@ -1360,7 +1361,7 @@ function buildOperatorActionSheet(summary, audit, officialPermissionSourceAudit 
       ],
       copyNote: [
         `Request ${row.platform} permission ${summary.tasks.find((task) => task.id === row.id)?.scope || row.id}.`,
-        "Use case: owned or permissioned short-form clips, scheduled through Metricool approval_required.",
+        "Owned or permissioned short-form clips use an approval_required workflow.",
         "Evidence: save request/approval ticket and proof path, without credentials or private values.",
       ].join(" "),
       proofPath: row.proofPath,
@@ -1419,17 +1420,17 @@ function buildOperatorActionSheet(summary, audit, officialPermissionSourceAudit 
         requiredStatus: row.requiredStatus,
         portalUrl: row.portalUrl,
         expectedHandle,
-        metricoolBridgeNeeded: row.accountId === "sports-daily" || row.accountId === "meme-radar",
+        metricoolBridgeNeeded: !METRICOOL_DISABLED && (row.accountId === "sports-daily" || row.accountId === "meme-radar"),
         evidenceNeeded: [
           "Public profile/channel URL.",
           "Ownership or manager proof reference without private screenshots.",
           "2FA/recovery method proof reference without recovery values.",
-          ...(row.accountId === "sports-daily" || row.accountId === "meme-radar" ? ["Metricool connected-profile proof for the MVP publishing bridge."] : []),
+          ...(!METRICOOL_DISABLED && (row.accountId === "sports-daily" || row.accountId === "meme-radar") ? ["Metricool connected-profile proof for the MVP publishing bridge."] : []),
         ],
         copyNote: [
           `Create or verify ${row.platform} account for ${row.accountId}.`,
           expectedHandle ? `Expected handle hint: ${expectedHandle}.` : "",
-          "Record public profile URL, owner/manager proof, and Metricool connected-profile proof when required.",
+          "Record the public profile URL and evidence of owner or manager access.",
           "Do not store login credentials, recovery values, cookies, or private screenshots.",
         ].filter(Boolean).join(" "),
         proofPath: row.proofPath,
@@ -1449,7 +1450,7 @@ function buildOperatorActionSheet(summary, audit, officialPermissionSourceAudit 
         publicBaseUrl: row.redirectUri ? safeOriginFromRedirect(row.redirectUri) : "",
         missingEnvVars: task.missingEnvVars || [],
         appIdentifierField: row.platform === "youtube" ? "GOOGLE_CLIENT_ID / OAuth client id" : row.platform === "instagram" ? "META_APP_ID" : "TIKTOK_CLIENT_KEY / app id",
-        appReviewUseCase: "Short-form clipping workspace for owned, licensed, or permissioned content. Publishing remains approval_required through Metricool until Robert explicitly enables any real posting.",
+        appReviewUseCase: "Short-form clipping workspace for owned, licensed, or permissioned content. Publishing remains approval_required. Only the owner can authorize posting.",
         evidenceNeeded: [
           "Developer app id/client key/project id.",
           "Public redirect URI registered in the platform portal.",
@@ -1511,7 +1512,7 @@ function buildOperatorActionSheet(summary, audit, officialPermissionSourceAudit 
     guardrails: [
       "Do the portal action first; only then paste proof into the proof file and evidence CSV.",
       "Do not store passwords, cookies, recovery codes, OAuth private values, developer app private values, or signed private URLs.",
-      "Metricool remains approval_required; this sheet does not enable automatic publishing.",
+      METRICOOL_DISABLED ? "Metricool is disabled. This sheet cannot authorize publishing." : "Metricool remains approval_required; this sheet does not enable automatic publishing.",
     ],
   };
 }
@@ -1974,7 +1975,7 @@ async function main() {
     operatorQueue,
     nextStep: blocked
       ? "Complete these external portal actions, replace proof stubs with real non-secret evidence, then validate the evidence import gate."
-      : "Run final browser QA and keep Metricool approval_required until Robert explicitly enables real publishing.",
+      : "Run final browser QA. Publishing requires separate owner approval.",
   };
   const closeoutMarkdown = renderMarkdown(summary);
   const closeoutCsv = renderTaskCsv(summary);

@@ -4,7 +4,7 @@ import express, { type Express, type Request, type Response } from "express";
 import { NETWORK_CAPABILITIES, SOCIAL_NETWORKS, type SocialNetwork, type SocialPostInput, type SocialPostStatus } from "@shared/social-hub";
 import { getCurrentUserId, getSystemUserId } from "../user-context";
 import { envCredentialStore, listEnvAccounts } from "./providers";
-import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredentialStore, OAUTH_APPS, removeToken, tokenStoreStatus } from "./oauth";
+import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredentialStore, oauthMissing, oauthRedirectUri, removeToken, tokenStoreStatus, YOUTUBE_CALLBACK_PATH } from "./oauth";
 import { publishingCapability } from "../social-publishing/provider";
 import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
@@ -80,30 +80,34 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     let tokens: ReturnType<typeof loadTokens> = [];
     try { tokens = loadTokens(); } catch { tokens = []; }
     return {
-      apps: Object.fromEntries(SOCIAL_NETWORKS.map((n) => [n, { ready: oauthConfigured(n), needs: [OAUTH_APPS[n].clientIdEnv, OAUTH_APPS[n].clientSecretEnv] }])),
+      apps: Object.fromEntries(SOCIAL_NETWORKS.map((n) => [n, { ready: oauthConfigured(n), needs: oauthMissing(n) }])),
       storage: { ...kvStatus(), tokens: tokenStoreStatus() },
       connected: tokens.map((t) => ({ network: t.network, accountId: t.accountId, label: t.label, connectedAt: t.connectedAt, expiresAt: t.expiresAt })),
     };
   }));
   app.get("/api/social-hub/oauth/start/:network", async (req, res) => {
     if (!isOwner(req)) return res.status(403).send("Solo el propietario puede conectar cuentas.");
-    try { await socialHubReady(); res.redirect(buildAuthUrl(asNetwork(req.params.network))); }
+    try { await socialHubReady(); res.redirect(buildAuthUrl(asNetwork(req.params.network), `https://${req.get("host")}`)); }
     catch (e) { res.status(400).send(e instanceof Error ? e.message : "Error"); }
   });
   // The callback is protected by the one-time state created in /start (which is owner-only).
-  app.get("/api/social-hub/oauth/callback", async (req, res) => {
+  const oauthCallback = (expect?: "youtube") => async (req: Request, res: Response) => {
     res.set("Cache-Control", "no-store");
     const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
     try {
       if (req.query.error) throw new Error(String(req.query.error_description ?? req.query.error));
       await socialHubReady();
-      const rows = await completeOAuth(String(req.query.state ?? ""), String(req.query.code ?? ""));
+      const rows = await completeOAuth(String(req.query.state ?? ""), String(req.query.code ?? ""), fetch, expect);
       await kvFlushOrThrow();
       res.type("html").send(`<meta charset="utf-8"><h2>Conectado ✅</h2><ul>${rows.map((r) => `<li>${esc(r.network)}: ${esc(r.label)}</li>`).join("")}</ul><p>Ya puedes cerrar esta pestaña.</p>`);
     } catch (e) {
       res.status(400).type("html").send(`<meta charset="utf-8"><h2>No se pudo conectar</h2><p>${esc(e instanceof Error ? e.message : "Error")}</p>`);
     }
-  });
+  };
+  app.get("/api/social-hub/oauth/callback", oauthCallback());
+  // YouTube has its own callback (own Google consent, own per-channel refresh token; never the Drive token).
+  app.get(YOUTUBE_CALLBACK_PATH, oauthCallback("youtube"));
+  app.get("/api/social-hub/youtube/redirect-uri", h((req) => ({ redirectUri: oauthRedirectUri("youtube", `https://${req.get("host")}`) })));
   app.post("/api/social-hub/connections/:network/:accountId/disconnect", h((req) => { removeToken(asNetwork(req.params.network), String(req.params.accountId)); return { ok: true }; }));
   // ---- Archivos (subir desde el panel) ----
   app.post("/api/social-hub/media", express.raw({ type: () => true, limit: MEDIA_MAX_BYTES }), async (req, res) => {

@@ -3,7 +3,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import {
   createMetricoolAnalyticsScheduler,
   getMetricoolAnalyticsSyncConfig,
@@ -12,6 +15,89 @@ import {
   parseMetricoolPostMetrics,
   syncMetricoolAnalytics,
 } from "../server/metricool-analytics-sync";
+
+
+// Retain the old provider-contract fixtures for a reviewed rollback. In the
+// disconnected build every case exercises the real refusal, with no external IO.
+async function assertSyncBlocked(t: TestContext, env: NodeJS.ProcessEnv, concurrent = false) {
+  const effects: string[] = [];
+  const forbidden = (name: string) => (): never => {
+    effects.push(name);
+    throw Error("unexpected effect: " + name);
+  };
+  const fetch = forbidden("transport");
+  // Trap these too in case a regression ignores the injected transport or writes
+  // a local status, a ledger or usage data before checking the shutdown policy.
+  t.mock.method(globalThis, "fetch", fetch);
+  t.mock.method(fs, "readFile", forbidden("readFile"));
+  t.mock.method(fs, "mkdir", forbidden("mkdir"));
+  t.mock.method(fs, "writeFile", forbidden("writeFile"));
+  t.mock.method(fs, "rename", forbidden("rename"));
+  syncBuiltinESMExports();
+  try {
+    const input = {
+      env, fetch, now: forbidden("start"),
+      get workspaceDir(): string { return forbidden("workspace")(); },
+    };
+    const first = syncMetricoolAnalytics(input);
+    if (concurrent) assert.equal(syncMetricoolAnalytics(input), first);
+    const result = await first;
+    assert.equal(result.status, "blocked");
+    assert.equal(result.lastError, "METRICOOL_DISABLED");
+    assert.equal(result.enabled, false);
+    assert.equal(result.configured, Boolean(env.METRICOOL_USER_TOKEN && env.METRICOOL_USER_ID));
+    assert.equal(result.lastRunAt, null);
+    assert.equal(result.lastSuccessAt, null);
+    assert.equal(result.source, "none");
+    assert.deepEqual(result.brands, []);
+    assert.equal(result.postsSeen, 0);
+    assert.equal(result.metricsRecorded, 0);
+    assert.equal(result.duplicatesSkipped, 0);
+    assert.equal(result.unmatchedSkipped, 0);
+    assert.equal("seen" in result, false);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-only/);
+    assert.deepEqual(effects, []);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+}
+
+async function assertSchedulerBlocked(at: string, scenario: string) {
+  const effects: string[] = [];
+  const deny = (operation: string) => (): never => {
+    effects.push(operation);
+    throw Error(operation);
+  };
+  let now = new Date(at);
+  const scheduler = createMetricoolAnalyticsScheduler({
+    env: { METRICOOL_ANALYTICS_SYNC_ENABLED: "true", METRICOOL_ANALYTICS_SYNC_HOUR: "6",
+      METRICOOL_ANALYTICS_SYNC_MINUTE: "45", METRICOOL_ANALYTICS_SYNC_TIMEOUT_MS: "5000",
+      METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token" } as NodeJS.ProcessEnv,
+    now: () => now,
+    getUserIds: deny("listUsers"), getAutomations: deny("readAutomations"), recordRun: deny("recordSpendOrRun"),
+    setInterval: deny("schedule"), clearInterval: deny("clearInterval"),
+    setTimeout: deny("deadline"), clearTimeout: deny("clearTimeout"),
+    sync: async () => {
+      effects.push("sync");
+      if (scenario === "manual-rejection") throw Error("provider_unavailable");
+      return new Promise<never>(() => {});
+    },
+    log: deny("log"), logError: deny("logError"),
+  });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(scheduler.start().started, false);
+    assert.equal(await scheduler.runNow(), "skipped");
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(scheduler.status(), {
+      enabled:false, started:false, running:false, runCount:0, completedCount:0,
+      skippedCount:i+1, lastStartedAt:null, lastFinishedAt:null, lastError:null,
+    });
+    scheduler.stop();
+    now = new Date(+now + 86400000);
+  }
+  assert.deepEqual(effects, []);
+}
 
 function response(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -50,7 +136,8 @@ test("parses official Metricool MCP Facebook post fields", () => {
   }]);
 });
 
-test("falls back to the official Metricool MCP when the undocumented analytics endpoint is empty", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "falls back to the official Metricool MCP when the undocumented analytics endpoint is empty", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_ANALYTICS_SYNC_ENABLED:"true" } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-mcp-"));
   await writeFile(path.join(workspaceDir, "metricool-delivery-ledger.json"), JSON.stringify({ entries: [{
     queueItemId: "queue-mcp",
@@ -91,7 +178,8 @@ test("falls back to the official Metricool MCP when the undocumented analytics e
   assert.equal(result.metricsRecorded, 1);
 });
 
-test("splits an oversized Metricool MCP analytics range and merges the smaller responses", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "splits an oversized Metricool MCP analytics range and merges the smaller responses", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_ANALYTICS_LOOKBACK_DAYS:"90" } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-split-"));
   await writeFile(path.join(workspaceDir, "metricool-delivery-ledger.json"), JSON.stringify({ entries: [
     { queueItemId: "queue-left", eventId: "event-left", lane: "miami-news", platform: "facebook", blogId: "miami-1", metricoolPostId: "post-left", scheduledFor: "2026-07-25T14:00:00.000Z" },
@@ -127,7 +215,8 @@ test("splits an oversized Metricool MCP analytics range and merges the smaller r
   assert.doesNotMatch(result.lastError || "", /maximum allowed size|narrow the query/i);
 });
 
-test("syncs Facebook analytics for both local-news brands and deduplicates observations", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "syncs Facebook analytics for both local-news brands and deduplicates observations", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_MIAMI_NEWS_BLOG_ID:"fixture-only-miami", METRICOOL_NY_NEWS_BLOG_ID:"fixture-only-ny" } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-"));
   await writeFile(path.join(workspaceDir, "metricool-delivery-ledger.json"), JSON.stringify({ entries: [
     { queueItemId: "queue-1", eventId: "event-1", lane: "miami-news", platform: "facebook", blogId: "miami-1", metricoolPostId: "post-1" },
@@ -167,7 +256,8 @@ test("syncs Facebook analytics for both local-news brands and deduplicates obser
   assert.equal("seen" in publicStatus, false);
 });
 
-test("recognizes pre-upgrade analytics fingerprints after reach and video-view fields are added", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "recognizes pre-upgrade analytics fingerprints after reach and video-view fields are added", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_ANALYTICS_SYNC_ENABLED:"false" } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-legacy-fingerprint-"));
   const post = { postId: "post-legacy", queueItemId: null, contentHash: null, observedAt: "2026-07-26T12:00:00Z", impressions: 42, engagements: 3, clicks: 0, shares: 0 };
   const { createHash } = await import("node:crypto");
@@ -191,7 +281,8 @@ test("recognizes pre-upgrade analytics fingerprints after reach and video-view f
   assert.equal(result.duplicatesSkipped, 1);
 });
 
-test("daily scheduler runs at the configured New York time and records a single run per date", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "daily scheduler runs at the configured New York time and records a single run per date", async () => {
+  if (METRICOOL_DISABLED) return assertSchedulerBlocked("2026-07-27T10:45:00Z", "daily");
   let now = new Date("2026-07-27T10:45:00Z");
   let tick: (() => void) | undefined;
   let syncCount = 0;
@@ -200,7 +291,7 @@ test("daily scheduler runs at the configured New York time and records a single 
     now: () => now,
     setInterval: (callback) => { tick = callback; return { unref() {} }; },
     clearInterval: () => {},
-    sync: async () => { syncCount += 1; return { enabled: true, configured: true, lastRunAt: now.toISOString(), lastSuccessAt: now.toISOString(), lastError: null, brands: [], postsSeen: 1, metricsRecorded: 1, duplicatesSkipped: 0, lookbackDays: 30, source: "metricool", status: "completed" }; },
+    sync: async () => { syncCount += 1; return { enabled: true, configured: true, lastRunAt: now.toISOString(), lastSuccessAt: now.toISOString(), lastError: null, brands: [], postsSeen: 1, metricsRecorded: 1, duplicatesSkipped: 0, unmatchedSkipped: 0, lookbackDays: 30, source: "metricool", status: "completed" }; },
     getUserIds: async () => [],
     recordRun: async () => null,
     log: () => {},
@@ -218,7 +309,8 @@ test("daily scheduler runs at the configured New York time and records a single 
   scheduler.stop();
 });
 
-test("daily scheduler catches up after a Replit restart misses the exact configured minute", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "daily scheduler catches up after a Replit restart misses the exact configured minute", async () => {
+  if (METRICOOL_DISABLED) return assertSchedulerBlocked("2026-07-27T15:20:00Z", "daily");
   let now = new Date("2026-07-27T15:20:00Z"); // 11:20 America/New_York
   let tick: (() => void) | undefined;
   let syncCount = 0;
@@ -245,12 +337,13 @@ test("daily scheduler catches up after a Replit restart misses the exact configu
 });
 
 test("uses a daily 06:45 default and can be disabled without touching credentials", () => {
-  assert.deepEqual(getMetricoolAnalyticsSyncConfig({}), { enabled: true, hour: 6, minute: 45, lookbackDays: 30, timeoutMs: 30_000 });
+  assert.deepEqual(getMetricoolAnalyticsSyncConfig({}), { enabled: !METRICOOL_DISABLED, hour: 6, minute: 45, lookbackDays: 30, timeoutMs: 30_000 });
   assert.equal(getMetricoolAnalyticsSyncConfig({ METRICOOL_ANALYTICS_SYNC_ENABLED: "false" }).enabled, false);
 });
 
 for (const scenario of ["manual-timeout", "scheduled-timeout", "manual-rejection"]) {
-  test(`scheduler contains ${scenario} failure without terminating HTTP service`, { timeout: 25_000 }, () => {
+  test(METRICOOL_DISABLED ? `scheduler blocks ${scenario} before any work` : `scheduler contains ${scenario} failure without terminating HTTP service`, { timeout: 25_000 }, async () => {
+    if (METRICOOL_DISABLED) return assertSchedulerBlocked("2026-07-27T15:20:00Z", scenario);
     // A separate strict Node process proves there is no unhandled rejection.
     // All integration dependencies are fake; no app startup or credentials.
     const script = `
@@ -354,7 +447,8 @@ for (const scenario of ["manual-timeout", "scheduled-timeout", "manual-rejection
   });
 }
 
-test("fails closed when credentials exist but neither local-news brand is connected", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "fails closed when credentials exist but neither local-news brand is connected", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_ANALYTICS_SYNC_TIMEOUT_MS:"5000" } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-blocked-"));
   const result = await syncMetricoolAnalytics({
     workspaceDir,
@@ -367,7 +461,8 @@ test("fails closed when credentials exist but neither local-news brand is connec
   assert.equal(result.metricsRecorded, 0);
 });
 
-test("matches an owned post by copy hash when Metricool omits the delivery and queue IDs", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "matches an owned post by copy hash when Metricool omits the delivery and queue IDs", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, {  } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-copy-match-"));
   const copy = "ESPAÑOL / ENGLISH | Cierre verificado en Miami. Fuente oficial: https://example.gov/road";
   const normalized = copy.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase("es-US");
@@ -392,7 +487,8 @@ test("matches an owned post by copy hash when Metricool omits the delivery and q
   assert.equal(result.unmatchedSkipped, 0);
 });
 
-test("does not advance lastSuccessAt when every connected analytics request fails", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "does not advance lastSuccessAt when every connected analytics request fails", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_ANALYTICS_LOOKBACK_DAYS:"1" } as NodeJS.ProcessEnv);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-errors-"));
   const env = { METRICOOL_USER_TOKEN: "configured-token", METRICOOL_USER_ID: "3558197" };
   const now = new Date("2026-07-27T15:00:00Z");
@@ -409,7 +505,8 @@ test("does not advance lastSuccessAt when every connected analytics request fail
   assert.match(result.lastError || "", /plan_required/);
 });
 
-test("serializes overlapping manual and scheduled sync calls", async () => {
+test((METRICOOL_DISABLED ? "offline guard: " : "") + "serializes overlapping manual and scheduled sync calls", async (t) => {
+  if (METRICOOL_DISABLED) return assertSyncBlocked(t, { METRICOOL_USER_ID:"fixture-only-id", METRICOOL_USER_TOKEN:"fixture-only-token", METRICOOL_ANALYTICS_SYNC_ENABLED:"true" } as NodeJS.ProcessEnv, true);
   const workspaceDir = await mkdtemp(path.join(tmpdir(), "metricool-analytics-lock-"));
   let profileCalls = 0;
   const fetcher: typeof fetch = async (input) => {

@@ -14,10 +14,14 @@ const BADGE: Record<FactoryAgentRow["state"], [string, string]> = {
   bloqueado: ["Bloqueado", "bg-rose-500/15 text-rose-300 border-rose-400/30"],
 };
 const OPERATOR_STATE: Record<NonNullable<FactoryAgentsView["operator"]>["state"], string> = {
-  disabled: "Desactivado", starting: "Comprobando", ready: "Listo", blocked: "Bloqueado",
+  disabled: "Desactivado", standby: "En espera", starting: "Comprobando", ready: "Listo", blocked: "Bloqueado",
 };
 const OPERATOR_REASON: Record<string, string> = {
   FACTORY_OPERATOR_AUTOSTART_DISABLED: "El arranque automático no está habilitado.",
+  FACTORY_OPERATOR_GITHUB_LANE_ONLY: "Las órdenes las hace la fábrica de GitHub. Este servidor no tiene Docker, así que no trabaja ni gasta.",
+  FACTORY_OPERATOR_GITHUB_LANE_PRIMARY: "Las órdenes las hace la fábrica de GitHub. Este servidor es solo el respaldo.",
+  FACTORY_OPERATOR_WAITING_FOR_ORDER: "Apagado hasta que haya una orden permitida.",
+  FACTORY_OPERATOR_FACTORY_PAUSED: "La fábrica está pausada.",
   FACTORY_OPERATOR_PRODUCTION_ONLY: "El operador solo arranca en producción.",
   FACTORY_OPERATOR_PREFLIGHT_RUNNING: "Comprobando Docker, credenciales, créditos y repositorio antes de admitir órdenes.",
   FACTORY_OPERATOR_READY: "Preflight aprobado; admite solo órdenes permitidas.",
@@ -49,6 +53,13 @@ const OPERATOR_REASON: Record<string, string> = {
   FACTORY_OPERATOR_PRICING_EXPIRED: "La evidencia de precios venció.",
   FACTORY_ALL_PROVIDERS_CREDIT_EXHAUSTED: "No hay crédito disponible en los proveedores habilitados.",
   FACTORY_ANTHROPIC_FALLBACK_UNAVAILABLE: "No se pudo verificar el proveedor de respaldo.",
+  GRANT_EXPIRED: "La autorización de crédito compartido ya no está vigente.",
+  PRICING_EXPIRED: "Venció la tarifa configurada para el crédito compartido.",
+  FACTORY_OPERATOR_DATABASE_TIMEOUT: "Se agotó el tiempo de conexión a la base de datos.",
+  FACTORY_OPERATOR_DATABASE_DISCONNECTED: "Se interrumpió la conexión a la base de datos.",
+  FACTORY_DOCKER_BASE_FINGERPRINT_MISMATCH: "Los archivos del ejecutor no coinciden con la rama de fábrica.",
+  FACTORY_DOCKER_BASE_FINGERPRINT_UNVERIFIED: "No se pudo verificar la versión de los archivos del ejecutor.",
+  FACTORY_OPERATOR_PREFLIGHT_TIMEOUT: "Se agotó el tiempo de comprobación antes del arranque.",
   FACTORY_OPERATOR_PREFLIGHT_FAILED: "El preflight no se pudo confirmar.",
 };
 const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"]];

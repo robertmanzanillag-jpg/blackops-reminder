@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { applyFactoryOperatorActivationWindow, buildDefaultAsistenteOperatorConfig, createAsistenteOperatorComposition, FACTORY_OPERATOR_LEGACY_ORDER_ID, STALE_ADMISSION_HOLD_MS, validateAsistenteOperatorConfig, type AsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
+import { applyFactoryOperatorActivationWindow, buildDefaultAsistenteOperatorConfig, createAsistenteOperatorComposition, factoryCheckLane, FACTORY_OPERATOR_LEGACY_ORDER_ID, STALE_ADMISSION_HOLD_MS, validateAsistenteOperatorConfig, type AsistenteOperatorConfig } from "../server/software-factory-asistente-operator";
 import { createSharedOpenAiCreditLedger, type SharedCreditState, type CreditTransaction } from "../server/shared-openai-credit-ledger";
 import { companyOrderJob } from "../server/software-factory-company";
 import { validateFactoryWorkerOptions } from "../server/software-factory-runtime";
@@ -711,4 +711,44 @@ test("settled admission whose job is queued is returned even after reservation c
     assert.equal(f.calls(), 1);
     f.jobs.length = 0;
     await assert.rejects(createAsistenteOperatorComposition(changed, f.deps).admitWithinCredits(owner, f.input), /RECEIPT_UNAVAILABLE/);
+});
+
+test("GitHub cloud lane: a config naming Actions checks needs no activation window; every Replit marker keeps it", async () => {
+    const f = await autoFixture(), cloud = { SOFTWARE_FACTORY_ENABLED: "true" };
+    assert.equal(factoryCheckLane(f.config, cloud), "actions");
+    assert.deepEqual(applyFactoryOperatorActivationWindow(f.config, cloud), validateAsistenteOperatorConfig(f.config));
+    for (const marker of [{ REPL_ID: "x" }, { REPLIT_DEPLOYMENT: "1" }]) {
+        assert.equal(factoryCheckLane(f.config, { ...cloud, ...marker }), "docker");
+        assert.throws(() => applyFactoryOperatorActivationWindow(f.config, { ...cloud, ...marker }), /ACTIVATION_TIME_REQUIRED/);
+    }
+    const since = { ...cloud, SOFTWARE_FACTORY_AUTOSTART_SINCE: "2026-12-14T03:00:00Z" };
+    assert.equal(factoryCheckLane(f.config, since), "docker");
+    assert.equal(applyFactoryOperatorActivationWindow(f.config, since).autoAdmit?.since, "2026-12-14T03:00:00.000Z");
+    assert.equal(factoryCheckLane({ ...f.config, checks: undefined }, cloud), "docker");
+});
+
+test("GitHub cloud lane: preflight needs no Docker and simulate reads the exact Actions run", async () => {
+    const f = await autoFixture(), baseSha = "a".repeat(40), headSha = "b".repeat(40), changedFiles = ["server/office-search.ts", "tests/office-search.test.ts"];
+    const run = "https://github.com/robertmanzanillag-jpg/blackops-reminder/actions/runs/77";
+    const tests = { projectId: "asistente", baseSha, headSha, kind: "tests" as const, passed: true, warnings: [], actorId: "github-actions-isolated-runner",
+        createdAt: at.toISOString(), artifactIds: [run], journeyIds: [COMPANY_ORDER_CHECKS_ID] };
+    const previous: any = { id: "previous-build", ownerKey, projectId: "asistente", kind: "build", status: "completed", key: "previous-build", createdAt: at.toISOString(), completedAt: at.toISOString(), payload: {},
+        result: { status: "completed", costCents: 0, evidence: { pipelineState: { version: 1, projectId: "asistente", rootJobId: "root", target: "staging",
+            finding: { id: "finding", kind: "improvement", regressionScenarioId: COMPANY_ORDER_CHECKS_ID, baseSha, request: "Improve office search", artifactIds: ["finding"], sourcePaths: changedFiles },
+            candidate: { projectId: "asistente", baseSha, headSha, prUrl: "https://github.com/robertmanzanillag-jpg/blackops-reminder/pull/9", builderId: "factory-remote-builder", risk: "unknown", reversible: false,
+                changedFiles, affectsContracts: true, affectsData: true, repairAttempts: 0 }, evidence: [tests], repairAttempts: 0 } } } };
+    f.store.getCompletedJob = async (_owner: string, id: string) => id === previous.id ? previous : undefined;
+    let read: any;
+    const deps: any = { ...f.deps, checkLane: "actions", readUi: async (input: any) => { read = input; return { projectId: "asistente", baseSha, headSha, kind: "simulation", passed: true, warnings: [], createdAt: at.toISOString(),
+        actorId: "trusted-office-ui-oracle", artifactIds: ["ui"], journeyIds: project.journeys, baselineJourneyIds: project.journeys, viewports: ["desktop", "mobile"], syntheticData: true, externalServicesMocked: true }; } };
+    const operator = createAsistenteOperatorComposition(f.config, deps);
+    await operator.preflight();
+    assert.equal(f.counts().githubCalls, 0);
+    const worker = await operator.createFactoryWorkerOptions();
+    const result = await worker.adapters!.simulate!.execute({ id: "simulate-job", ownerKey, projectId: "asistente", kind: "simulate", headSha, key: `${previous.id}.next`, payload: { previousJobId: previous.id, repairAttempts: 0 },
+        reservedCents: 1, recoveryCents: 0, month: "2026-11", status: "running", createdAt: at.toISOString() } as any, { signal: signal(), maxCostCents: 1 });
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.equal(read.runId, 77); assert.equal(read.headSha, headSha);
+    assert.throws(() => createAsistenteOperatorComposition({ ...f.config, checks: undefined }, deps), /CONFIGURATION_INVALID/);
+    assert.throws(() => createAsistenteOperatorComposition(f.config, { ...deps, readUi: undefined }), /CONFIGURATION_INVALID/);
 });

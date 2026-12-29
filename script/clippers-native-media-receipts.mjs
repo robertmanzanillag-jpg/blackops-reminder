@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { createPublishingClient } from './social-publishing/provider.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -34,6 +35,7 @@ export function nativeReceiptMatches(receipt,asset,sizeBytes,now=new Date()){
   receipt.verification==='anonymous_exact_bytes_sha256'&&receipt.paidSpendAllowed===false&&receipt.paidSpendUsd===0&&sha(receipt.authorizedManifestSha256)&&!Object.hasOwn(receipt,'fileId');
 }
 export async function verifyMetricoolNativeBytes(url,expectedSha,sizeBytes,{fetcher=fetch,timeoutMs=15000}={}){
+  assertMetricoolEnabled();
  if(!metricoolNativeUrl(url)||!sha(expectedSha)||!Number.isSafeInteger(sizeBytes)||sizeBytes<=0||sizeBytes>250000000)return false;
  try{const r=await fetcher(url,{headers:{accept:'video/mp4, application/octet-stream'},redirect:'error',signal:AbortSignal.timeout(Math.max(1,Math.min(timeoutMs,30000)))});
   if(!r.ok||!r.body||!/^video\/mp4(?:;|$)|^application\/octet-stream(?:;|$)/i.test(r.headers.get('content-type')??''))return false;
@@ -42,6 +44,7 @@ export async function verifyMetricoolNativeBytes(url,expectedSha,sizeBytes,{fetc
  }catch{return false;}
 }
 export async function resolveNativeMediaReceipt(root,asset,sizeBytes,{now=new Date(),fetcher=fetch,timeoutMs=15000,packet}={}){
+  assertMetricoolEnabled();
  if(!id(asset?.id)||!findDestination(asset))throw Error('native_asset_scope_invalid');
  const receipt=await readWeeklyPrivateJson(root,`${REPORT}/native-media-imports/${asset.id}.json`,null);
  if(!packet||receipt?.authorizedManifestSha256!==nativeReceiptDigest(packet)||receipt.renderRequestSha256!==packet.renderRequestSha256||!nativeReceiptMatches(receipt,asset,sizeBytes,now))throw Error('native_media_receipt_unverified');
@@ -60,6 +63,7 @@ export function approvedNativeMedia(asset,rows){
 async function save(root,relative,value){const file=path.join(root,relative);await mkdir(path.dirname(file),{recursive:true,mode:0o700});const dir=await lstat(path.dirname(file));const prior=await lstat(file).catch(e=>{if(e.code!=='ENOENT')throw e;return null;});if(!dir.isDirectory()||(dir.mode&0o077)||(process.getuid&&dir.uid!==process.getuid())||(prior&&(!prior.isFile()||prior.nlink!==1||(prior.mode&0o077)||(process.getuid&&prior.uid!==process.getuid())))||await realpath(path.dirname(file))!==path.dirname(file))throw Error('native_private_path_required');const temporary=file+'.'+randomUUID()+'.tmp';try{await writeFile(temporary,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});await rename(temporary,file);}finally{await unlink(temporary).catch(()=>{});}}
 /** Read-only observation of a real external post. Never grants publishing eligibility or learner deliveries. */
 export async function reconcileExternalMetricoolSchedule({workspaceRoot,assetId,external,now=new Date(),adapter,fetcher=fetch,env=process.env}={}){
+  assertMetricoolEnabled();
  if(!(now instanceof Date)||!Number.isFinite(+now))throw Error('external_observation_time_invalid');
  const origin=external?.origin===undefined?OWNER_UI_ORIGIN:external.origin;
  if(!knownExternalOrigin(origin))throw Error('external_schedule_origin_invalid');

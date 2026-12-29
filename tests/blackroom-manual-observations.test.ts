@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, readFile, rm, mkdir, symlink } from "node:fs/promises";
@@ -63,7 +64,7 @@ test("conflicting and reused provider IDs are quarantined",()=>{
 });
 
 const env = { METRICOOL_USER_TOKEN:"test-only", METRICOOL_USER_ID:"1" };
-test("producer is fixed-brand GET only, caps days, excludes future, caches successful reads",async()=>{
+test(METRICOOL_DISABLED ? "blocked collector makes zero requests even on repeated runs" : "producer is fixed-brand GET only, caps days, excludes future, caches successful reads",async()=>{
   const requests: URL[] = [];
   const fetcher = (async (input:any,init:any)=>{
     const u=new URL(String(input));requests.push(u);
@@ -73,6 +74,12 @@ test("producer is fixed-brand GET only, caps days, excludes future, caches succe
   }) as typeof fetch;
   const many = Array.from({length:10},(_,i)=>({...clips[0],scheduledLocal:`2026-11-${String(i+1).padStart(2,"0")}T18:00:00`}));
   const r=await collectBlackRoomPublicationReceipts(many,emptyCalendarReceipts(),{env,fetcher,now});
+  if (METRICOOL_DISABLED) {
+    assert.deepEqual(r,{...emptyCalendarReceipts(),lastError:"METRICOOL_DISABLED"});
+    await collectBlackRoomPublicationReceipts(clips,r,{env,fetcher,now});
+    assert.equal(requests.length,0);
+    return;
+  }
   assert.equal(requests.length,4);assert.equal(r.receipts.length,1);
   assert.equal(JSON.stringify(r).includes("test-only"),false);
   assert.ok(requests.every(u=>u.searchParams.get("start")! < "2026-11-06"));
@@ -83,32 +90,37 @@ test("producer is fixed-brand GET only, caps days, excludes future, caches succe
 
 test("missing credentials or paid/API denial preserve pending and confirmed history",async()=>{
   const missing=await collectBlackRoomPublicationReceipts(clips,emptyCalendarReceipts(),{env:{},now});
-  assert.match(missing.lastError!,/unavailable/);assert.equal(missing.receipts.length,0);
+  assert.match(missing.lastError!,METRICOOL_DISABLED ? /^METRICOOL_DISABLED$/ : /unavailable/);assert.equal(missing.receipts.length,0);
   const r=await collectBlackRoomPublicationReceipts(clips,calendar,{env,now,fetcher:(async()=>new Response("Denied",{status:403})) as typeof fetch});
-  assert.deepEqual(r.receipts,calendar.receipts);assert.match(r.lastError!,/unavailable/);
+  assert.deepEqual(r.receipts,calendar.receipts);assert.match(r.lastError!,METRICOOL_DISABLED ? /^METRICOOL_DISABLED$/ : /unavailable/);
   assert.deepEqual(r.checkedDays,{});
   let calls=0;
   const blockedFetch=(async()=>{calls++;return new Response("Denied",{status:403})}) as typeof fetch;
   const cooldown=await collectBlackRoomPublicationReceipts(clips,r,{env,now,fetcher:blockedFetch});
   assert.equal(calls,0);assert.equal(cooldown.lastError,r.lastError);
   await collectBlackRoomPublicationReceipts(clips,cooldown,{env,now:new Date(now.getTime()+6*3600000),fetcher:blockedFetch});
-  assert.equal(calls,1);
+  assert.equal(calls,METRICOOL_DISABLED ? 0 : 1);
 });
 
-test("recurring CLI opt-in path collects and reports actual manual metrics without winner assignment",async()=>{
+test(METRICOOL_DISABLED ? "recurring CLI opt-in replays local confirmed metrics without refreshing" : "recurring CLI opt-in path collects and reports actual manual metrics without winner assignment",async()=>{
   const dir=await mkdtemp(path.join(tmpdir(),"br-manual-test-"));
   const old=process.env.BLACKROOM_MANUAL_RECEIPTS_PATH;
   delete process.env.BLACKROOM_MANUAL_RECEIPTS_PATH;
   try {
     await writeFile(path.join(dir,"manual-planner-receipts.json"),JSON.stringify(doc));
     await writeFile(path.join(dir,"latest-export.json"),JSON.stringify({imports:[{network:"youtube",samples:[{...obs,id:obs.postId,durationSeconds:15}]}]}));
+    // Replay an existing confirmed receipt. A blocked collector cannot manufacture one.
+    if (METRICOOL_DISABLED) await writeFile(path.join(dir,"publication-receipts.json"), JSON.stringify(calendar));
+    let reads=0;
     const result=await refreshLocalBlackRoomEvidence(dir,dir,now,{collectPublications:true,env,
-      home:dir, fetcher:(async()=>new Response(JSON.stringify(calendarBody))) as typeof fetch});
+      home:dir, fetcher:(async()=>{reads++;return new Response(JSON.stringify(calendarBody))}) as typeof fetch});
+    if (METRICOOL_DISABLED) assert.equal(reads,0);
     assert.equal(result.manualObservations.observed,1);assert.equal(result.unverifiedManualDeliveries,0);
     assert.equal(result.durationDecisions.youtube.recommendedSeconds,null);
     assert.equal(result.durationDecisions.youtube.exact,0);
     assert.equal(result.manualObservations.deliveries[0].status,"observed");
     const persisted=JSON.parse(await readFile(path.join(dir,"publication-receipts.json"),"utf8"));
+    if (METRICOOL_DISABLED) assert.equal(persisted.lastError,"METRICOOL_DISABLED");
     assert.equal(persisted.receipts[0].platformPostId,"clipabcdefg");
     const replay=await refreshLocalBlackRoomEvidence(dir,dir,new Date("2026-11-06T23:30:00Z"),{home:dir});
     assert.equal(replay.manualObservations.observed,1);
@@ -130,8 +142,12 @@ test("default recurring path discovers real durable manual receipt names without
     await symlink(file,path.join(output,"blackroom-recibos-2026-11-03.json"));
     assert.deepEqual(await manualReceiptPaths(dir,{},dir),[path.join(dir,"manual-planner-receipts.json"),file]);
     await writeFile(path.join(dir,"latest-export.json"),JSON.stringify({imports:[]}));
+    // Replay an existing confirmed receipt. A blocked collector cannot manufacture one.
+    if (METRICOOL_DISABLED) await writeFile(path.join(dir,"publication-receipts.json"), JSON.stringify(calendar));
+    let reads=0;
     const report=await refreshLocalBlackRoomEvidence(dir,dir,now,{home:dir,env,collectPublications:true,
-      fetcher:(async()=>new Response(JSON.stringify(calendarBody))) as typeof fetch});
+      fetcher:(async()=>{reads++;return new Response(JSON.stringify(calendarBody))}) as typeof fetch});
+    if (METRICOOL_DISABLED) assert.equal(reads,0);
     assert.equal(report.manualObservations.awaitingMetrics,1);
     assert.equal(report.unverifiedManualDeliveries,0);
     await rm(file);

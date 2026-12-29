@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import net from "node:net";
@@ -104,7 +105,8 @@ function unique(values) {
 function buildMetricoolMvpBlockers({ accountReadiness, metricoolQueue }) {
   const blockers = [];
   if (!accountReadiness) blockers.push("account-permission-readiness.json missing; run npm run clippers:account-permission-readiness.");
-  if (!metricoolQueue) blockers.push("metricool-execution-queue.json missing; run npm run clippers:sync-metricool-source-readiness.");
+  if (METRICOOL_DISABLED) blockers.push("METRICOOL_DISABLED");
+  if (!METRICOOL_DISABLED && !metricoolQueue) blockers.push("metricool-execution-queue.json missing; run npm run clippers:sync-metricool-source-readiness.");
   if (metricoolQueue?.realPublishEnabled === true) blockers.push("realPublishEnabled is true; MVP requires approval_required and no auto-publish.");
   if (metricoolQueue && metricoolQueue.publishMode !== "approval_required") blockers.push(`Metricool publishMode is ${metricoolQueue.publishMode}; expected approval_required.`);
   if (metricoolQueue && metricoolQueue.status !== "approval_required") blockers.push(`Metricool queue status is ${metricoolQueue.status}; expected approval_required.`);
@@ -115,7 +117,7 @@ function buildMetricoolMvpBlockers({ accountReadiness, metricoolQueue }) {
   if (metricoolQueue && metricoolQueue?.sourceReadiness?.status !== "ready") blockers.push(`Metricool source readiness is ${metricoolQueue?.sourceReadiness?.status || "missing"}; expected ready.`);
   if ((metricoolQueue?.sourceReadiness?.totals?.rightsReadyAssets || 0) <= 0) blockers.push("Metricool source readiness has no connected rights-ready assets.");
   if (!Array.isArray(metricoolQueue?.sourceReadiness?.categories) || metricoolQueue.sourceReadiness.categories.length < 2) blockers.push("Metricool source readiness has fewer than two connected lanes.");
-  if ((accountReadiness?.totals?.metricoolReadyLanes || 0) < 2) blockers.push("Fewer than two Metricool approval lanes are ready; SPORT and memes must stay connected first.");
+  if (!METRICOOL_DISABLED && (accountReadiness?.totals?.metricoolReadyLanes || 0) < 2) blockers.push("Fewer than two Metricool approval lanes are ready; SPORT and memes must stay connected first.");
   return unique(blockers);
 }
 
@@ -130,7 +132,7 @@ function buildDirectApiBacklog({ accountReadiness }) {
   const blockers = [];
   if ((accountReadiness?.totals?.developerAppsApproved || 0) < (accountReadiness?.totals?.developerApps || 0)) blockers.push("Developer apps are not all approved; direct API publishing remains blocked.");
   if ((accountReadiness?.totals?.permissionGroupsApproved || 0) < (accountReadiness?.totals?.permissionGroups || 0)) blockers.push("Platform permission groups are not all approved; direct API publishing remains blocked.");
-  if ((accountReadiness?.totals?.verifiedAccounts || 0) < (accountReadiness?.totals?.accountProfiles || 0)) blockers.push("Not every account/platform profile is verified; only connected Metricool MVP lanes can be used.");
+  if ((accountReadiness?.totals?.verifiedAccounts || 0) < (accountReadiness?.totals?.accountProfiles || 0)) blockers.push("Not every account/platform profile is verified.");
   return unique(blockers);
 }
 
@@ -218,18 +220,20 @@ function renderCsv(summary) {
 async function main() {
   await mkdir(reportsDir, { recursive: true });
   await runJsonScript("script/clippers-account-permission-readiness.mjs", "Account permission readiness", nestedJsonScriptTimeoutMs);
-  const [accountReadiness, metricoolQueue, ...localAppPorts] = await Promise.all([
+  const [accountReadiness, storedQueue, ...localAppPorts] = await Promise.all([
     readJson(accountReadinessPath),
     readJson(metricoolQueuePath),
     checkPort(5010),
     checkPort(5000),
   ]);
 
+  // Preserve diagnostics for unsafe historical data without treating it as a live queue.
+  const metricoolQueue = METRICOOL_DISABLED ? null : storedQueue;
   const accountTotals = accountReadiness?.totals || {};
   const queueTotals = metricoolQueue?.totals || {};
-  const sourceTotals = metricoolQueue?.sourceReadiness?.localOwnedSourceTotals || {};
+  const sourceTotals = storedQueue?.sourceReadiness?.localOwnedSourceTotals || {};
   const lanes = Array.isArray(metricoolQueue?.sourceReadiness?.categories) ? metricoolQueue.sourceReadiness.categories : [];
-  const metricoolMvpBlockers = buildMetricoolMvpBlockers({ accountReadiness, metricoolQueue });
+  const metricoolMvpBlockers = buildMetricoolMvpBlockers({ accountReadiness, metricoolQueue: storedQueue });
   const qaFollowups = buildQaFollowups({ accountReadiness, localAppPorts });
   const directApiBacklog = buildDirectApiBacklog({ accountReadiness });
   const sourceReadinessReady = metricoolQueue?.sourceReadiness?.status === "ready"
@@ -267,7 +271,7 @@ async function main() {
     },
     mvp: {
       metricoolReady,
-      launchMode: "metricool_approval_required",
+      launchMode: METRICOOL_DISABLED ? "disabled" : "metricool_approval_required",
       approvalQueueReady,
       directSocialApisRequired: false,
     },
@@ -275,7 +279,7 @@ async function main() {
     accounts: {
       total: accountTotals.accountProfiles || 0,
       verified: accountTotals.verifiedAccounts || 0,
-      metricoolReadyLanes: accountTotals.metricoolReadyLanes || 0,
+      metricoolReadyLanes: METRICOOL_DISABLED ? 0 : accountTotals.metricoolReadyLanes || 0,
       directApiReadyLanes: accountTotals.directApiReadyLanes || 0,
       developerAppsApproved: accountTotals.developerAppsApproved || 0,
       developerApps: accountTotals.developerApps || 0,
@@ -289,8 +293,8 @@ async function main() {
       byCategory: sourceTotals,
     },
     metricool: {
-      status: metricoolQueue?.status || "missing",
-      publishMode: metricoolQueue?.publishMode || "missing",
+      status: METRICOOL_DISABLED ? "disabled" : metricoolQueue?.status || "missing",
+      publishMode: METRICOOL_DISABLED ? "disabled" : metricoolQueue?.publishMode || "missing",
       realPublishEnabled: metricoolQueue?.realPublishEnabled === true,
       queuedForApproval: queueTotals.queuedForApproval || 0,
       readyToSend: queueTotals.readyToSend || 0,
@@ -311,7 +315,7 @@ async function main() {
     qaFollowups,
     directApiBacklog,
     blockers: metricoolMvpBlockers,
-    nextStep: metricoolMvpBlockers.length
+    nextStep: METRICOOL_DISABLED ? "Review local rights and permissions. Metricool is disabled." : metricoolMvpBlockers.length
       ? "Keep Metricool in approval_required, fix the listed Metricool MVP blockers, then rerun this script."
       : "Use Metricool approval_required for SPORT and memes. Direct social APIs are future scale work, not required for this launch mode.",
   };

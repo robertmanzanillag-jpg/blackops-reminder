@@ -57,6 +57,7 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
    const blocked={status:'blocked',reason:'Isolated fixture. No provider connection.',checkedAt:new Date().toISOString()};
    res.json({claude:blocked,kong:blocked,worker:blocked});
   });
+   const cityCategories=['clubs','vip','restaurants','events','sports','experiences','media','discovery'];
    let cityDirectoryFailures=0;
    app.get('/api/agents-office/cities',(_req,res)=>{
     if(cityDirectoryFailures++===0)return res.status(503).json({error:'One transient fixture failure.'});
@@ -79,8 +80,7 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
     ];
     const cities=Array.from({length:25},(_,index)=>({
      id:'fixture-city-'+(index+1),name:'Ciudad de prueba '+(index+1),countryCode:'US',timeZone:'America/New_York',currency:'USD',
-     status:'needs_attention',categories:Array.from({length:7},(_,categoryIndex)=>{
-      const category=['clubs','vip','restaurants','events','sports','experiences','media'][categoryIndex];
+     status:'needs_attention',categories:cityCategories.map(category=>{
       // A persisted running flag is not current work after its lease expires.
       // The later liveSnapshot fixture separately verifies a valid active lease.
       const expiredRun=index===0&&category==='media';
@@ -161,7 +161,7 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   assert.equal(await page.getByTestId('world-talk').isEnabled(),true);
   await page.getByLabel('Chat de estado',{exact:true}).fill('¿Qué estás haciendo?');
   await page.getByRole('button',{name:'Preguntar',exact:true}).click();
-  await page.getByRole('status').filter({hasText:/no incluye el detalle de la tarea/}).waitFor();
+  await page.getByRole('status').filter({hasText:/KONG Native reporta actividad; no hay una tarea en ejecución verificada/}).waitFor();
   await page.getByTestId('world-talk').click();
   await page.getByRole('heading',{name:/Videos Kong/i,exact:true}).waitFor();
   await page.getByTestId('button-close-agent-card').click();
@@ -173,20 +173,20 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   const hasMap=await cityMarkers.count()>0;
   if(hasMap){
    assert.equal(await cityMarkers.count(),25);
-   assert.equal(await page.getByTestId('world-canvas-host').getAttribute('data-city-desk-count'),'175','All city desks exist in the unified scene');
+   assert.equal(await page.getByTestId('world-canvas-host').getAttribute('data-city-desk-count'),String(25*cityCategories.length),'All city desks exist in the unified scene');
    assert.equal(await page.getByTestId('world-canvas-host').getAttribute('data-city-running-desk-count'),'0','Expired city lease is not running');
   }
   await page.getByTestId('world-city-director-toggle').click();
   const director=page.getByTestId('world-city-director-panel');
   await director.waitFor();
   assert.equal(await director.getByText(/Puntos del equipo|Puntaje parcial/).count(),0);
-  assert.equal(await director.getByRole('listitem').count(),7);
-  assert.equal(await director.getByRole('listitem').filter({hasText:'Sin puntuación'}).count(),7);
+  assert.equal(await director.getByRole('listitem').count(),cityCategories.length);
+  assert.equal(await director.getByRole('listitem').filter({hasText:'Sin puntuación'}).count(),cityCategories.length);
   await director.getByText('Relevos propuestos · 0',{exact:true}).waitFor();
   await director.getByRole('button',{name:'Cerrar',exact:true}).click();
   await departmentNav.getByRole('button',{name:'Ciudad de prueba 25',exact:true}).click();
   const selectedAgents=page.locator('[data-testid^="world-agent-row-kong-city:fixture-city-25:"]');
-  await selectedAgents.first().waitFor();assert.equal(await selectedAgents.count(),7);
+  await selectedAgents.first().waitFor();assert.equal(await selectedAgents.count(),cityCategories.length);
   assert.match(await selectedAgents.first().innerText(),/Sin evidencia/);
   await page.getByTestId('world-agent-row-kong-city:fixture-city-25:media').click();
   await page.getByLabel('Chat de estado',{exact:true}).fill('¿Qué tarea tienes?');
@@ -194,13 +194,13 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   await page.getByRole('status').filter({hasText:/KONG no confirma una ejecución actual/}).waitFor();
   if(hasMap){
    const avatars=page.locator('[data-testid^="world-avatar-kong-city:fixture-city-25:"]');
-   assert.equal(await avatars.count(),7);
+   assert.equal(await avatars.count(),cityCategories.length);
    assert.ok((await avatars.allTextContents()).every(text=>!text.includes('Ciudad de prueba 25')));
    assert.match(await avatars.first().getAttribute('aria-label'),/Ciudad de prueba 25/);
   }
   await page.getByTestId('world-overview').click();
   await departmentNav.getByRole('button',{name:'Ciudad de prueba 1',exact:true}).click();
-  assert.equal(await page.locator('[data-testid^="world-agent-row-kong-city:fixture-city-1:"]').count(),7);
+  assert.equal(await page.locator('[data-testid^="world-agent-row-kong-city:fixture-city-1:"]').count(),cityCategories.length);
   await page.getByTestId('world-agent-row-kong-city:fixture-city-1:media').getByText('Ejecucion sin vigencia',{exact:false}).waitFor();
   console.log('Central evidence, expired lease and city navigation passed');
   const liveSnapshot = '**/api/agents-office/kong-snapshot';
@@ -222,7 +222,7 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   await page.getByRole('status').filter({hasText:/Audita imágenes y flyers/}).waitFor();
   await page.getByTestId('world-city-director-toggle').click();
   const scoredDirector=page.getByTestId('world-city-director-panel');
-  await scoredDirector.getByText(/Puntaje parcial: 100\/100 · 1\/7 puestos verificados/).waitFor();
+  await scoredDirector.getByText(`Puntaje parcial: 100/100 · 1/${cityCategories.length} puestos verificados`,{exact:true}).waitFor();
   await scoredDirector.getByRole('button',{name:'Cerrar',exact:true}).click();
   await page.unroute(liveSnapshot);
   await page.getByTestId('world-kong-wing').click();
@@ -247,7 +247,8 @@ test('office local QA: actual sessions, owner isolation and native scouts with f
   await company.getByRole('navigation',{name:'Departamentos'}).getByRole('button',{name:/Ingeniería/}).click();await company.getByRole('button',{name:'App QA',exact:true}).click();
   await page.screenshot({path:path.join(evidenceDir,'integrated-session-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(evidenceDir,'integrated-session-mobile.png'),fullPage:true});
-  await page.goto(base+'/app-qa-agent');await page.getByRole('heading',{name:'Cobertura y resultados por misión'}).waitFor();await page.getByText('26/26 rutas clasificadas.',{exact:false}).waitFor();assert.equal(await page.locator('[data-testid^=qa-mission-]').count(),5);await page.setViewportSize({width:1440,height:1080});await page.screenshot({path:path.join(evidenceDir,'missions-desktop.png'),fullPage:true});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(evidenceDir,'missions-mobile.png'),fullPage:true});await page.goto(base+'/agents-office');await openCompany();
+  const routeCount=runtime.__appQaAgentInternals.LOCAL_ROUTE_MAP.length;
+  await page.goto(base+'/app-qa-agent');await page.getByRole('heading',{name:'Cobertura y resultados por misión'}).waitFor();await page.getByText(`${routeCount}/${routeCount} rutas clasificadas.`,{exact:false}).waitFor();assert.equal(await page.locator('[data-testid^=qa-mission-]').count(),5);await page.setViewportSize({width:1440,height:1080});await page.screenshot({path:path.join(evidenceDir,'missions-desktop.png'),fullPage:true});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(evidenceDir,'missions-mobile.png'),fullPage:true});await page.goto(base+'/agents-office');await openCompany();
   await page.route('**/api/auth/logout',route=>route.fulfill({status:503,json:{error:'Fixture logout unavailable'}}));await page.getByRole('button',{name:'Salir',exact:true}).click();await page.getByRole('alert').filter({hasText:/No se pudo cerrar/}).waitFor();assert.equal(await page.locator('.company-office').count(),1);await page.unroute('**/api/auth/logout');
   await page.getByRole('button',{name:'Salir',exact:true}).click();await page.getByLabel('Usuario',{exact:true}).waitFor();assert.equal(await page.locator('.company-office').count(),0);assert.equal((await context.request.get(base+'/api/monthly-goals')).status(),401);assert.deepEqual(errors,[]);
   await loginForm('fixture-owner');await openCompany();

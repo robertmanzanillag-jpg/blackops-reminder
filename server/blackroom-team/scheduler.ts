@@ -1,11 +1,10 @@
 // Black Room team schedule: the agents work on their own, without anyone opening the chat.
 //
 // Only safe, bounded work runs here (no LLM, no posting):
-// - Analiticas: social media report (read-only Metricool refresh when the token exists).
+// - Analiticas: social media report (local data only).
 // - Competencia: public competitor scan (its own 6 h cache and rate limits apply).
 // - Website: site check (GET/HEAD only).
-// - Publicador: processes items Robert or the partner already APPROVED. It stays in dry-run unless
-//   the explicit live flags are set; it never approves anything by itself.
+// - Publicador: disabled while Metricool is offline.
 // - CEO: daily team brief after the others ran (Telegram only with BLACKROOM_CEO_TELEGRAM=true).
 // - Guiones y Edicion: only when BLACKROOM_SCRIPTS_RENDER_ENABLED=true (processes queued edit jobs).
 //
@@ -38,10 +37,10 @@ const flag = (name: string) => (env: BlackRoomTeamEnv) => String(env[name] || ""
 
 /** Order matters: the CEO brief runs after the specialists so it reads fresh statuses. */
 export const BLACKROOM_SCHEDULED_JOBS: readonly BlackRoomScheduledJob[] = [
-  { id: "analytics-daily", agentId: "blackroom-analytics", operation: "daily-report", input: { refresh: true }, everyMs: 6 * HOUR, enabled: always, label: "Reporte de redes" },
+  { id: "analytics-daily", agentId: "blackroom-analytics", operation: "daily-report", input: { refresh: false }, everyMs: 6 * HOUR, enabled: always, label: "Reporte de redes" },
   { id: "website-check", agentId: "blackroom-website", operation: "run", input: {}, everyMs: 6 * HOUR, enabled: always, label: "Revision del website" },
   { id: "competition-scan", agentId: "blackroom-competition", operation: "run", input: {}, everyMs: 12 * HOUR, enabled: always, label: "Revision de la competencia" },
-  { id: "publisher-approved", agentId: "blackroom-publisher", operation: "run", input: {}, everyMs: 15 * 60_000, enabled: always, label: "Programar posteos aprobados" },
+  { id: "publisher-approved", agentId: "blackroom-publisher", operation: "run", input: {}, everyMs: 15 * 60_000, enabled: () => false, label: "Programar posteos aprobados" },
   { id: "scripts-edits", agentId: "blackroom-scripts", operation: "run", input: {}, everyMs: 2 * HOUR, enabled: flag("BLACKROOM_SCRIPTS_RENDER_ENABLED"), label: "Ideas y videos en cola" },
   { id: "ceo-brief", agentId: "blackroom-ceo", operation: "run", input: {}, everyMs: 24 * HOUR, enabled: always, label: "Brief diario del CEO" },
 ];

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, parseSetDj, isDownloadQuotaError, runOutcome, trashProcessedEnabled, type CloudState } from "../script/blackroom-cloud-clips";
+import { addDays, backoffMs, chunkRanges, driveErrorReason, isRetryableDrive, clipsOnDay, describeBadReply, pickSetSource, redactBearer, withHttpInput, djsOnCooldown, pickDrops, planSetDays, parseSetDj, isDownloadQuotaError, runOutcome, trashProcessedEnabled, adoptOrphanPosts, cloudRenderArgs, type CloudState } from "../script/blackroom-cloud-clips";
 
 const st = (dj: string, days: string[]): CloudState => ({ failures: {}, sets: { a: { name: dj, dj, processedAt: "", clips: days.map((day, i) => ({ postId: `p${i}`, publishAt: "", day, duration: 30, offset: 0 })) } } });
 
@@ -9,7 +9,7 @@ test("cloud clips never repeat a DJ within 15 days", () => {
   assert.equal(djsOnCooldown(s, "2026-12-10").has("mau"), true);
   assert.equal(djsOnCooldown(s, "2026-12-16").has("mau"), false);
   assert.equal(planSetDays(s, "MAU", "2026-12-05"), null);
-  assert.deepEqual(planSetDays(s, "Other", "2026-12-05"), ["2026-12-05", "2026-12-21", "2027-01-06"]);
+  assert.deepEqual(planSetDays(s, "Other", "2026-12-05"), ["2026-12-05", "2026-12-06", "2026-12-07"]);
 });
 
 test("cloud clips spread one set over different days", () => {
@@ -17,6 +17,13 @@ test("cloud clips spread one set over different days", () => {
   assert.equal(new Set(days).size, days.length);
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
   assert.equal(clipsOnDay(st("A", ["2026-12-01", "2026-12-01"]), "2026-12-01"), 2);
+});
+
+test("15-day rule is between sets of a DJ; a full day pushes the clip to the next day", () => {
+  const s = st("Mau", ["2026-12-02", "2026-12-02", "2026-12-02", "2026-12-02"]);
+  assert.deepEqual(planSetDays(s, "Other", "2026-12-02", 3, { days: [0, 1, 2, 3, 4, 5, 6], times: ["12:00", "15:00", "18:00", "21:00"] }), ["2026-12-03", "2026-12-04", "2026-12-05"]);
+  assert.equal(planSetDays(s, "Mau", "2026-12-16"), null);
+  assert.ok(planSetDays(s, "Mau", "2026-12-17"));
 });
 
 test("cloud clips pick distinct drops away from intro and end", () => {
@@ -288,4 +295,18 @@ test("only the agent's own working copy is trashed; Robert's manual sets stay un
   assert.deepEqual(trashDecision("yt:aaaaaaaaaa1", { youtubeId: "aaaaaaaaaa1" }, true), { decision: "keep", driveId: null });
   assert.deepEqual(trashDecision("manualDriveId123", {}, false), { decision: "keep", driveId: null });
   assert.deepEqual(trashDecision("manualDriveId123", {}, true), { decision: "manual-master", driveId: "manualDriveId123" });
+});
+
+test("orphan hub posts count for the calendar and the DJ cooldown", () => {
+  const s: CloudState = { sets: {}, failures: {} };
+  const posts = [{ id: "p1", status: "scheduled", publishAt: "2026-12-02T17:00:00.000Z", caption: "DR.K en Black Room 🔊\n#blackroom", targets: [{ network: "facebook" }] }, { id: "p2", status: "cancelled", publishAt: "2026-12-02T17:00:00.000Z", caption: "X en Black Room" }];
+  assert.equal(adoptOrphanPosts(s, posts), 1);
+  assert.equal(clipsOnDay(s, "2026-12-02"), 1);
+  assert.equal(djsOnCooldown(s, "2026-12-10").has("dr.k"), true);
+  assert.equal(adoptOrphanPosts(s, posts), 0);
+});
+
+test("cloud clips render at 3 Mb/s so a 60 s clip fits the hub upload", () => {
+  const a = cloudRenderArgs(["-c:v", "libx264", "-b:v", "8M", "-maxrate", "8M", "-bufsize", "10M", "out.mp4"]);
+  assert.deepEqual(a, ["-c:v", "libx264", "-b:v", "3M", "-maxrate", "3M", "-bufsize", "6M", "out.mp4"]);
 });

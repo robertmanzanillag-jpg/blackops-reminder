@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -20,11 +21,25 @@ test("export times are explicit source observations and local publication time u
 test("rejects wrong-platform files rather than attributing another account's export", () => {
   assert.throws(() => buildVerifiedMetricoolExport({ network: "youtube", filename: "tiktok-posts_range.csv", text: "URL,Views\na,1", observedAt: new Date().toISOString() }));
 });
-test("expired session returns independent errors and no fabricated zero metrics", async () => {
+async function checkAcquisition(options) {
+  if (!METRICOOL_DISABLED) return acquireMetricoolExports(options);
+  let touches = 0;
+  const guarded = target => new Proxy(target, {
+    get() { touches++; throw new Error("unexpected browser access"); },
+  });
+  await assert.rejects(acquireMetricoolExports({
+    ...options, context: guarded(options.context),
+    authenticatedPage: options.authenticatedPage && guarded(options.authenticatedPage),
+  }), /^Error: METRICOOL_DISABLED$/);
+  assert.equal(touches, 0);
+}
+
+test(METRICOOL_DISABLED ? "blocked acquisition cannot open an expired session" : "expired session returns independent errors and no fabricated zero metrics", async () => {
   let closed = false;
-  const result = await acquireMetricoolExports({ context: { newPage: async () => ({
+  const result = await checkAcquisition({ context: { newPage: async () => ({
     setDefaultTimeout() {}, goto: async () => { throw new Error("expired session secret must not be logged"); }, close: async () => { closed = true; },
   }) }, now: () => new Date("2026-09-28T07:00:00Z") });
+  if (METRICOOL_DISABLED) return;
   assert.equal(closed, true);
   assert.deepEqual(result.imports, []);
   assert.deepEqual(Object.keys(result.errors), ["tiktok", "facebook", "youtube"]);
@@ -48,11 +63,12 @@ test("delivery continues across networks after an error and keeps batches bounde
   assert.ok(!JSON.stringify(result).includes("private"));
 });
 
-test("login redirect reports setup required rather than a healthy waiting collector", async () => {
-  const result = await acquireMetricoolExports({ context: { newPage: async () => ({
+test(METRICOOL_DISABLED ? "blocked acquisition never reaches a login redirect" : "login redirect reports setup required rather than a healthy waiting collector", async () => {
+  const result = await checkAcquisition({ context: { newPage: async () => ({
     setDefaultTimeout() {}, goto: async () => {}, url: () => "https://app.metricool.com/login",
     close: async () => {},
   }) } });
+  if (METRICOOL_DISABLED) return;
   assert.equal(result.setupRequired, true);
   assert.equal(result.imports.length, 0);
 });
@@ -98,7 +114,7 @@ test("complete import requires all three networks, not merely a recent successfu
   assert.equal((await deliverMetricoolExports({ imports: imports.map(item => ({ ...item, samples: [] })) }, async () => {})).complete, false);
 });
 
-test("protected status exposes partial and complete automatic delivery without mistaking import for learning", async () => {
+test(METRICOOL_DISABLED ? "protected status reports provider disabled with no automatic imports" : "protected status exposes partial and complete automatic delivery without mistaking import for learning", async () => {
   // Execute the real control-server route with in-memory IO; never start the
   // production worker, export a real account, or load owner credentials.
   const source = (await readFile(new URL("../script/blackroom-control-server.mjs", import.meta.url), "utf8"))
@@ -106,8 +122,9 @@ test("protected status exposes partial and complete automatic delivery without m
   const observedAt = "2026-09-28T07:00:00Z";
   const exported = { checkedAt: observedAt, imports: ["tiktok", "facebook", "youtube"].map(network => ({ network, samples: [{ observedAt }] })) };
   let handler, fail = true;
+  let traffic = 0;
   const context = vm.createContext({
-    Buffer, URL, AbortSignal, console, path, promisify, deliverMetricoolExports,
+    METRICOOL_DISABLED, Buffer, URL, AbortSignal, console, path, promisify, deliverMetricoolExports,
     createClippersOrchestraRelay, clippersOrchestraRemoteEligibility,
     process: { cwd: () => "/fixture", platform: "darwin", execPath: "/fixture/node", env: { BLACKROOM_REMOTE_CONTROL_TOKEN: "fixture", BLACKROOM_CONTROL_PORT: "5020" } },
     homedir: () => "/fixture", randomBytes: () => Buffer.alloc(32), timingSafeEqual: (a, b) => a.equals(b),
@@ -115,7 +132,7 @@ test("protected status exposes partial and complete automatic delivery without m
     execFile: (...args) => args.at(-1)(null, { stdout: '{\n  "mode": "blackroom_daily_agent", "summary": {"enabled": true}}' }),
     stat: async () => ({ isDirectory: () => true }),
     readFile: async (file) => JSON.stringify(file.endsWith("latest-export.json") ? exported : {}),
-    fetch: async (_url, options) => ({ ok: !(fail && JSON.parse(options.body).imports[0].network === "tiktok"), status: 401, json: async () => ({ accepted: true }) }),
+    fetch: async (_url, options) => (traffic++, { ok: !(fail && JSON.parse(options.body).imports[0].network === "tiktok"), status: 401, json: async () => ({ accepted: true }) }),
     setTimeout: () => ({ unref() {} }), setInterval: () => ({ unref() {} }),
   });
   vm.runInContext(source, context);
@@ -131,6 +148,26 @@ test("protected status exposes partial and complete automatic delivery without m
   assert.equal(partial.code, 200);
   assert.equal(partial.body.worker.automaticAnalytics.complete, false);
   assert.equal(partial.body.worker.automaticAnalytics.lastCompleteImportAt, null);
+  if (METRICOOL_DISABLED) {
+    const commands = [];
+    const isolated = vm.createContext({ ...context,
+      process: { ...context.process, env: { BLACKROOM_CONTROL_PORT: "5020" } },
+      execFile: (...args) => { commands.push(args[1]); args.at(-1)(null, { stdout: "" }); },
+      setTimeout: () => assert.fail("automatic timeout"),
+      setInterval: () => assert.fail("automatic interval"),
+    });
+    vm.runInContext(source, isolated);
+    await vm.runInContext("syncAutomaticAnalytics()", isolated);
+    await vm.runInContext("syncMetricoolCsvExports()", isolated);
+    assert.deepEqual(commands, []);
+    assert.equal(traffic, 0);
+    const analytics = partial.body.worker.automaticAnalytics;
+    assert.deepEqual(analytics.errors, { session: "METRICOOL_DISABLED" });
+    assert.deepEqual(analytics.importedByNetwork, {});
+    assert.equal(analytics.lastImportedAt, null);
+    assert.equal(analytics.setupRequired, false);
+    return;
+  }
   assert.deepEqual(partial.body.worker.automaticAnalytics.importedByNetwork, { facebook: 1, youtube: 1 });
   fail = false;
   await vm.runInContext("nextExportAt = 0; syncAutomaticAnalytics()", context);
@@ -178,22 +215,23 @@ test("protected status exposes partial and complete automatic delivery without m
   }
 });
 
-test('rejects wrong host brand and account prefix before downloading',async()=>{
+test(METRICOOL_DISABLED ? "blocked acquisition cannot navigate or download for any identity" : 'rejects wrong host brand and account prefix before downloading',async()=>{
  for(const kind of ['host','brand','identity']) {
   let current='',downloads=0;
   const loc={first(){return this},waitFor:async()=>{},getAttribute:async()=> 'https://www.tiktok.com/@kongnightlife-imposter'};
   const page={setDefaultTimeout(){},goto:async url=>{current=url},url:()=>kind==='host'?current.replace('app.metricool.com','evil.example'):kind==='brand'?current.replace('6475033','6585226'):current,
     locator:()=>loc,close:async()=>{},waitForEvent:async()=>{downloads++;throw Error('unexpected download')}};
-  const result=await acquireMetricoolExports({brandId:'6475033',context:{newPage:async()=>page}});
+  const result=await checkAcquisition({brandId:'6475033',context:{newPage:async()=>page}});
+  if (METRICOOL_DISABLED) continue;
   assert.equal(result.imports.length,0);assert.equal(downloads,0);assert.equal(Object.keys(result.errors).length,2);
  }
 });
 
-test("bounded network timeouts and cleanup failures preserve earlier successful exports", async () => {
+test(METRICOOL_DISABLED ? "blocked acquisition never starts downloads or cleanup" : "bounded network timeouts and cleanup failures preserve earlier successful exports", async () => {
   let pageIndex = 0, closed = 0;
   const locator = { first() { return this; }, nth() { return this; }, locator() { return this; },
     getByRole() { return this; }, waitFor: async () => {}, click: async () => {} };
-  const result = await acquireMetricoolExports({ networkTimeoutMs: 10, context: { newPage: async () => {
+  const result = await checkAcquisition({ networkTimeoutMs: 10, context: { newPage: async () => {
     const index = pageIndex++;
     return { setDefaultTimeout() {}, goto: () => index === 0 ? Promise.resolve() : new Promise(() => {}),
       locator: () => locator, getByRole: () => locator, getByText: () => locator,
@@ -202,13 +240,14 @@ test("bounded network timeouts and cleanup failures preserve earlier successful 
         createReadStream: async () => (async function* () { yield Buffer.from("URL,Date,Views\nhttps://tiktok.com/@test/video/123,2026-09-20 12:00,50\n"); })(),
       }), close: async () => { closed++; if (index > 0) throw new Error("close failed after timeout"); } };
   } } });
+  if (METRICOOL_DISABLED) return;
   assert.equal(closed, 3);
   assert.equal(result.imports.length, 1);
   assert.equal(result.imports[0].network, "tiktok");
   assert.deepEqual(Object.keys(result.errors), ["facebook", "youtube"]);
 });
 
-test("authenticated-tab acquisition never opens a replacement tab or closes the login tab", async () => {
+test(METRICOOL_DISABLED ? "blocked acquisition leaves the authenticated tab untouched" : "authenticated-tab acquisition never opens a replacement tab or closes the login tab", async () => {
   let route = "", closes = 0;
   const locator = { first() { return this; }, nth() { return this; }, locator() { return this; },
     getByRole() { return this; }, waitFor: async () => {}, click: async () => {} };
@@ -218,7 +257,8 @@ test("authenticated-tab acquisition never opens a replacement tab or closes the 
       suggestedFilename: () => route.includes("youtube") ? "youtube-published-videos-posts_range.csv" : route.includes("facebook") ? "facebook-reels_range.csv" : "tiktok-posts_range.csv",
       createReadStream: async () => (async function* () { yield Buffer.from("URL,Reel Link,videoId,Date,publishedAt,Views,Video Views\nhttps://tiktok.com/@test/video/123,https://facebook.com/reel/123,abc,2026-09-20 12:00,2026-09-20 12:00,50,50\n"); })(),
     }) };
-  const result = await acquireMetricoolExports({ context: { newPage: () => { throw new Error("Must reuse login tab"); } }, authenticatedPage: page });
+  const result = await checkAcquisition({ context: { newPage: () => { throw new Error("Must reuse login tab"); } }, authenticatedPage: page });
+  if (METRICOOL_DISABLED) return;
   assert.equal(result.imports.length, 3);
   assert.deepEqual(result.errors, {});
   assert.equal(closes, 0);

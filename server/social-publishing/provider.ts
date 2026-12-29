@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../../shared/metricool-offline.mjs";
 import { metricoolPublishingProvider, type MetricoolLegacy } from "./metricool";
 import type { FreeSlotsQuery, FreeSlotsResult, PublicationRef, PublishRequest, PublishResult, PublishingContext, SocialPublishingProvider } from "./types";
 
@@ -16,6 +17,7 @@ const defaultLog: Log = (m) => console.warn(m);
 export function resolveSocialPublishingProvider(env: NodeJS.ProcessEnv = process.env, registry: Registry = SOCIAL_PUBLISHING_PROVIDERS, opts: { site?: string; log?: Log } = {}):
   { provider: SocialPublishingProvider<PublishingLegacy>; name: string; reason: null } | { provider: null; name: string; reason: string } {
   const name = String(env.SOCIAL_PUBLISHING_PROVIDER || "metricool").trim().toLowerCase();
+  if (METRICOOL_DISABLED && name === "metricool") return { provider: null, name, reason: "METRICOOL_DISABLED" };
   const provider = Object.prototype.hasOwnProperty.call(registry, name) ? registry[name] : undefined;
   if (!provider || REQUIRED.some((m) => typeof provider[m] !== "function")) {
     const reason = `unknown_social_publishing_provider:${name.slice(0, 40)}`;

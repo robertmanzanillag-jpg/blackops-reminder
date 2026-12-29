@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { FactoryEvidence } from './software-factory';
-import { OFFICE_UI_STATIC_EXCLUSIONS } from '../script/software-factory-ui-static.mjs';
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+/** Mirrors script/software-factory-ui-static.mjs without bundling that CLI (tested equal). */
+export const OFFICE_UI_STATIC_EXCLUSIONS = ['AppleDouble metadata filenames starting with ._'];
 export const OFFICE_UI_JOURNEYS = ['office-session-login', 'office-company-navigation'] as const;
 /** Caller must authenticate the exact artifact/run/workflow before invoking this
  * parser. This never downloads artifacts or trusts candidate-provided reports. */

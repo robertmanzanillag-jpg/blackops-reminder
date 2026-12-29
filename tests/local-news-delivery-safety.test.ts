@@ -1,14 +1,37 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { deliverClipperLocalNewsToMetricool, __clipperLocalNewsMetricoolInternals, type ClipperLocalNewsMetricoolOptions } from "../server/clippers-local-news-metricool";
-import { canonicalNewsArticleUrl, newsArticleIdentity, newsSourceMatchesCity, readLocalNewsDeliveryPolicy, type LocalNewsDeliveryPolicy } from "../server/local-news-delivery-safety";
+import { deliverClipperLocalNewsToMetricool, hasCompleteLocalNewsCommitteeApproval, __clipperLocalNewsMetricoolInternals, type ClipperLocalNewsMetricoolOptions } from "../server/clippers-local-news-metricool";
+import { destinationIdentityVerified, destinationNetworkVerified, canonicalNewsArticleUrl, newsArticleIdentity, newsSourceMatchesCity, readLocalNewsDeliveryPolicy, type LocalNewsDeliveryPolicy } from "../server/local-news-delivery-safety";
 import { hashLocalNewsQueueReview, hashLocalNewsReviewValue } from "../server/clippers-local-news-review-committee";
 import { createClipperLocalNewsScheduler } from "../server/clippers-local-news-scheduler";
 import { ingestClipperLocalNewsEvents } from "../server/clippers-local-news-agent";
+
+// A global refusal precedes policy, queue scanning, discovery and network writes.
+async function checkedDelivery(config: ClipperLocalNewsMetricoolOptions) {
+  if (!METRICOOL_DISABLED) return deliverClipperLocalNewsToMetricool(config);
+  const dir = config.workspaceDir!;
+  const snapshot = async () => Promise.all((await readdir(dir)).sort().map(async file =>
+    [file, await readFile(path.join(dir, file), "utf8")]));
+  const before = await snapshot();
+  let requests = 0;
+  const result = await deliverClipperLocalNewsToMetricool({
+    ...config, fetch: async () => { requests++; throw Error("unexpected_transport"); },
+  });
+  assert.equal(requests, 0);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "METRICOOL_DISABLED");
+  assert.equal(result.scanned, 0);
+  assert.equal(result.scheduled, 0);
+  assert.equal(result.publicationConfirmed, 0);
+  assert.equal(result.pendingReconciliation, 0);
+  assert.deepEqual(await snapshot(), before);
+  return result;
+}
 
 const now = () => new Date("2026-09-30T16:30:00.000Z");
 const article = "https://www.miamidade.gov/global/news-item.page?Mduid_news=news1790773023764344";
@@ -64,31 +87,39 @@ test("committed pause survives a new process and credentials cannot override it"
   let calls = 0;
   const config = options(dir, async () => { calls++; throw new Error("no real request"); });
   delete config.readPolicy;
-  const result = await deliverClipperLocalNewsToMetricool(config);
-  assert.equal(result.status, "paused");
+  const result = await checkedDelivery(config);
+  assert.equal(result.status, METRICOOL_DISABLED ? "blocked" : "paused");
   assert.equal(calls, 0);
   assert.equal(result.publicationConfirmed, 0);
 });
 
-test("scheduler automatic and manual runNow both reach the paused boundary", async () => {
+test("automatic and manual runs ingest twice and respect the delivery boundary", async () => {
   const dir = await fixture();
-  let network = 0;
+  let network = 0, ingestions = 0;
+  const deliveries: string[] = [];
   const scheduler = createClipperLocalNewsScheduler({
-    env: {}, bootstrap: async () => ({} as never), runCycle: async () => ({ status: {} } as never),
-    deliver: () => deliverClipperLocalNewsToMetricool({ ...options(dir, async () => { network++; throw Error("forbidden"); }), readPolicy: readLocalNewsDeliveryPolicy }),
+    env: {}, bootstrap: async () => ({} as never), runCycle: async () => { ingestions++; return { status: {} } as never; },
+    deliver: async () => {
+      const outcome = await checkedDelivery({ ...options(dir, async () => { network++; throw Error("forbidden"); }), readPolicy: readLocalNewsDeliveryPolicy });
+      deliveries.push(outcome.status);
+      return outcome;
+    },
     setInterval: () => ({ unref() {} } as never), clearInterval: () => {}, log: () => {},
   });
   scheduler.start();
   while (scheduler.status().running) await new Promise(resolve => setTimeout(resolve, 1));
-  await scheduler.runNow();
+  assert.equal(await scheduler.runNow(), "completed");
   scheduler.stop();
   assert.equal(network, 0);
+  assert.equal(ingestions, 2);
+  assert.equal(scheduler.status().completedCount, 2);
+  assert.deepEqual(deliveries, METRICOOL_DISABLED ? [] : ["paused", "paused"]);
 });
 
-test("a cycle already waiting for media cannot POST when policy becomes paused", async () => {
+test(METRICOOL_DISABLED ? "disabled delivery refuses before media normalization" : "a cycle already waiting for media cannot POST when policy becomes paused", async () => {
   const dir = await fixture([reviewed({ mediaUrl: "https://www.miamidade.gov/image.jpg" })]);
   let paused = false, posts = 0;
-  const result = await deliverClipperLocalNewsToMetricool({
+  const result = await checkedDelivery({
     ...options(dir, async (input, init) => {
       if (String(input).includes("simpleProfiles")) return Response.json([{ id: 501, label: "Miami News", facebook: "fake-page", facebookPageId: "fake-page-id", canPublish: true }]);
       if (String(input).includes("normalize")) { paused = true; return Response.json({ id: "fake-media" }); }
@@ -97,8 +128,17 @@ test("a cycle already waiting for media cannot POST when policy becomes paused",
     }),
     readPolicy: async () => ({ ...policy, paused }),
   });
-  assert.equal(result.status, "paused");
+  assert.equal(result.status, METRICOOL_DISABLED ? "blocked" : "paused");
   assert.equal(posts, 0);
+});
+
+test("identity, permission window and destination account remain independently mandatory", () => {
+  assert.equal(destinationIdentityVerified(policy, "miami-news", "501", now()), true);
+  assert.equal(destinationIdentityVerified(policy, "miami-news", "999", now()), false);
+  assert.equal(destinationIdentityVerified(policy, "miami-news", "501", new Date("2027-01-01T00:00:00Z")), false);
+  assert.equal(destinationNetworkVerified(policy, "miami-news", "facebook", "fake-page-id"), true);
+  assert.equal(destinationNetworkVerified(policy, "miami-news", "facebook", "wrong-page"), false);
+  assert.equal(destinationNetworkVerified(policy, "miami-news", "x", null), false);
 });
 
 test("manual brand selection still requires discovery, matching identity, network and current permission", async () => {
@@ -111,17 +151,17 @@ test("manual brand selection still requires discovery, matching identity, networ
   ]) {
     const dir = await fixture();
     let posts = 0, reads = 0;
-    const result = await deliverClipperLocalNewsToMetricool(options(dir, async (input, init) => {
+    const result = await checkedDelivery(options(dir, async (input, init) => {
       if (String(input).includes("simpleProfiles")) { reads++; return Response.json([{ facebookPageId: "fake-page-id", ...profile }]); }
       if (init?.method === "POST") posts++;
       return Response.json({ id: "forbidden" });
     }));
-    assert.equal(reads, 1);
+    assert.equal(reads, METRICOOL_DISABLED ? 0 : 1);
     assert.equal(result.status, "blocked");
     assert.equal(posts, 0);
   }
   const dir = await fixture();
-  assert.equal((await deliverClipperLocalNewsToMetricool({ ...options(dir), readPolicy: async () => ({ ...policy, destinations: {} }) })).scheduled, 0);
+  assert.equal((await checkedDelivery({ ...options(dir), readPolicy: async () => ({ ...policy, destinations: {} }) })).scheduled, 0);
 });
 
 test("source/city/date rejection includes unknown, future and publication-time expiry", async () => {
@@ -132,8 +172,11 @@ test("source/city/date rejection includes unknown, future and publication-time e
     { expires: "2026-09-30T16:31:00.000Z" },
   ]) {
     let posts = 0;
-    const dir = await fixture([reviewed(overrides)]);
-    await deliverClipperLocalNewsToMetricool(options(dir, async (input, init) => {
+    const candidate = reviewed(overrides);
+    const slot = now().getTime() + 120_000;
+    assert.equal(newsSourceMatchesCity(candidate) && __clipperLocalNewsMetricoolInternals.queueItemIsFresh(candidate, slot, {}), false);
+    const dir = await fixture([candidate]);
+    await checkedDelivery(options(dir, async (input, init) => {
       if (init?.method === "POST") posts++;
       return String(input).includes("simpleProfiles")
         ? Response.json([{ id: 501, label: "Miami News", facebook: "page", facebookPageId: "fake-page-id", canPublish: true }])
@@ -160,7 +203,7 @@ test("legacy Miami-Dade Public Safety / Update variants with no original date ca
   const dir = await fixture(items);
   const before = await readFile(path.join(dir, "metricool-queue.json"), "utf8");
   let calls = 0;
-  const result = await deliverClipperLocalNewsToMetricool(options(dir, async () => { calls++; throw Error("forbidden"); }));
+  const result = await checkedDelivery(options(dir, async () => { calls++; throw Error("forbidden"); }));
   assert.equal(calls, 0);
   assert.equal(result.scheduled, 0);
   assert.equal(await readFile(path.join(dir, "metricool-queue.json"), "utf8"), before);
@@ -182,10 +225,12 @@ test("event updates cannot reset original date or replace a known missing date w
 
 test("reviewed date cannot be changed after committee approval", async () => {
   const item = reviewed();
+  assert.equal(hasCompleteLocalNewsCommitteeApproval(item), true);
   item.originalPublishedAt = "2026-09-30T16:00:00.000Z";
+  assert.equal(hasCompleteLocalNewsCommitteeApproval(item), false);
   const dir = await fixture([item]);
   let calls = 0;
-  await deliverClipperLocalNewsToMetricool(options(dir, async () => { calls++; throw Error("forbidden"); }));
+  await checkedDelivery(options(dir, async () => { calls++; throw Error("forbidden"); }));
   assert.equal(calls, 0);
 });
 
@@ -199,14 +244,14 @@ test("Miami-Dade Public Safety / Update failed attempts remain recorded and are 
   const before = JSON.stringify(attempts);
   await writeFile(file, before);
   let calls = 0;
-  const result = await deliverClipperLocalNewsToMetricool(options(dir, async () => { calls++; throw Error("do not retry"); }));
+  const result = await checkedDelivery(options(dir, async () => { calls++; throw Error("do not retry"); }));
   assert.equal(calls, 0);
   assert.equal(result.scheduled, 0);
-  assert.equal(result.duplicatesSuppressed, 2);
+  assert.equal(result.duplicatesSuppressed, METRICOOL_DISABLED ? 0 : 2);
   assert.equal(await readFile(file, "utf8"), before);
 });
 
-test("uncertain response reserves article before POST and survives subsequent cycle/restart", async () => {
+test(METRICOOL_DISABLED ? "disabled retries cannot create an uncertain reservation" : "uncertain response reserves article before POST and survives subsequent cycle/restart", async () => {
   const dir = await fixture();
   let posts = 0;
   const transport: typeof fetch = async (input, init) => {
@@ -214,25 +259,25 @@ test("uncertain response reserves article before POST and survives subsequent cy
     if (init?.method === "POST") { posts++; throw Error("ambiguous response"); }
     throw Error("unexpected");
   };
-  const first = await deliverClipperLocalNewsToMetricool(options(dir, transport));
-  assert.equal(first.pendingReconciliation, 1);
-  assert.equal(first.reason, "metricool_reconciliation_required");
+  const first = await checkedDelivery(options(dir, transport));
+  assert.equal(first.pendingReconciliation, METRICOOL_DISABLED ? 0 : 1);
+  assert.equal(first.reason, METRICOOL_DISABLED ? "METRICOOL_DISABLED" : "metricool_reconciliation_required");
   assert.equal(first.scheduled, 0);
   await writeFile(path.join(dir, "metricool-queue.json"), JSON.stringify({ items: [reviewed({ id: "update", copy: "Update — same article", sourceUrl: article + "&gclid=123" })] }));
-  const second = await deliverClipperLocalNewsToMetricool(options(dir, transport));
-  assert.equal(posts, 1);
-  assert.equal(second.pendingReconciliation, 1);
+  const second = await checkedDelivery(options(dir, transport));
+  assert.equal(posts, METRICOOL_DISABLED ? 0 : 1);
+  assert.equal(second.pendingReconciliation, METRICOOL_DISABLED ? 0 : 1);
   assert.equal(second.alreadyScheduled, 0);
 });
 
-test("accepted scheduling never implies confirmed publication; unknown success body is reconciled", async () => {
+test(METRICOOL_DISABLED ? "disabled delivery returns no acceptance or reconciliation evidence" : "accepted scheduling never implies confirmed publication; unknown success body is reconciled", async () => {
   const dir = await fixture();
-  const result = await deliverClipperLocalNewsToMetricool(options(dir));
-  assert.equal(result.scheduled, 1);
+  const result = await checkedDelivery(options(dir));
+  assert.equal(result.scheduled, METRICOOL_DISABLED ? 0 : 1);
   assert.equal(result.publicationConfirmed, 0);
   const other = await fixture();
-  const ambiguous = await deliverClipperLocalNewsToMetricool(options(other, async input =>
+  const ambiguous = await checkedDelivery(options(other, async input =>
     String(input).includes("simpleProfiles") ? Response.json([{ id: 501, label: "Miami News", facebook: "page", facebookPageId: "fake-page-id", canPublish: true }]) : Response.json({})));
   assert.equal(ambiguous.scheduled, 0);
-  assert.equal(ambiguous.pendingReconciliation, 1);
+  assert.equal(ambiguous.pendingReconciliation, METRICOOL_DISABLED ? 0 : 1);
 });

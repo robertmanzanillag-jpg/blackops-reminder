@@ -9,7 +9,7 @@ import { factoryModelProviderArtifact, runFactoryModelCall, type FactoryModelRou
 import type { createSharedOpenAiCreditLedger } from "./shared-openai-credit-ledger";
 import type { FactoryActionsProfile } from "./software-factory-actions";
 import type { FactoryPipelineDependencies } from "./software-factory-pipeline";
-import { COMPANY_ORDER_CHECKS_ID, isFactoryTestPath } from "./software-factory-company-auto";
+import { COMPANY_ORDER_CHECKS_ID, companyOrderChecksAcceptance, isFactoryTestPath } from "./software-factory-company-auto";
 import { FACTORY_DEFAULT_WRITE_ROOTS, FACTORY_MAX_DRAFT_PULL_REQUESTS_PER_DAY, FACTORY_MAX_FILES_PER_ORDER, utcDayStart, validateFactoryOrderPaths, validateFactoryWriteRoots } from "./software-factory-write-scope";
 import type { createAsistenteFactoryDockerChecks } from "./software-factory-asistente-docker";
 import type { FactoryRemoteCheckResult } from "./software-factory-remote-builder";
@@ -30,7 +30,8 @@ export function createAsistenteFactoryBuild(options: {
   /** Durable owner-wide cap checked before export, model credit or publication. */
   dailyDraftLimit?: { maxPerDay: number; countToday(now: Date, signal: AbortSignal): Promise<number> };
   checks?: FactoryActionsProfile;
-  /** Automatic company orders use the Replit-hosted isolated Docker runner. */
+  /** Replit lane: automatic company orders use the isolated Docker runner.
+   * Absent (GitHub cloud lane): they use the authenticated Actions checks. */
   dockerChecks?: ReturnType<typeof createAsistenteFactoryDockerChecks>;
   maxOutputTokens: number;
   now: () => Date;
@@ -65,9 +66,14 @@ export function createAsistenteFactoryBuild(options: {
       if (!Number.isSafeInteger(used) || used < 0 || used >= limit.maxPerDay) return { status: "blocked", costCents: 0, reason: "FACTORY_DAILY_DRAFT_PR_LIMIT", deferUntil: tomorrow };
     }
     const client=clientFor(context.signal,paths);
-    const actionsChecks = options.checks ? createGitHubFactoryChecks({ client, repositories: { [repository]: options.checks }, readAcceptance: options.readAcceptance, now: options.now, maxPolls: options.maxPolls, wait: options.wait }) : undefined;
-    const usesDockerChecks = state.finding?.regressionScenarioId === COMPANY_ORDER_CHECKS_ID;
-    if (usesDockerChecks && !options.dockerChecks) return { status: "blocked", costCents: 0, reason: "FACTORY_DOCKER_CHECKS_UNAVAILABLE" };
+    // Scenario is code-owned and persisted at discovery: automatic orders are
+    // accepted by the isolated checks on the exact head; mapped role-work orders
+    // keep their measured backend artifact reader.
+    const automatic = state.finding?.regressionScenarioId === COMPANY_ORDER_CHECKS_ID;
+    const readAcceptance = automatic ? companyOrderChecksAcceptance : options.readAcceptance;
+    const actionsChecks = options.checks ? createGitHubFactoryChecks({ client, repositories: { [repository]: options.checks }, readAcceptance, now: options.now, maxPolls: options.maxPolls, wait: options.wait }) : undefined;
+    const usesDockerChecks = automatic && !!options.dockerChecks;
+    if (automatic && !options.dockerChecks && !actionsChecks) return { status: "blocked", costCents: 0, reason: "FACTORY_DOCKER_CHECKS_UNAVAILABLE" };
     const exportSource:ReturnType<typeof createFactoryAsistenteGitHubSourceExporter>=async(repo,sha,destination)=>{
       const signal=AbortSignal.any([context.signal,AbortSignal.timeout(90000)]);
       return createFactoryAsistenteGitHubSourceExporter(clientFor(signal,paths),{sourcePaths:paths,signal})(repo,sha,destination);
@@ -85,10 +91,6 @@ export function createAsistenteFactoryBuild(options: {
         return call.result;
       },
     });
-    // Automatic company orders are verified by the local Docker runner on the
-    // exact candidate head. Mapped role-work orders retain their separate
-    // authenticated backend artifact reader.
-    const readAcceptance = options.readAcceptance;
     const publisher=createGitHubFactoryCandidatePublisher({client,repositories:{[repository]:options.baseBranch}});
     const build = createFactoryRemotePipelineBuilder({ exportSource,generatePatch,
       prepareCandidate:publisher.prepare,finalizeCandidate:publisher.finalize,

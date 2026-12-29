@@ -25,7 +25,7 @@ import {
   type BlackRoomRemoteControlState,
 } from "./blackroom-remote-control";
 import { executeBlackRoomChatMessage } from "./blackroom-chat-service";
-import { BlackRoomMetricoolUncertainError, type BlackRoomMetricoolReceipt } from "./blackroom-metricool-bridge";
+import { blackRoomMetricoolDisabled, BlackRoomMetricoolUncertainError, type BlackRoomMetricoolReceipt } from "./blackroom-metricool-bridge";
 import { publishingCapability, type PublishingLegacy } from "./social-publishing/provider";
 import { BlackRoomPublicationBlockedError } from "./blackroom-publication-guard";
 
@@ -214,6 +214,9 @@ export function blackRoomMediaHeaders(
 }
 
 async function serveBlackRoomMedia(req: Request, res: Response): Promise<void> {
+  // Public staging was used only by the external bridge. A retained copy
+  // must not remain downloadable while its submission is suspended.
+  if (blackRoomMetricoolDisabled()) { res.status(404).end(); return; }
   cleanupExpiredBlackRoomUploads();
   const upload = blackRoomUploads.get(String(req.params.uploadId || ""));
   if (!upload?.ready) { res.status(404).end(); return; }
@@ -398,6 +401,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
   app.post("/api/blackroom-agent/analytics/refresh", async (req, res) => {
     try {
       if (!await hasBlackRoomChatAccess(req)) return res.status(403).json({ error: "Solo el owner puede actualizar los analytics de BlackRoom." });
+      if (blackRoomMetricoolDisabled()) return res.status(423).json({ error: "METRICOOL_DISABLED" });
       await refreshBlackRoomCeo(true);
       const remote = await readBlackRoomRemoteControl();
       res.json({ remote: remoteView(remote) });
@@ -445,7 +449,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
       });
       const remote = await mutateBlackRoomRemoteControl((current) => setBlackRoomRemoteCommand(current, true, Number(req.body?.weeks || 2)));
       res.json({ agent: summarizeBlackRoomQueue(state), remote: remoteView(remote) });
-      void refreshBlackRoomCeo().catch((error) => console.error("[blackroom-ceo] analytics refresh failed:", error instanceof Error ? error.message : error));
+      if (!blackRoomMetricoolDisabled()) void refreshBlackRoomCeo().catch((error) => console.error("[blackroom-ceo] analytics refresh failed:", error instanceof Error ? error.message : error));
     } catch (error: any) { res.status(500).json({ error: error.message || "Failed to start BlackRoom agent" }); }
   });
   app.post("/api/blackroom-agent/pause", async (req, res) => {
@@ -534,6 +538,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
   });
   app.put("/api/blackroom-agent/media/:reservationId", async (req, res) => {
     if (!hasValidBlackRoomRemoteToken(req.get("authorization"))) return res.status(401).json({ error: "Invalid BlackRoom device token" });
+    if (blackRoomMetricoolDisabled()) return res.status(423).json({ error: "METRICOOL_DISABLED" });
     const reservationId = String(req.params.reservationId || "").trim();
     if (!reservationId || reservationId.length > 300 || !req.is("application/octet-stream")) {
       return res.status(400).json({ error: "A reservation id and MP4 body are required" });
@@ -557,6 +562,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
   });
   app.post("/api/blackroom-agent/media/chunked", async (req, res) => {
     if (!hasValidBlackRoomRemoteToken(req.get("authorization"))) return res.status(401).json({ error: "Invalid BlackRoom device token" });
+    if (blackRoomMetricoolDisabled()) return res.status(423).json({ error: "METRICOOL_DISABLED" });
     const reservationId = String(req.body?.reservationId || "").trim();
     const totalBytes = Number(req.body?.totalBytes);
     const totalChunks = Number(req.body?.totalChunks);
@@ -582,6 +588,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
   });
   app.put("/api/blackroom-agent/media/chunked/:uploadId/:index", async (req, res) => {
     if (!hasValidBlackRoomRemoteToken(req.get("authorization"))) return res.status(401).json({ error: "Invalid BlackRoom device token" });
+    if (blackRoomMetricoolDisabled()) return res.status(423).json({ error: "METRICOOL_DISABLED" });
     const uploadId = String(req.params.uploadId || "");
     const index = Number(req.params.index);
     const upload = blackRoomUploads.get(uploadId);
@@ -615,6 +622,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
   });
   app.post("/api/blackroom-agent/media/chunked/:uploadId/complete", async (req, res) => {
     if (!hasValidBlackRoomRemoteToken(req.get("authorization"))) return res.status(401).json({ error: "Invalid BlackRoom device token" });
+    if (blackRoomMetricoolDisabled()) return res.status(423).json({ error: "METRICOOL_DISABLED" });
     const uploadId = String(req.params.uploadId || "");
     const upload = blackRoomUploads.get(uploadId);
     if (!upload || upload.ready) return res.status(404).json({ error: "BlackRoom chunked upload not found" });
@@ -639,6 +647,16 @@ export function registerBlackRoomControlRoutes(app: Express): void {
     const reservationId = String(req.body?.reservationId || "");
     const verifyOnly = req.body?.verifyOnly === true;
     const network = String(req.body?.network || "");
+    if (blackRoomMetricoolDisabled()) {
+      // Older workers may already have staged a copy. Pin only a complete
+      // upload matching this authenticated reservation, without exposing it.
+      const staged = !verifyOnly && reservationId && ['tiktok', 'facebook', 'youtube'].includes(network)
+        ? blackRoomUploads.get(uploadId) : undefined;
+      if (staged?.ready && staged.reservationId === reservationId) staged.retainForReconciliation = true;
+      return res.status(423).json({
+        error: "METRICOOL_DISABLED", blocked: true, retainAttempt: true, definitelyNotSubmitted: true,
+      });
+    }
     if (!['tiktok', 'facebook', 'youtube'].includes(network)) return res.status(400).json({ error: "Invalid BlackRoom Metricool network" });
     const upload = verifyOnly ? null : blackRoomUploads.get(uploadId);
     if (!verifyOnly && (!upload?.ready || upload.reservationId !== reservationId)) return res.status(404).json({ error: "BlackRoom upload not found" });
@@ -701,6 +719,7 @@ export function registerBlackRoomControlRoutes(app: Express): void {
       });
     }
   });
+  if (blackRoomMetricoolDisabled()) return;
   const ceoTimer = setInterval(() => {
     void refreshBlackRoomCeo().catch((error) => console.error("[blackroom-ceo] analytics refresh failed:", error instanceof Error ? error.message : error));
   }, 60 * 60_000);

@@ -6,6 +6,8 @@ export function notifyFactoryOrderSaved() {
   nextOrder = new AbortController();
   pending.abort();
 }
+/** Capture before reading orders: it aborts when a later order is saved in this process. */
+export const factoryOrderSignal = () => nextOrder.signal;
 export const FACTORY_IDLE_POLL_MS = 60 * 60 * 1000;
 export interface FactoryLoopClock {
   setTimeout(callback: () => void, delayMs: number): unknown;
@@ -30,7 +32,9 @@ function wait(clock: FactoryLoopClock, ms: number, signal: AbortSignal) {
  * A heartbeat never certifies running work or release readiness. */
 export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSoftwareFactoryWorker>, options: {
   signal: AbortSignal; clock?: FactoryLoopClock; onError?: (message: string) => void;
-}): Promise<void> {
+  /** On demand: end after this long with no work instead of polling hourly. */
+  stopAfterIdleMs?: number;
+}): Promise<"idle" | "stopped"> {
   const clock = options.clock ?? defaultClock;
   const report = options.onError ?? (() => {});
   const stop = () => worker.stop();
@@ -59,7 +63,7 @@ export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSof
           result = await worker.tick();
         } while (result.kind === "progressed" && !maintenanceFailed && !options.signal.aborted);
         if(!maintenanceFailed && result.kind!=="quarantined" && !options.signal.aborted)
-          await wait(clock,result.kind==="idle"?FACTORY_IDLE_POLL_MS:result.kind==="retry"?result.delayMs:1,AbortSignal.any([options.signal,maintenanceStop.signal,...(result.kind === "idle" ? [orderSaved] : [])]));
+          await wait(clock,result.kind==="idle"?options.stopAfterIdleMs??FACTORY_IDLE_POLL_MS:result.kind==="retry"?result.delayMs:1,AbortSignal.any([options.signal,maintenanceStop.signal,...(result.kind === "idle" ? [orderSaved] : [])]));
       } catch {
         worker.stop(); report("Factory cycle outcome unconfirmed; operator reconciliation required.");
         result = { kind: "quarantined" };
@@ -70,6 +74,8 @@ export async function runSoftwareFactoryLoop(worker: ReturnType<typeof createSof
       }
       if (maintenanceFailed || result.kind === "quarantined" || options.signal.aborted) break;
 
+      if (result.kind === "idle" && options.stopAfterIdleMs !== undefined && !orderSaved.aborted) return "idle";
     }
+    return "stopped";
   } finally { options.signal.removeEventListener("abort", stop); worker.stop(); }
 }

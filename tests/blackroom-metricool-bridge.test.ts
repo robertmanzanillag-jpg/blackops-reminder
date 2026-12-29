@@ -3,11 +3,15 @@ import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
+import { BlackRoomPublicationBlockedError } from "../server/blackroom-publication-guard";
 import {
   BLACKROOM_FACEBOOK_MAIN_URL,
   BLACKROOM_YOUTUBE_CHANNEL_HANDLE,
   BLACKROOM_YOUTUBE_CHANNEL_URL,
   blackRoomMetricoolNetworks,
+  listMetricoolMcpTools,
+  callMetricoolMcpTool,
   buildBlackRoomFacebookCaption,
   buildBlackRoomYouTubeCaption,
   buildMetricoolPayload,
@@ -22,8 +26,43 @@ import {
   scheduleBlackRoomMetricoolPost,
 } from "../server/blackroom-metricool-bridge";
 
-// The bridge is default-off (server/blackroom-publication-guard.ts): these tests exercise the
-// authorized path, so they opt in explicitly. Unauthorized behavior is covered by its own test.
+// Legacy authorization must not override the reviewed, code-level block.
+function blocked(error: unknown) {
+  assert.ok(error instanceof BlackRoomPublicationBlockedError);
+  assert.equal(error.reason, "METRICOOL_DISABLED");
+  assert.equal(error.message, "BlackRoom publication blocked: METRICOOL_DISABLED");
+  assert.equal(error.definitelyNotSubmitted, true);
+  assert.equal(error.retainAttempt, true);
+  assert.equal(error.preserveUpload, true);
+  return true;
+}
+
+async function expectBlockedBytes(payload: string) {
+  let launches = 0;
+  const spawn = (): never => { launches++; throw new Error("unexpected process"); };
+  await assert.rejects(postMetricoolJsonBytes(
+    "https://example.invalid/scheduler", "dummy-for-closed-transport-only", payload, 1000, spawn,
+  ), blocked);
+  assert.equal(launches, 0);
+}
+
+type ScheduleOptions = NonNullable<Parameters<typeof scheduleBlackRoomMetricoolPost>[1]>;
+
+async function expectBlockedSchedule(options: ScheduleOptions) {
+  const attempts: string[] = [];
+  const deny = (kind: string) => async (): Promise<never> => {
+    attempts.push(kind);
+    throw new Error("unexpected " + kind);
+  };
+  await assert.rejects(scheduleBlackRoomMetricoolPost(input, {
+    ...options,
+    fetch: deny("fetch") as unknown as typeof fetch,
+    readPublicationControl: deny("control"),
+    wait: deny("retry"),
+  }), blocked);
+  assert.deepEqual(attempts, []);
+}
+
 const PUBLISH_AUTHORIZED = { BLACKROOM_METRICOOL_BRIDGE_PUBLISH_AUTHORIZED: "true", METRICOOL_REQUIRE_APPROVAL_FOR_PUBLISH: "false" } as const;
 // Authoritative control that allows the test job (any job id) to publish now.
 const allowPublication = async () => ({ desiredEnabled: true, queue: { enabled: true, jobs: [{ id: input.jobId, status: "queued" }] } });
@@ -130,7 +169,10 @@ test("publishes to YouTube only when the clip is eligible as a Short", () => {
   assert.throws(() => buildMetricoolPayload({ ...input, durationSeconds: 600 }, "media-789", "youtube"), /limited to vertical Shorts/);
 });
 
-test("sends Metricool scheduler JSON as exact UTF-8 bytes", async () => {
+test(METRICOOL_DISABLED ? "UTF-8 scheduler body cannot start a process" : "sends Metricool scheduler JSON as exact UTF-8 bytes", async () => {
+  if (METRICOOL_DISABLED) {
+    return expectBlockedBytes(JSON.stringify({ text: "Café", providers: [{ network: "tiktok" }] }));
+  }
   const received = await new Promise<{ body: string; headers: Record<string, string | string[] | undefined> }>((resolve, reject) => {
     const server = createServer((request, response) => {
       const chunks: Buffer[] = [];
@@ -165,7 +207,7 @@ test("sends Metricool scheduler JSON as exact UTF-8 bytes", async () => {
   assert.equal(received.headers["content-length"], String(Buffer.byteLength(received.body, "utf8")));
 });
 
-test("rejects reset curl streams without crashing the Node process", async () => {
+test(METRICOOL_DISABLED ? "blocked before any curl stream can reset" : "rejects reset curl streams without crashing the Node process", async () => {
   const cases = [
     { index: 0, name: "request" },
     { index: 1, name: "response" },
@@ -189,6 +231,17 @@ test("rejects reset curl streams without crashing the Node process", async () =>
       return child;
     }) as unknown as typeof import("node:child_process").spawn;
 
+    if (METRICOOL_DISABLED) {
+      let launches = 0;
+      await assert.rejects(postMetricoolJsonBytes(
+        "https://example.invalid/scheduler", "dummy-for-closed-transport-only",
+        JSON.stringify({ text: streamCase.name }), 1000,
+        () => { launches++; throw new Error("unexpected process"); },
+      ), blocked);
+      assert.equal(launches, 0);
+      assert.ok(streams.every(stream => stream.writableLength === 0));
+      continue;
+    }
     await assert.rejects(
       () => postMetricoolJsonBytes(
         "https://app.metricool.com/api/v2/scheduler/posts",
@@ -202,7 +255,7 @@ test("rejects reset curl streams without crashing the Node process", async () =>
   }
 });
 
-test("keeps Metricool auth out of curl arguments and sends it through standard input", async () => {
+test(METRICOOL_DISABLED ? "blocked before curl receives arguments or input" : "keeps Metricool auth out of curl arguments and sends it through standard input", async () => {
   const streams = [new PassThrough(), new PassThrough(), new PassThrough()];
   const config: Buffer[] = [];
   streams[0].on("data", (chunk) => config.push(Buffer.from(chunk)));
@@ -224,6 +277,17 @@ test("keeps Metricool auth out of curl arguments and sends it through standard i
   }) as unknown as typeof import("node:child_process").spawn;
 
   const token = "valid-token-that-is-long-enough";
+  if (METRICOOL_DISABLED) {
+    let launches = 0;
+    await assert.rejects(postMetricoolJsonBytes(
+      "https://example.invalid/scheduler", token, JSON.stringify({ text: "audio first" }), 1000,
+      () => { launches++; throw new Error("unexpected process"); },
+    ), blocked);
+    assert.equal(launches, 0);
+    assert.deepEqual(args, []);
+    assert.deepEqual(config, []);
+    return;
+  }
   const response = await postMetricoolJsonBytes(
     "https://app.metricool.com/api/v2/scheduler/posts",
     token,
@@ -245,7 +309,7 @@ test("finds exact caption and schedule evidence", () => {
   assert.equal(findVerifiedMetricoolPost({ data: [{ ...post, text: "different" }] }, input.caption, input.publicationDateTime), null);
 });
 
-test("schedules through Metricool's official MCP, then verifies before returning a receipt", async () => {
+test(METRICOOL_DISABLED ? "authorization does not unlock MCP scheduling" : "schedules through Metricool's official MCP, then verifies before returning a receipt", async () => {
   const calls: Array<{ url: string; method: string; body?: any; headers?: HeadersInit }> = [];
   const mockFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
     const href = String(url);
@@ -261,10 +325,12 @@ test("schedules through Metricool's official MCP, then verifies before returning
     if (method === "POST") return calls.filter((call) => call.method === "POST").length === 1 ? mcpSuccessSse() : mcpSuccess();
     return Response.json({ data: [] });
   };
-  const receipt = await scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
-  });
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  const receipt = await scheduleBlackRoomMetricoolPost(input, options);
   assert.deepEqual(receipt, {
     metricoolId: "991",
     platformReceipts: { tiktok: "991", facebook: "992", youtube: "993" },
@@ -290,7 +356,7 @@ test("schedules through Metricool's official MCP, then verifies before returning
   assert.equal((calls[1].headers as Record<string, string>).accept, "application/json, text/event-stream");
 });
 
-test("retries a transient Metricool media-normalization failure before scheduling", async () => {
+test(METRICOOL_DISABLED ? "normalization retry configuration cannot bypass the block" : "retries a transient Metricool media-normalization failure before scheduling", async () => {
   let mcpAttempts = 0;
   const mockFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
     const method = init.method || "GET";
@@ -315,17 +381,19 @@ test("retries a transient Metricool media-normalization failure before schedulin
     ] : [];
     return Response.json({ data: posts });
   };
-  const receipt = await scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
     normalizationRetryDelayMs: 0,
     verificationIntervalMs: 0,
-  });
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  const receipt = await scheduleBlackRoomMetricoolPost(input, options);
   assert.equal(mcpAttempts, 4);
   assert.deepEqual(receipt.platformReceipts, { tiktok: "991", facebook: "992", youtube: "993" });
 });
 
-test("returns an existing exact post before uploading media or creating a duplicate", async () => {
+test(METRICOOL_DISABLED ? "duplicate lookup stays offline" : "returns an existing exact post before uploading media or creating a duplicate", async () => {
   const calls: string[] = [];
   const mockFetch = async (url: string | URL | Request) => {
     calls.push(String(url));
@@ -335,16 +403,18 @@ test("returns an existing exact post before uploading media or creating a duplic
       { id: 993, text: buildBlackRoomYouTubeCaption(input), publicationDate: { dateTime: input.publicationDateTime } },
     ] });
   };
-  const receipt = await scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
-  });
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  const receipt = await scheduleBlackRoomMetricoolPost(input, options);
   assert.equal(receipt.metricoolId, "991");
   assert.deepEqual(receipt.platformReceipts, { tiktok: "991", facebook: "992", youtube: "993" });
   assert.equal(calls.length, 1);
 });
 
-test("recognizes legacy Facebook and YouTube captions without creating duplicates", async () => {
+test(METRICOOL_DISABLED ? "legacy caption lookup stays offline" : "recognizes legacy Facebook and YouTube captions without creating duplicates", async () => {
   const legacyFacebook = `${input.caption}\n\nWatch the full set on YouTube: https://www.youtube.com/watch?v=${input.sourceVideoId}\nFollow the full BlackRoom experience: ${BLACKROOM_FACEBOOK_MAIN_URL}`;
   const legacyYoutube = `${input.caption}\n\nFull set: https://www.youtube.com/watch?v=${input.sourceVideoId}\n#Shorts #BlackRoom`;
   const calls: string[] = [];
@@ -356,16 +426,18 @@ test("recognizes legacy Facebook and YouTube captions without creating duplicate
       { id: 993, text: legacyYoutube, publicationDate: { dateTime: input.publicationDateTime } },
     ] });
   };
-  const receipt = await scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
-  });
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  const receipt = await scheduleBlackRoomMetricoolPost(input, options);
   assert.equal(receipt.metricoolId, "991");
   assert.deepEqual(receipt.platformReceipts, { tiktok: "991", facebook: "992", youtube: "993" });
   assert.equal(calls.length, 1);
 });
 
-test("retries only the missing Facebook post after TikTok was already confirmed", async () => {
+test(METRICOOL_DISABLED ? "no retry for missing Facebook evidence" : "retries only the missing Facebook post after TikTok was already confirmed", async () => {
   const calls: Array<{ method: string; body?: any }> = [];
   const tiktok = { id: 991, text: input.caption, publicationDate: { dateTime: input.publicationDateTime } };
   const facebook = { id: 992, text: buildBlackRoomFacebookCaption(input.caption, input.sourceVideoId), publicationDate: { dateTime: input.publicationDateTime } };
@@ -377,17 +449,19 @@ test("retries only the missing Facebook post after TikTok was already confirmed"
     const gets = calls.filter((call) => call.method === "GET").length;
     return Response.json({ data: gets === 1 ? [tiktok, youtube] : [tiktok, facebook, youtube] });
   };
-  const receipt = await scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
-  });
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  const receipt = await scheduleBlackRoomMetricoolPost(input, options);
   const posts = calls.filter((call) => call.method === "POST");
   assert.equal(posts.length, 1);
   assert.deepEqual(mcpInfo(posts[0]).providers, [{ network: "facebook" }]);
   assert.deepEqual(receipt.platformReceipts, { tiktok: "991", facebook: "992", youtube: "993" });
 });
 
-test("schedules and verifies only the explicitly requested network", async () => {
+test(METRICOOL_DISABLED ? "explicit network selection stays offline" : "schedules and verifies only the explicitly requested network", async () => {
   const calls: Array<{ method: string; body?: any }> = [];
   const facebook = { id: 992, text: buildBlackRoomFacebookCaption(input.caption, input.sourceVideoId), publicationDate: { dateTime: input.publicationDateTime } };
   const mockFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
@@ -397,11 +471,13 @@ test("schedules and verifies only the explicitly requested network", async () =>
     const gets = calls.filter((call) => call.method === "GET").length;
     return Response.json({ data: gets === 1 ? [] : [facebook] });
   };
-  const receipt = await scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
     networks: ["facebook"],
-  });
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  const receipt = await scheduleBlackRoomMetricoolPost(input, options);
   const posts = calls.filter((call) => call.method === "POST");
   assert.equal(posts.length, 1);
   assert.deepEqual(mcpInfo(posts[0]).providers, [{ network: "facebook" }]);
@@ -409,35 +485,39 @@ test("schedules and verifies only the explicitly requested network", async () =>
   assert.deepEqual(receipt.platformReceipts, { facebook: "992" });
 });
 
-test("refuses to confirm when the verification response does not contain the post", async () => {
+test(METRICOOL_DISABLED ? "no submission or verification polling" : "refuses to confirm when the verification response does not contain the post", async () => {
   const mockFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
     if (init.method !== "POST" && String(url).includes("/scheduler/posts")) return Response.json({ data: [] });
     if (init.method === "POST") return mcpSuccess();
     return Response.json({ data: [] });
   };
-  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
     verificationAttempts: 1,
     verificationIntervalMs: 0,
-  }), /submitted but verification is still pending/);
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, options), /submitted but verification is still pending/);
 });
 
-test("verification-only recovery never POSTs a possibly accepted network twice", async () => {
+test(METRICOOL_DISABLED ? "verifyOnly cannot read or publish" : "verification-only recovery never POSTs a possibly accepted network twice", async () => {
   const calls: string[] = [];
   const mockFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
     calls.push(init.method || "GET");
     return Response.json({ data: [] });
   };
-  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
     verifyOnly: true,
-  }), /verification is still pending/);
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, options), /verification is still pending/);
   assert.deepEqual(calls, ["GET"]);
 });
 
-test("includes a bounded upstream validation message without leaking auth", async () => {
+test(METRICOOL_DISABLED ? "no upstream validation or credential disclosure" : "includes a bounded upstream validation message without leaking auth", async () => {
   const mockFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
     if (init.method !== "POST" && String(url).includes("/scheduler/posts")) return Response.json({ data: [] });
     return Response.json({
@@ -446,19 +526,43 @@ test("includes a bounded upstream validation message without leaking auth", asyn
       result: { content: [{ type: "text", text: "invalid tiktokData" }], isError: true },
     });
   };
-  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
-  }), (error: Error) => error.message.includes("invalid tiktokData") && !error.message.includes("super-secret-value"));
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, options), (error: Error) => error.message.includes("invalid tiktokData") && !error.message.includes("super-secret-value"));
 });
 
-test("includes a bounded MCP transport error without leaking auth", async () => {
+test(METRICOOL_DISABLED ? "no MCP transport or credential disclosure" : "includes a bounded MCP transport error without leaking auth", async () => {
   const mockFetch = async (url: string | URL | Request) => {
     if (String(url).includes("/scheduler/posts")) return Response.json({ data: [] });
     return new Response(JSON.stringify({ error: "could not fetch public MP4", token: "super-secret-value" }), { status: 500 });
   };
-  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, {
+  const options: ScheduleOptions = {
     env: { METRICOOL_USER_TOKEN: "valid-token-that-is-long-enough", METRICOOL_USER_ID: "3558197", ...PUBLISH_AUTHORIZED }, readPublicationControl: allowPublication,
     fetch: mockFetch as typeof fetch,
-  }), (error: Error) => error.message.includes("could not fetch public MP4") && !error.message.includes("super-secret-value"));
+  };
+  if (METRICOOL_DISABLED) return expectBlockedSchedule(options);
+  await assert.rejects(() => scheduleBlackRoomMetricoolPost(input, options), (error: Error) => error.message.includes("could not fetch public MP4") && !error.message.includes("super-secret-value"));
+});
+
+test("MCP discovery and direct calls obey the transport policy", async () => {
+  let attempts = 0;
+  const fetcher = (async () => {
+    attempts++;
+    return Response.json({ result: { tools: [], content: [{ type: "text", text: "ok" }] } });
+  }) as typeof fetch;
+  const token = "dummy-for-closed-transport-only";
+  const list = () => listMetricoolMcpTools({ fetch: fetcher, env: { METRICOOL_USER_TOKEN: token } });
+  const call = () => callMetricoolMcpTool(fetcher, token, "getAnalyticsDataByMetrics", {});
+  if (METRICOOL_DISABLED) {
+    await assert.rejects(list, { message: "METRICOOL_DISABLED" });
+    await assert.rejects(call, { message: "METRICOOL_DISABLED" });
+    assert.equal(attempts, 0);
+  } else {
+    await list();
+    await call();
+    assert.equal(attempts, 2);
+  }
 });

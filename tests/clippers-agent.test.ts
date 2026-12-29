@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED } from "../shared/metricool-offline.mjs";
 import assert from "node:assert/strict";
 import { access, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { appendFileSync } from "node:fs";
@@ -3698,6 +3699,25 @@ test("prepareClipperPublisherConnectors writes platform publish preflight contra
   }
 });
 
+function assertNoMetricoolBridge(status: Awaited<ReturnType<typeof getClipperStatus>>) {
+  assert.equal(status.metricoolPublishing.mcpReady, false);
+  assert.equal(status.metricoolPublishing.totals.readyForApprovalQueue, 0);
+  assert.ok(status.metricoolPublishing.channels.every(channel => channel.publishGate === "blocked"));
+  assert.equal(status.metricoolExecutionQueue.realPublishEnabled, false);
+  assert.equal(status.metricoolExecutionQueue.totals.readyToSend, 0);
+  assert.equal(status.goLiveCompletionAudit.launchModes?.metricoolMvpReady, false);
+  for (const id of ["publishing-bridge-connected", "publisher-connectors-ready"]) {
+    const requirement = status.goLiveCompletionAudit.requirements.find(row => row.id === id);
+    assert.ok(requirement);
+    assert.notEqual(requirement.status, "verified", "Historical evidence alone cannot verify " + id);
+  }
+}
+
+const historicalMetricoolCache = JSON.stringify({ brands: [
+  { metricoolBrandId: "6431687", label: "SPORT", connectedNetworks: ["tiktok"] },
+  { metricoolBrandId: "6431685", label: "memes", connectedNetworks: ["tiktok"] },
+] });
+
 test("prepareClipperMetricoolPublishingPlan writes Sports and Memes Metricool launch channels", async () => {
   const beforeStatus = await getClipperStatus();
   const previousManifest = await readFile(beforeStatus.metricoolPublishing.manifestPath, "utf8").catch(() => null);
@@ -3719,31 +3739,50 @@ test("prepareClipperMetricoolPublishingPlan writes Sports and Memes Metricool la
   }), { status: 200, headers: { "content-type": "application/json" } }));
 
   try {
+    if (METRICOOL_DISABLED) {
+      await mkdir(path.dirname(cachePath), {recursive:true});
+      await writeFile(cachePath, historicalMetricoolCache);
+    }
     const { metricoolPublishing, status } = await prepareClipperMetricoolPublishingPlan();
     assert.equal(metricoolPublishing.primaryBridge, "metricool");
     assert.equal(metricoolPublishing.channels.length, 2);
-    assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "sports-daily" && channel.metricoolBrandName === "SPORT" && channel.metricoolBlogId === "6431687"));
-    assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "meme-radar" && channel.metricoolBrandName === "memes" && channel.metricoolBlogId === "6431685"));
-    assert.ok(metricoolPublishing.channels.every((channel) => channel.networks.includes("tiktok") && channel.networks.includes("instagram")));
-    assert.ok(metricoolPublishing.channels.every((channel) => channel.connectedNetworks.includes("tiktok")));
-    assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "sports-daily" && channel.connectedProfileHandles.tiktok === "streamersclipusa" && channel.connectedProfileUrls.tiktok === "https://www.tiktok.com/@streamersclipusa"));
-    assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "meme-radar" && channel.connectedProfileHandles.tiktok === "streamersclips" && channel.connectedProfileUrls.tiktok === "https://www.tiktok.com/@streamersclips"));
-    assert.ok(metricoolPublishing.channels.every((channel) => channel.connectPortalUrl === "https://app.metricool.com/"));
-    assert.ok(metricoolPublishing.channels.every((channel) => channel.permissionsToGrant.some((permission) => permission.includes("Instagram"))));
-    assert.ok(metricoolPublishing.channels.every((channel) => channel.connectionSteps.some((step) => step.includes("Volver a Clippers"))));
-    assert.ok(metricoolPublishing.channels.every((channel) => channel.evidenceNeeded.some((evidence) => evidence.includes("Screenshot"))));
-    assert.equal(metricoolPublishing.totals.readyForApprovalQueue, 2);
-    assert.equal(metricoolPublishing.directPlatformApisNeeded, false);
-    assert.equal(metricoolPublishing.requireApprovalForPublish, false);
+    if (METRICOOL_DISABLED) {
+      assert.equal(metricoolPublishing.status, "blocked");
+      assert.equal(metricoolPublishing.mcpUrl, "");
+      assert.equal(metricoolPublishing.totals.connectedProfiles, 0);
+      assert.ok(metricoolPublishing.channels.every(c => !c.metricoolBlogId && c.connectedNetworks.length === 0));
+      assert.equal(metricoolPublishing.totals.blocked, 2);
+      assert.ok(metricoolPublishing.channels.every(c => !c.connectPortalUrl && c.blockers.includes("METRICOOL_DISABLED")));
+      assert.equal(await readFile(cachePath, "utf8"), historicalMetricoolCache);
+      assertNoMetricoolBridge(status);
+    } else {
+      assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "sports-daily" && channel.metricoolBrandName === "SPORT" && channel.metricoolBlogId === "6431687"));
+      assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "meme-radar" && channel.metricoolBrandName === "memes" && channel.metricoolBlogId === "6431685"));
+      assert.ok(metricoolPublishing.channels.every((channel) => channel.networks.includes("tiktok") && channel.networks.includes("instagram")));
+      assert.ok(metricoolPublishing.channels.every((channel) => channel.connectedNetworks.includes("tiktok")));
+      assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "sports-daily" && channel.connectedProfileHandles.tiktok === "streamersclipusa" && channel.connectedProfileUrls.tiktok === "https://www.tiktok.com/@streamersclipusa"));
+      assert.ok(metricoolPublishing.channels.some((channel) => channel.accountId === "meme-radar" && channel.connectedProfileHandles.tiktok === "streamersclips" && channel.connectedProfileUrls.tiktok === "https://www.tiktok.com/@streamersclips"));
+      assert.ok(metricoolPublishing.channels.every((channel) => channel.connectPortalUrl === "https://app.metricool.com/"));
+      assert.ok(metricoolPublishing.channels.every((channel) => channel.permissionsToGrant.some((permission) => permission.includes("Instagram"))));
+      assert.ok(metricoolPublishing.channels.every((channel) => channel.connectionSteps.some((step) => step.includes("Volver a Clippers"))));
+      assert.ok(metricoolPublishing.channels.every((channel) => channel.evidenceNeeded.some((evidence) => evidence.includes("Screenshot"))));
+      assert.equal(metricoolPublishing.totals.readyForApprovalQueue, 2);
+      assert.equal(metricoolPublishing.directPlatformApisNeeded, false);
+      assert.equal(metricoolPublishing.requireApprovalForPublish, false);
+    }
     assert.equal(metricoolPublishing.effectiveApprovalGate, true);
     assert.equal(status.metricoolPublishing.primaryBridge, "metricool");
     assert.equal(status.metricoolPublishing.effectiveApprovalGate, true);
-    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.callCount(), METRICOOL_DISABLED ? 0 : 1);
 
     const rawManifest = await readFile(metricoolPublishing.manifestPath, "utf8");
     const rawMarkdown = await readFile(metricoolPublishing.markdownPath, "utf8");
     const rawCsv = await readFile(metricoolPublishing.csvPath, "utf8");
-    assert.match(rawManifest, /SPORT/);
+    if (METRICOOL_DISABLED) {
+      assert.match(rawManifest, /METRICOOL_DISABLED/);
+    } else {
+      assert.match(rawManifest, /SPORT/);
+    }
     assert.match(rawMarkdown, /memes/);
     assert.match(rawMarkdown, /Approval env preference: legacy override requested/);
     assert.match(rawMarkdown, /Effective approval gate: required/);
@@ -3793,8 +3832,23 @@ test("prepareClipperMetricoolExecutionQueue maps automation posts to connected M
   try {
     await prepareClipperMetricoolPublishingPlan();
     await runClipperAutomationCycle({ publishMode: "auto_after_connection", riskTolerance: "growth" }, "metricool-exec-test");
+    const snapshot = async () => Promise.all([
+      beforeStatus.metricoolExecutionQueue.manifestPath,
+      beforeStatus.metricoolExecutionQueue.markdownPath,
+      beforeStatus.metricoolExecutionQueue.csvPath,
+    ].map(file => readFile(file, "utf8").catch(() => null)));
+    const priorQueue = await snapshot();
     const { metricoolExecutionQueue, status } = await prepareClipperMetricoolExecutionQueue();
 
+    if (METRICOOL_DISABLED) {
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(metricoolExecutionQueue.realPublishEnabled, false);
+      assert.equal(metricoolExecutionQueue.totals.readyToSend, 0);
+      assert.ok(metricoolExecutionQueue.items.every(item => !item.canSendNow && item.approvalRequired));
+      assert.deepEqual(await snapshot(), priorQueue, "Disabled preparation cannot regenerate queue artifacts");
+      assertNoMetricoolBridge(status);
+      return;
+    }
     assert.ok(metricoolExecutionQueue.items.length > 0);
     assert.ok(metricoolExecutionQueue.items.every((item) => item.platform === "tiktok"));
     assert.ok(metricoolExecutionQueue.items.every((item) => item.metricoolBlogId === "6431687" || item.metricoolBlogId === "6431685"));
@@ -3885,17 +3939,28 @@ test("prepareClipperMetricoolMvpLaunchPack separates approval queue MVP from ful
     assert.equal(metricoolMvpLaunchPack.directPlatformApisNeeded, false);
     assert.equal(metricoolMvpLaunchPack.realPublishEnabled, false);
     assert.equal(metricoolMvpLaunchPack.approvalRequired, true);
-    assert.equal(metricoolMvpLaunchPack.status, "ready_for_review");
-    assert.equal(metricoolMvpLaunchPack.totals.accounts, 2);
-    assert.equal(metricoolMvpLaunchPack.totals.readyAccounts, 2);
-    assert.equal(metricoolMvpLaunchPack.totals.blockedAccounts, 0);
-    assert.ok(metricoolMvpLaunchPack.totals.queuedForApproval > 0);
-    assert.equal(metricoolMvpLaunchPack.totals.manualReadyPosts, 0);
-    assert.ok(metricoolMvpLaunchPack.totals.rightsReadyAssets >= metricoolMvpLaunchPack.totals.minimumWeeklySourceAssets);
-    assert.ok(metricoolMvpLaunchPack.targetAccounts.includes("Sports Daily Clips"));
-    assert.ok(metricoolMvpLaunchPack.targetAccounts.includes("Meme Radar"));
-    assert.ok(metricoolMvpLaunchPack.rows.every((row) => row.primaryNetwork === "tiktok"));
-    assert.ok(metricoolMvpLaunchPack.rows.every((row) => row.status === "ready_for_review"));
+    if (METRICOOL_DISABLED) {
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(metricoolMvpLaunchPack.status, "blocked");
+      assert.equal(metricoolMvpLaunchPack.totals.readyAccounts, 0);
+      assert.equal(metricoolMvpLaunchPack.totals.queuedForApproval, 0);
+      assert.equal(metricoolMvpLaunchPack.totals.blockedAccounts, 2);
+      assert.equal(metricoolMvpLaunchPack.rows.length, 2);
+      assert.ok(metricoolMvpLaunchPack.rows.every(row => row.status === "blocked"));
+      assertNoMetricoolBridge(status);
+    } else {
+      assert.equal(metricoolMvpLaunchPack.status, "ready_for_review");
+      assert.equal(metricoolMvpLaunchPack.totals.accounts, 2);
+      assert.equal(metricoolMvpLaunchPack.totals.readyAccounts, 2);
+      assert.equal(metricoolMvpLaunchPack.totals.blockedAccounts, 0);
+      assert.ok(metricoolMvpLaunchPack.totals.queuedForApproval > 0);
+      assert.equal(metricoolMvpLaunchPack.totals.manualReadyPosts, 0);
+      assert.ok(metricoolMvpLaunchPack.totals.rightsReadyAssets >= metricoolMvpLaunchPack.totals.minimumWeeklySourceAssets);
+      assert.ok(metricoolMvpLaunchPack.targetAccounts.includes("Sports Daily Clips"));
+      assert.ok(metricoolMvpLaunchPack.targetAccounts.includes("Meme Radar"));
+      assert.ok(metricoolMvpLaunchPack.rows.every((row) => row.primaryNetwork === "tiktok"));
+      assert.ok(metricoolMvpLaunchPack.rows.every((row) => row.status === "ready_for_review"));
+    }
     assert.ok(metricoolMvpLaunchPack.fullAutomationStillBlockedBy.some((item) => item.includes("developer app")));
     assert.ok(metricoolMvpLaunchPack.fullAutomationStillBlockedBy.some((item) => item.includes("account proof")));
     assert.ok(metricoolMvpLaunchPack.guardrails.some((guardrail) => guardrail.includes("does not auto-publish")));
@@ -3996,25 +4061,44 @@ test("prepareClipperMetricoolApprovalSession prepares operator evidence for queu
     await prepareClipperProductionQueue();
     const { metricoolExecutionQueue } = await prepareClipperMetricoolExecutionQueue();
     await prepareClipperMetricoolMvpLaunchPack();
+    const snapshotApproval = async () => Promise.all([
+      approvalManifestPath, approvalMarkdownPath, approvalCsvPath, approvalEvidenceCsvPath,
+    ].map(file => readFile(file, "utf8").catch(() => null)));
+    const priorApproval = await snapshotApproval();
     const { metricoolApprovalSession, status } = await prepareClipperMetricoolApprovalSession();
     const queuedForApproval = metricoolExecutionQueue.items.filter((item) => item.status === "queued_for_approval");
 
-    assert.ok(queuedForApproval.length > 0);
-    assert.equal(metricoolApprovalSession.status, "ready_for_operator");
-    assert.equal(metricoolApprovalSession.realPublishEnabled, false);
-    assert.equal(metricoolApprovalSession.approvalRequired, true);
-    assert.ok(metricoolApprovalSession.totals.readyForReview > 0);
-    assert.equal(metricoolApprovalSession.totals.blocked, 0);
-    assert.equal(metricoolApprovalSession.totals.items, queuedForApproval.length);
-    assert.deepEqual(metricoolApprovalSession.items.map((item) => item.id), queuedForApproval.map((item) => item.id));
-    assert.ok(metricoolApprovalSession.items.every((item) => item.status === "ready_for_review"));
-    assert.ok(metricoolApprovalSession.items.every((item) =>
-      item.evidenceCaptureRow.includes("<published post URL after live>")
-      && item.evidenceCaptureRow.includes("<metricool scheduled/approved/post URL>")
-    ));
+    if (METRICOOL_DISABLED) {
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(queuedForApproval.length, 0);
+      assert.equal(metricoolApprovalSession.realPublishEnabled, false);
+      assert.equal(metricoolApprovalSession.approvalRequired, true);
+      assert.equal(metricoolApprovalSession.totals.readyForReview, 0);
+      assert.equal(metricoolApprovalSession.items.length, 0);
+      assert.notEqual(metricoolApprovalSession.status, "ready_for_operator");
+      assertNoMetricoolBridge(status);
+    } else {
+      assert.ok(queuedForApproval.length > 0);
+      assert.equal(metricoolApprovalSession.status, "ready_for_operator");
+      assert.equal(metricoolApprovalSession.realPublishEnabled, false);
+      assert.equal(metricoolApprovalSession.approvalRequired, true);
+      assert.ok(metricoolApprovalSession.totals.readyForReview > 0);
+      assert.equal(metricoolApprovalSession.totals.blocked, 0);
+      assert.equal(metricoolApprovalSession.totals.items, queuedForApproval.length);
+      assert.deepEqual(metricoolApprovalSession.items.map((item) => item.id), queuedForApproval.map((item) => item.id));
+      assert.ok(metricoolApprovalSession.items.every((item) => item.status === "ready_for_review"));
+      assert.ok(metricoolApprovalSession.items.every((item) =>
+        item.evidenceCaptureRow.includes("<published post URL after live>")
+        && item.evidenceCaptureRow.includes("<metricool scheduled/approved/post URL>")
+      ));
+    }
     assert.equal(status.metricoolApprovalSession.totals.items, metricoolApprovalSession.totals.items);
     assert.equal(status.metricoolApprovalSession.totals.readyForReview, metricoolApprovalSession.totals.readyForReview);
 
+    if (METRICOOL_DISABLED) {
+      assert.deepEqual(await snapshotApproval(), priorApproval);
+      return;
+    }
     const rawManifest = await readFile(metricoolApprovalSession.manifestPath, "utf8");
     const rawMarkdown = await readFile(metricoolApprovalSession.markdownPath, "utf8");
     const rawCsv = await readFile(metricoolApprovalSession.csvPath, "utf8");
@@ -4100,6 +4184,21 @@ test("prepareClipperMetricoolApprovalReport audits queue evidence without counti
     await prepareClipperMetricoolExecutionQueue();
     await prepareClipperMetricoolMvpLaunchPack();
     const { metricoolApprovalSession } = await prepareClipperMetricoolApprovalSession();
+    if (METRICOOL_DISABLED) {
+      assert.equal(metricoolApprovalSession.items.length, 0);
+      const before = await readFile(importedMetricsPath, "utf8").catch(() => null);
+      const summary = await readFile(metricsSummaryPath, "utf8").catch(() => null);
+      const { metricoolApprovalReport, status } = await prepareClipperMetricoolApprovalReport();
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(metricoolApprovalReport.totals.publishedRows, 0);
+      assert.equal(metricoolApprovalReport.totals.readyForReview, 0);
+      assert.equal(metricoolApprovalReport.totals.imported, 0);
+      assert.equal(metricoolApprovalReport.realPublishEnabled, false);
+      assert.equal(await readFile(importedMetricsPath, "utf8").catch(() => null), before);
+      assert.equal(await readFile(metricsSummaryPath, "utf8").catch(() => null), summary);
+      assertNoMetricoolBridge(status);
+      return;
+    }
     const firstItem = metricoolApprovalSession.items[0];
     assert.ok(firstItem);
 
@@ -4271,33 +4370,45 @@ test("prepareClipperGoLiveExecutionPack surfaces Metricool MVP without marking d
     await prepareClipperMetricoolApprovalSession();
     const { goLiveExecutionPack, status } = await prepareClipperGoLiveExecutionPack();
 
-    assert.equal(goLiveExecutionPack.metricoolMvp.status, "ready_for_operator");
+    assert.equal(goLiveExecutionPack.metricoolMvp.status, METRICOOL_DISABLED ? "blocked" : "ready_for_operator");
     assert.equal(goLiveExecutionPack.metricoolMvp.bridge, "metricool");
     assert.equal(goLiveExecutionPack.metricoolMvp.approvalRequired, true);
     assert.equal(goLiveExecutionPack.metricoolMvp.realPublishEnabled, false);
-    assert.ok(goLiveExecutionPack.metricoolMvp.queuedForApproval > 0);
-    assert.ok(goLiveExecutionPack.metricoolMvp.readyForReview > 0);
-    assert.match(goLiveExecutionPack.metricoolMvp.nextStep, /full direct autopublish/);
+    if (METRICOOL_DISABLED) {
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(goLiveExecutionPack.metricoolMvp.queuedForApproval, 0);
+      assert.equal(goLiveExecutionPack.metricoolMvp.readyForReview, 0);
+      assertNoMetricoolBridge(status);
+    } else {
+      assert.ok(goLiveExecutionPack.metricoolMvp.queuedForApproval > 0);
+      assert.ok(goLiveExecutionPack.metricoolMvp.readyForReview > 0);
+      assert.match(goLiveExecutionPack.metricoolMvp.nextStep, /full direct autopublish/);
+    }
     assert.doesNotMatch(goLiveExecutionPack.nextStep, /Metricool MVP ready/);
     assert.notEqual(goLiveExecutionPack.status, "ready");
-    assert.equal(status.goLiveExecutionPack.metricoolMvp.status, "ready_for_operator");
+    assert.equal(status.goLiveExecutionPack.metricoolMvp.status, METRICOOL_DISABLED ? "blocked" : "ready_for_operator");
     assert.equal(status.metricoolExecutionQueue.realPublishEnabled, false);
     assert.equal(status.metricoolExecutionQueue.totals.readyToSend, 0);
-    assert.ok(status.goLiveCompletionAudit.requirements.some((item) =>
-      item.id === "publishing-bridge-connected"
-      && item.status === "verified"
-      && item.currentEvidence.includes("queue=approval_required")
-    ));
-    assert.ok(status.goLiveCompletionAudit.requirements.some((item) =>
-      item.id === "publisher-connectors-ready"
-      && item.status === "verified"
-      && item.currentEvidence.includes("queue=approval_required")
-    ));
+    if (METRICOOL_DISABLED) {
+      assert.equal(status.goLiveCompletionAudit.launchModes?.metricoolMvpReady, false);
+    } else {
+      assert.ok(status.goLiveCompletionAudit.requirements.some((item) =>
+        item.id === "publishing-bridge-connected"
+        && item.status === "verified"
+        && item.currentEvidence.includes("queue=approval_required")
+      ));
+      assert.ok(status.goLiveCompletionAudit.requirements.some((item) =>
+        item.id === "publisher-connectors-ready"
+        && item.status === "verified"
+        && item.currentEvidence.includes("queue=approval_required")
+      ));
+    }
 
     const rawManifest = await readFile(goLiveExecutionPack.manifestPath, "utf8");
     const rawMarkdown = await readFile(goLiveExecutionPack.markdownPath, "utf8");
     assert.match(rawMarkdown, /Metricool MVP Lane/);
-    assert.match(rawMarkdown, /full direct autopublish/);
+    if (METRICOOL_DISABLED) assert.doesNotMatch(rawMarkdown, /Metricool MVP ready: yes/);
+    else assert.match(rawMarkdown, /full direct autopublish/);
     assert.doesNotMatch(rawManifest, /token_live|METRICOOL_USER_TOKEN|client_secret|access_token/);
     assert.doesNotMatch(rawMarkdown, /token_live|METRICOOL_USER_TOKEN|client_secret|access_token/);
   } finally {
@@ -4361,7 +4472,16 @@ test("getClipperStatus normalizes stale Metricool cache to approval-only", async
       nextStep: "stale",
     }, null, 2));
 
+    const queue = beforeStatus.metricoolExecutionQueue;
+    if (METRICOOL_DISABLED) {
+      await writeFile(queue.markdownPath, "historical review notes");
+      await writeFile(queue.csvPath, "fixture,owner-approval");
+    }
+    const snapshot = () => Promise.all([queue.manifestPath, queue.markdownPath, queue.csvPath].map(file =>
+      readFile(file, "utf8").catch(() => null)));
+    const original = await snapshot();
     const status = await getClipperStatus();
+    if (METRICOOL_DISABLED) assert.deepEqual(await snapshot(), original, "a status read cannot rewrite queue files");
     assert.equal(status.metricoolExecutionQueue.realPublishEnabled, false);
     assert.equal(status.metricoolExecutionQueue.status, "approval_required");
     assert.equal(status.metricoolExecutionQueue.publishMode, "approval_required");
@@ -4371,15 +4491,36 @@ test("getClipperStatus normalizes stale Metricool cache to approval-only", async
       item.status !== "ready_to_send" && item.approvalRequired === true && item.canSendNow === false
     ));
 
-    const normalizedManifest = await readFile(status.metricoolExecutionQueue.manifestPath, "utf8");
-    const normalizedMarkdown = await readFile(status.metricoolExecutionQueue.markdownPath, "utf8");
-    const normalizedCsv = await readFile(status.metricoolExecutionQueue.csvPath, "utf8");
-    assert.doesNotMatch(normalizedManifest, /ready_to_send|"realPublishEnabled": true|auto_after_connection/);
-    assert.doesNotMatch(normalizedMarkdown, /ready_to_send|Real publish enabled: yes|Publish mode: auto_after_connection/);
-    assert.doesNotMatch(normalizedCsv, /ready_to_send/);
-    assert.match(normalizedManifest, /"realPublishEnabled": false/);
-    assert.match(normalizedMarkdown, /Real publish enabled: no/);
-    assert.match(normalizedCsv, /queued_for_approval/);
+    if (!METRICOOL_DISABLED) {
+      const normalizedManifest = await readFile(status.metricoolExecutionQueue.manifestPath, "utf8");
+      const normalizedMarkdown = await readFile(status.metricoolExecutionQueue.markdownPath, "utf8");
+      const normalizedCsv = await readFile(status.metricoolExecutionQueue.csvPath, "utf8");
+      assert.doesNotMatch(normalizedManifest, /ready_to_send|"realPublishEnabled": true|auto_after_connection/);
+      assert.doesNotMatch(normalizedMarkdown, /ready_to_send|Real publish enabled: yes|Publish mode: auto_after_connection/);
+      assert.doesNotMatch(normalizedCsv, /ready_to_send/);
+      assert.match(normalizedManifest, /"realPublishEnabled": false/);
+      assert.match(normalizedMarkdown, /Real publish enabled: no/);
+      assert.match(normalizedCsv, /queued_for_approval/);
+    }
+    if (METRICOOL_DISABLED) {
+      const { metricoolExecutionQueue: preserved, status: after } = await prepareClipperMetricoolExecutionQueue();
+      assert.deepEqual(preserved.items, status.metricoolExecutionQueue.items);
+      assert.deepEqual(after.metricoolExecutionQueue.items.map(row => row.id), ["stale-ready-item"]);
+      assert.equal(preserved.totals.queuedForApproval, 1);
+      assert.equal(preserved.totals.readyToSend, 0);
+      assert.equal(preserved.realPublishEnabled, false);
+      assert.deepEqual(await snapshot(), original);
+      const session = await prepareClipperMetricoolApprovalSession();
+      assert.equal(session.metricoolApprovalSession.totals.readyForReview, 0);
+      assert.deepEqual(await snapshot(), original);
+      const futureFormat = { ...JSON.parse(original[0]!), items: { pendingApproval: "keep" }, futureField: ["owner"] };
+      await writeFile(queue.manifestPath, JSON.stringify(futureFormat));
+      const opaque = await snapshot();
+      const next = await prepareClipperMetricoolExecutionQueue();
+      assert.equal(next.metricoolExecutionQueue.realPublishEnabled, false);
+      assert.equal(next.metricoolExecutionQueue.totals.readyToSend, 0);
+      assert.deepEqual(await snapshot(), opaque, "unrecognized queue data must never be overwritten");
+    }
   } finally {
     if (previousManifest === null) await unlink(beforeStatus.metricoolExecutionQueue.manifestPath).catch(() => undefined);
     else await writeFile(beforeStatus.metricoolExecutionQueue.manifestPath, previousManifest);
@@ -4459,10 +4600,15 @@ test("go-live completion audit receives normalized Metricool approval-only queue
     assert.ok(status.metricoolExecutionQueue.items.every((item) =>
       item.status === "queued_for_approval" && item.approvalRequired === true && item.canSendNow === false
     ));
-    assert.equal(bridgeRequirement?.status, "verified");
-    assert.equal(publisherRequirement?.status, "verified");
-    assert.equal(bridgeRequirement?.blockers.some((blocker) => blocker.includes("ready_to_send")), false);
-    assert.equal(publisherRequirement?.blockers.some((blocker) => blocker.includes("ready_to_send")), false);
+    if (METRICOOL_DISABLED) {
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assertNoMetricoolBridge(status);
+    } else {
+      assert.equal(bridgeRequirement?.status, "verified");
+      assert.equal(publisherRequirement?.status, "verified");
+      assert.equal(bridgeRequirement?.blockers.some((blocker) => blocker.includes("ready_to_send")), false);
+      assert.equal(publisherRequirement?.blockers.some((blocker) => blocker.includes("ready_to_send")), false);
+    }
   } finally {
     fetchMock.mock.restore();
     if (previousToken === undefined) delete process.env.METRICOOL_USER_TOKEN;
@@ -4586,18 +4732,29 @@ test("getClipperStatus rewrites Metricool publishMode-only stale artifacts", asy
       nextStep: "safe except publish mode",
     }, null, 2));
 
+    const queue = beforeStatus.metricoolExecutionQueue;
+    if (METRICOOL_DISABLED) {
+      await writeFile(queue.markdownPath, "historical review notes");
+      await writeFile(queue.csvPath, "fixture,owner-approval");
+    }
+    const snapshot = () => Promise.all([queue.manifestPath, queue.markdownPath, queue.csvPath].map(file =>
+      readFile(file, "utf8").catch(() => null)));
+    const original = await snapshot();
     const status = await getClipperStatus();
+    if (METRICOOL_DISABLED) assert.deepEqual(await snapshot(), original, "a status read cannot rewrite queue files");
     assert.equal(status.metricoolExecutionQueue.status, "approval_required");
     assert.equal(status.metricoolExecutionQueue.publishMode, "approval_required");
     assert.equal(status.metricoolExecutionQueue.realPublishEnabled, false);
     assert.equal(status.metricoolExecutionQueue.totals.readyToSend, 0);
     assert.equal(status.metricoolExecutionQueue.totals.queuedForApproval, 1);
 
-    const normalizedManifest = await readFile(status.metricoolExecutionQueue.manifestPath, "utf8");
-    const normalizedMarkdown = await readFile(status.metricoolExecutionQueue.markdownPath, "utf8");
-    assert.doesNotMatch(normalizedManifest, /auto_after_connection/);
-    assert.doesNotMatch(normalizedMarkdown, /Publish mode: auto_after_connection/);
-    assert.match(normalizedMarkdown, /Publish mode: approval_required/);
+    if (!METRICOOL_DISABLED) {
+      const normalizedManifest = await readFile(status.metricoolExecutionQueue.manifestPath, "utf8");
+      const normalizedMarkdown = await readFile(status.metricoolExecutionQueue.markdownPath, "utf8");
+      assert.doesNotMatch(normalizedManifest, /auto_after_connection/);
+      assert.doesNotMatch(normalizedMarkdown, /Publish mode: auto_after_connection/);
+      assert.match(normalizedMarkdown, /Publish mode: approval_required/);
+    }
   } finally {
     if (previousManifest === null) await unlink(beforeStatus.metricoolExecutionQueue.manifestPath).catch(() => undefined);
     else await writeFile(beforeStatus.metricoolExecutionQueue.manifestPath, previousManifest);
@@ -4646,7 +4803,20 @@ test("recordClipperMetricoolAccountEvidence records Metricool bridge evidence wi
       totals: { items: 0, blocked: 0, queuedForApproval: 0, readyToSend: 0, approvalRequired: 0 },
       nextStep: "Prepare Metricool execution queue.",
     }, null, 2));
+    if (METRICOOL_DISABLED) {
+      await mkdir(path.dirname(cachePath), {recursive:true});
+      await writeFile(cachePath, historicalMetricoolCache);
+    }
     const { metricoolAccountEvidence, status } = await recordClipperMetricoolAccountEvidence();
+    if (METRICOOL_DISABLED) {
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.deepEqual(metricoolAccountEvidence.recorded, [], "Cached accounts are not live evidence");
+      assert.equal(await readFile(cachePath, "utf8"), historicalMetricoolCache);
+      assert.equal(await readFile(sportsPath, "utf8").catch(() => null), previousSports);
+      assert.equal(await readFile(memesPath, "utf8").catch(() => null), previousMemes);
+      assertNoMetricoolBridge(status);
+      return;
+    }
     assert.equal(metricoolAccountEvidence.recorded.length, 2);
     assert.ok(metricoolAccountEvidence.recorded.some((item) => item.accountId === "sports-daily" && item.platform === "tiktok"));
     assert.ok(metricoolAccountEvidence.recorded.some((item) => item.accountId === "meme-radar" && item.platform === "tiktok"));

@@ -133,7 +133,7 @@ test("base fingerprints match the executor inputs and block dependency or test d
 test("UI simulation exports filter large media and archives from both base and candidate", async () => {
   const f = await fixture();
   const files = new Map<string, Buffer>();
-  for (const file of ["package.json", "package-lock.json", ...OFFICE_UI_HARNESS_FILES, "script/software-factory-office-ui-docker.mjs"]) {
+  for (const file of ["package.json", "package-lock.json", ...OFFICE_UI_HARNESS_FILES, "script/software-factory-office-ui-docker.mjs", "script/software-factory-office-ui-docker-oracle.mjs"]) {
     files.set(file, await readFile(file));
   }
   files.set("tests/sample.test.ts", Buffer.from("import test from 'node:test'; test('fixture',()=>{});\n"));

@@ -1,3 +1,4 @@
+import { METRICOOL_DISABLED, assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -687,6 +688,7 @@ async function fetchMetricool(
   timeoutMs: number,
 ): Promise<Response> {
   const controller = new AbortController();
+  assertMetricoolEnabled();
   const callerSignal = init.signal;
   const signal = callerSignal
     ? AbortSignal.any([callerSignal, controller.signal])
@@ -857,6 +859,7 @@ export async function getClipperLocalNewsMetricoolReadiness(
       { lane, platform: "x" as const, ready: false },
     ])),
   });
+  if (METRICOOL_DISABLED) return blocked("METRICOOL_DISABLED");
   if (!hasRealValue(token) || !hasRealValue(userId)) return blocked("configurar credenciales de Metricool");
   if (localNewsSenderRetired(env)) return blocked("noticias locales retiradas: marcas NY/Miami ahora son páginas de clips de streamers");
   const policy = await (options.readPolicy || readLocalNewsDeliveryPolicy)();
@@ -902,6 +905,7 @@ export async function getClipperLocalNewsMetricoolReadiness(
 export async function deliverClipperLocalNewsToMetricool(
   options: ClipperLocalNewsMetricoolOptions = {},
 ): Promise<ClipperLocalNewsMetricoolResult> {
+  if (METRICOOL_DISABLED) return localNewsPublishingRefused("METRICOOL_DISABLED", options);
   const env = options.env || process.env;
   const { queuePath, ledgerPath, attemptsPath } = resolvePaths(options, env);
   const result = emptyResult(ledgerPath);

@@ -1,3 +1,4 @@
+import { assertMetricoolEnabled } from "../shared/metricool-offline.mjs";
 import { metricoolWriteRefusal } from '../shared/clippers-metricool-writer.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -240,6 +241,7 @@ export function providerHealthFromRows(rows, destination) {
 }
 
 export function createPortfolioMetricool({ token, userId, fetcher = fetch, env = process.env }) {
+  assertMetricoolEnabled();
   if (typeof token !== 'string' || token.length < 12 || !/^\d+$/.test(String(userId))) throw new Error('metricool_credentials_unavailable');
   const headers = { 'X-Mc-Auth': token, accept: 'application/json' };
   let profiles;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getMetricoolConfigStatus, getMetricoolTrackingPlan } from "../server/metricool-tracking";
+import { buildMetricoolMcpClientConfig, getMetricoolConfigStatus, getMetricoolTrackingPlan } from "../server/metricool-tracking";
 
 test("builds the Metricool brand and profile plan for current businesses", () => {
   const plan = getMetricoolTrackingPlan();
@@ -37,6 +37,12 @@ test("reports Metricool MCP credential readiness without exposing secrets", () =
     METRICOOL_USER_TOKEN: "token_live",
     METRICOOL_USER_ID: "12345",
   } as NodeJS.ProcessEnv);
-  assert.equal(ready.readyForMcp, true);
+  assert.equal(ready.userTokenConfigured, true);
+  assert.equal(ready.userIdConfigured, true);
+  assert.equal(ready.readyForMcp, false);
+  assert.doesNotMatch(JSON.stringify(ready), /token_live|12345/);
+  assert.deepEqual(buildMetricoolMcpClientConfig({
+    METRICOOL_USER_TOKEN: "fixture", METRICOOL_USER_ID: "12345",
+  } as NodeJS.ProcessEnv), { mcpServers: {} });
   assert.deepEqual(ready.missingEnv, []);
 });

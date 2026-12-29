@@ -151,11 +151,11 @@ function table(groups, label) {
   return [row([label, 'posts', 'mediana vistas']), row(['---', '---:', '---:']), ...groups.slice(0, 6).map(g => row([g.key, g.posts, g.medianViews ?? '-']))].join('\n') + '\n';
 }
 
-export function renderKongVideoBriefMarkdown(brief) {
+export function renderKongVideoBriefMarkdown(brief, { capturedAt } = {}) {
   const r = brief.recommendations;
   const lines = [
     '# KONG video brief', '',
-    `Generado: ${brief.generatedAt} · ventana ${brief.windowDays} dias · cuenta ${brief.account} · fuente: analytics del proveedor (SOCIAL_ANALYTICS_PROVIDER).`, '',
+    `Generado: ${brief.generatedAt} · ventana ${brief.windowDays} dias · cuenta ${brief.account} · ${capturedAt ? "Observaciones locales del " + capturedAt : "Datos proporcionados"}.`, '',
     '> Codex es el unico publicador de videos KONG. Este brief solo informa: no programa ni publica nada.', '',
     `**Medido:** ${brief.totals.posts} publicaciones · ${brief.totals.views} vistas · mediana ${brief.totals.medianViews ?? '-'}.`,
   ];
