@@ -184,11 +184,31 @@ Example additions (synthetic values only):
 }
 ```
 
+In Replit production, `SOFTWARE_FACTORY_ENABLED=true` starts the operator only
+after the web server is listening. The server awaits a fail-closed preflight
+before starting its worker loop: pinned Docker images and dependency mounts must
+be available, the registered project and base branch must match, and shared
+credits and pricing must cover one configured build and review. The preflight
+reads the owner order list only to verify durable storage; it never admits an
+order. It does not call a model, dispatch Actions, or write to GitHub.
+Failure leaves the web server available and exposes only a safe diagnostic code
+on the owner-only Agents board. Shutdown signals stop the worker before Replit
+terminates the process.
+
+When no private config file is supplied, production generates an owner-scoped
+policy in memory from the existing `DEFAULT_USER_ID` and
+`SOFTWARE_FACTORY_AUTOSTART_SINCE`. It contains no credentials and is never
+written into the repository. The activation cutoff only moves forward; the
+cutoff blocks older CEO orders except for the single code-bounded historical
+exception. The generated policy uses Docker checks and does not require GitHub
+Actions artifacts.
+
 Run exported `preflightFactoryOperator({store})` with the same configured store
-before installation. This reads configuration, existing credit state and project
-registration; it performs no admission or provider call. A paused factory remains
-paused. Operator startup requires enough currently available credits for one
-configured build and review, valid pricing, and no unresolved credit outcome.
+for a read-only diagnosis. It verifies durable order storage, Docker images, the
+project and base branch, shared-credit state and pricing, but performs no order
+admission or model call. A paused factory remains paused. Operator startup requires enough
+currently available credits for one configured build and review, valid pricing,
+and no unresolved credit outcome.
 
 Admission places a stable no-provider hold covering the configured build and
 review ceilings while it enqueues the exact order revision. After a confirmed

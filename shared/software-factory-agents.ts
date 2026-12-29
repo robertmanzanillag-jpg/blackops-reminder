@@ -172,6 +172,7 @@ export function admissionsToday(jobs: readonly FactoryAgentJob[], now: number): 
 
 export type FactoryAgentsView = {
   checkedAt: string; paused: boolean;
+  operator?: { state: "disabled" | "starting" | "ready" | "blocked"; code: string; checkedAt: string };
   api: { ready: boolean; text: string; code: string | null; remainingMicroUsd: number | null };
   /** Which AI provider new factory work uses and why (persisted out-of-credit flags). */
   provider?: { readable: boolean; active: "openai" | "anthropic" | null; reason: string; cooldowns: Array<{ provider: "openai" | "anthropic"; reason: string; since: string; until: string }> };

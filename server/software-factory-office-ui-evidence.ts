@@ -14,6 +14,8 @@ export function officeUiSimulationEvidence(reportBytes: Uint8Array, screenshots:
     workflowSha256: string;
     harnessSha256: string;
     now: Date;
+    source?: 'github-actions' | 'docker';
+    dockerImage?: string;
 }): FactoryEvidence {
     if (reportBytes.length > 2097152)
         throw Error('UI_EVIDENCE_SIZE');
@@ -22,6 +24,10 @@ export function officeUiSimulationEvidence(reportBytes: Uint8Array, screenshots:
     if (JSON.stringify(p?.staticExclusions) !== JSON.stringify(OFFICE_UI_STATIC_EXCLUSIONS)) throw Error('UI_EVIDENCE_EXCLUSIONS');
     if (![expected.baseSha, expected.headSha].every(s => /^[a-f0-9]{40}$/.test(s)) || expected.baseSha === expected.headSha || ![expected.workflowSha256, expected.harnessSha256].every(s => /^[a-f0-9]{64}$/.test(s)) || report.version !== 1 || report.synthetic !== true || report.scope !== 'office-ui-regression' || report.projectId !== expected.projectId || p?.version !== 1 || p.scope !== 'office-ui-regression' || p.projectId !== expected.projectId || p.repository !== 'robertmanzanillag-jpg/blackops-reminder' || p.baseSha !== expected.baseSha || p.headSha !== expected.headSha || p.runId !== expected.runId || p.runAttempt !== expected.runAttempt || p.workflowSha256 !== expected.workflowSha256 || p.harnessSha256 !== expected.harnessSha256 || report.scenarioSha256 !== hash(JSON.stringify(OFFICE_UI_JOURNEYS)))
         throw Error('UI_EVIDENCE_IDENTITY');
+    if (expected.source === 'docker' && (p.runner !== 'replit-docker' || p.dockerImage !== expected.dockerImage || !expected.dockerImage))
+        throw Error('UI_EVIDENCE_RUNNER');
+    if (expected.source !== undefined && !['github-actions', 'docker'].includes(expected.source))
+        throw Error('UI_EVIDENCE_RUNNER');
     const age = expected.now.getTime() - Date.parse(report.createdAt);
     if (!Number.isFinite(age) || age < 0 || age > 3600000)
         throw Error('UI_EVIDENCE_STALE');
@@ -56,5 +62,5 @@ export function officeUiSimulationEvidence(reportBytes: Uint8Array, screenshots:
     }
     if (report.passed !== (warnings.length === 0))
         throw Error('UI_EVIDENCE_RESULT');
-    return { projectId: expected.projectId, baseSha: expected.baseSha, headSha: expected.headSha, kind: 'simulation', passed: report.passed, warnings, createdAt: report.createdAt, actorId: 'trusted-office-ui-oracle', artifactIds, journeyIds: [...OFFICE_UI_JOURNEYS], baselineJourneyIds: [...OFFICE_UI_JOURNEYS], viewports: ['desktop', 'mobile'], syntheticData: true, externalServicesMocked: true };
+    return { projectId: expected.projectId, baseSha: expected.baseSha, headSha: expected.headSha, kind: 'simulation', passed: report.passed, warnings, createdAt: report.createdAt, actorId: expected.source === 'docker' ? 'trusted-office-ui-docker-oracle' : 'trusted-office-ui-oracle', artifactIds, journeyIds: [...OFFICE_UI_JOURNEYS], baselineJourneyIds: [...OFFICE_UI_JOURNEYS], viewports: ['desktop', 'mobile'], syntheticData: true, externalServicesMocked: true };
 }

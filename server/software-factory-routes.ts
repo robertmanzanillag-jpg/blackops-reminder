@@ -13,6 +13,7 @@ import type { CompanyOrder } from "../shared/agent-company";
 import type {FactoryOfficeAdmission} from "./software-factory-office-connection";
 import type { OfficeRun } from "./office-runtime";
 import { linkFactoryOfficeReviews } from "./software-factory-office-review";
+import { createSoftwareFactoryCeoReportProcessor, type CeoReportResponse } from "./software-factory-ceo-report";
 
 function pipelineState(job: FactoryJob): FactoryPipelineState | undefined {
   const result = job.result as { evidence?: { pipelineState?: FactoryPipelineState } } | undefined;
@@ -33,6 +34,7 @@ function requireOwner(req: Request, res: Response): string | null {
 }
 
 const pauseSchema = z.object({ paused: z.boolean() }).strict();
+const ceoReportRequestSchema = z.object({}).strict();
 const projectSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   testCommand: z.string().trim().min(1).max(2000), buildCommand: z.string().trim().min(1).max(2000),
@@ -54,9 +56,35 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
     // Must atomically enforce the verified credit grant and expiry on the worker's
     // existing ledger. Generic monthly-budget enqueue is deliberately insufficient.
     admitWithinCredits: typeof softwareFactoryStore.enqueue };
+  ceoReportProcessor?: Pick<ReturnType<typeof createSoftwareFactoryCeoReportProcessor>, "read" | "run">;
 } = {}) {
   const store = options.store ?? softwareFactoryStore;
   const now = options.now ?? (() => new Date());
+  const ceoReport = options.ceoReportProcessor ?? createSoftwareFactoryCeoReportProcessor();
+  app.get("/api/software-factory/ceo-report", async (req, res) => {
+    const owner = requireOwner(req, res);
+    if (!owner) return;
+    const storagePostgres = process.env.AGENT_COUNCIL_STORAGE === "postgres";
+    try { res.json({ ...await ceoReport.read(owner), storagePostgres }); }
+    catch { res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE", storagePostgres }); }
+  });
+  app.post("/api/software-factory/ceo-report", async (req, res) => {
+    const owner = requireOwner(req, res);
+    if (!owner) return;
+    if (!officeSameOrigin(req)) return res.status(403).json({ error: "La solicitud debe salir de esta oficina." });
+    if (!ceoReportRequestSchema.safeParse(req.body ?? {}).success) {
+      return res.status(400).json({ error: "La solicitud del informe no admite parámetros personalizados." });
+    }
+    if (process.env.AGENT_COUNCIL_STORAGE !== "postgres") {
+      return res.json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_POSTGRES_REQUIRED", storagePostgres: false });
+    }
+    try {
+      const result: CeoReportResponse = await ceoReport.run(owner);
+      res.json({ ...result, storagePostgres: true });
+    } catch {
+      res.status(503).json({ orderId: "ord-mxltmmpt-yihs", status: "blocked", reasonCode: "FACTORY_CEO_REPORT_UNAVAILABLE", storagePostgres: true });
+    }
+  });
   app.post("/api/software-factory/company-orders", async (req, res) => {
     const owner = requireOwner(req, res);
     if (!owner) return;
@@ -154,7 +182,8 @@ export function registerSoftwareFactoryRoutes(app: Express, options: {
       // not a claim that historic external provider liabilities are reconciled.
       const apiBudget=store.apiBudgetStatus ? await store.apiBudgetStatus(owner) : {
         configured:false,remainingMicroUsd:null,paidAdmissionReady:false,reason:"FACTORY_API_AUTHORITY_UNAVAILABLE"};
-      res.json({...view,apiBudget});
+      const operator = (await import("./software-factory-asistente-runtime")).getSoftwareFactoryOperatorRuntimeStatus();
+      res.json({...view,apiBudget,operator});
     } catch { res.status(503).json({ error: "No se pudo verificar el registro persistente de la fábrica. No se confirma actividad." }); }
   });
   app.post("/api/software-factory/projects", async (req, res) => {

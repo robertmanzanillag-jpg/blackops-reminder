@@ -22,6 +22,15 @@ async function fixture(options:{maxBytes?:number;skew?:number;conflicts?:number;
 const input=(id:string,reservedCents=100)=>({key:id,projectId:"pilot",kind:"build" as const,reservedCents,payload:{}});
 const project={id:"pilot",repo:"fixture/pilot",testCommand:"test",buildCommand:"build",stagingUrl:"https://stage.example",productionUrl:"https://app.example",healthUrl:"https://app.example/health",rollbackCommand:"restore",journeys:["home"],automaticRelease:true,providerSupportsRelease:true,providerSupportsRollback:true,rehearsalRunIds:["forged"],rollbackVerifiedAt:new Date().toISOString()};
 
+test("object-store queue fails closed for CEO report jobs and the fixed report order",async()=>{
+ const f=await fixture();
+ await assert.rejects(()=>f.store.enqueue(owner,{...input("direct-report"),kind:"ceo-report"} as any),/FACTORY_CEO_REPORT_ADMISSION_REQUIRED/);
+ await assert.rejects(()=>f.store.enqueue(owner,{...input("linked-report"),payload:{companyOrder:{orderId:"ord-mxltmmpt-yihs"}}}),/FACTORY_CEO_REPORT_ADMISSION_REQUIRED/);
+ await assert.rejects(()=>f.store.admitCeoReport(owner,"ord-mxltmmpt-yihs",50),/FACTORY_CEO_REPORT_POSTGRES_REQUIRED/);
+ assert.equal(await f.store.claim("generic-worker"),undefined);
+ assert.equal((await f.store.status(owner)).reservedCents,0);
+});
+
 test("durable release history is not displaced by more than one hundred health jobs",async()=>{
  const f=await fixture();await f.store.enqueue(owner,{...input('production',1),headSha:sha});
  const deployed=(await f.store.claim('worker'))!;

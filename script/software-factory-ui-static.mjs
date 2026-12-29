@@ -62,5 +62,10 @@ export async function materializeStaticBundle(bundle, root) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
     if (process.argv[2] !== 'export' || process.argv[3] !== '/build-output')
         throw Error('UI_STATIC_COMMAND_INVALID');
-    process.stdout.write(JSON.stringify(await collectStaticBundle('/build-output')));
+    collectStaticBundle('/build-output')
+        .then(bundle => process.stdout.write(JSON.stringify(bundle)))
+        .catch((error) => {
+            console.error(error);
+            process.exitCode = 1;
+        });
 }

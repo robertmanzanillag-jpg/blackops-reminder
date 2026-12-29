@@ -8,9 +8,10 @@ import { releaseGate, rehearsalGate, type FactoryProject, type FactoryCandidate,
 export interface FactoryAdapterResult extends FactoryOutcome { next?: FactoryJobInput; deferUntil?: string }
 export interface FactoryAdapter { execute(job: FactoryJob, context: { signal: AbortSignal; maxCostCents: number }): Promise<FactoryAdapterResult> }
 export interface TrustedReleaseContext { target?: "staging" | "production"; recoveryBudget?: {verifyCents:number;rollbackCents:number}; project: FactoryProject; candidate: FactoryCandidate; evidence: FactoryEvidence[] }
+export type FactoryCodeJobKind = Exclude<FactoryJob["kind"], "ceo-report">;
 export interface FactoryWorkerOptions {
   store?: typeof softwareFactoryStore; workerId?: string;
-  adapters?: Partial<Record<FactoryJob["kind"], FactoryAdapter>>;
+  adapters?: Partial<Record<FactoryCodeJobKind, FactoryAdapter>>;
   /** Resolves evidence from trusted persisted executor results, never from request payload. */
   releaseContext?: (job: FactoryJob) => Promise<TrustedReleaseContext>;
   scheduleOwner?: string;
@@ -23,13 +24,14 @@ export interface FactoryWorkerOptions {
   now?: () => Date;
 }
 export type FactoryTickResult = { kind: "progressed" | "idle" | "quarantined" } | { kind: "retry"; delayMs: number };
-const transitions: Record<FactoryJob["kind"], FactoryJob["kind"][]> = { discover:["build"],build:["simulate"],simulate:["review","build"],review:["deploy","build"],deploy:["verify"],verify:["evaluate","rollback"],rollback:["evaluate"],evaluate:[] };
+const transitions: Record<FactoryCodeJobKind, FactoryCodeJobKind[]> = { discover:["build"],build:["simulate"],simulate:["review","build"],review:["deploy","build"],deploy:["verify"],verify:["evaluate","rollback"],rollback:["evaluate"],evaluate:[] };
 export function validateFactoryTransition(job: FactoryJob, result: FactoryAdapterResult) {
+  if (job.kind === "ceo-report") throw new Error("FACTORY_REPORT_REQUIRES_OWNED_EXECUTOR");
   const next = result.next;
   if(result.status==="completed" && job.kind==="deploy" && next?.kind!=="verify")throw new Error("FACTORY_VERIFICATION_REQUIRED");
   if(result.status!=="unknown" && job.recoveryCents>0 && result.costCents>job.reservedCents-job.recoveryCents)throw new Error("FACTORY_RECOVERY_ESCROW_OVERRUN");
   if (!next) return;
-  if (result.status !== "completed" || next.projectId !== job.projectId || !transitions[job.kind].includes(next.kind)) throw new Error("FACTORY_INVALID_TRANSITION");
+  if (result.status !== "completed" || next.projectId !== job.projectId || !transitions[job.kind as FactoryCodeJobKind].includes(next.kind as FactoryCodeJobKind)) throw new Error("FACTORY_INVALID_TRANSITION");
   if (["simulate","review","deploy","verify","rollback","evaluate"].includes(next.kind) && (!next.headSha || (job.kind !== "build" && job.headSha && next.headSha !== job.headSha))) throw new Error("FACTORY_VERSION_CHANGED");
   const attempts = Number(job.payload.repairAttempts ?? 0);
   if (!Number.isInteger(attempts) || attempts < 0 || attempts > 2) throw new Error("FACTORY_REPAIR_LIMIT");
@@ -109,6 +111,11 @@ export function createSoftwareFactoryWorker(options: FactoryWorkerOptions = {}) 
           if (!await store.complete(job, { status: "blocked", costCents: 0, reason })) quarantined = true;
           return { kind: quarantined ? "quarantined" : "progressed" };
         };
+        if (job.kind === "ceo-report") {
+          await store.complete(job, { status: "unknown", costCents: 0, reason: "FACTORY_REPORT_WRONG_EXECUTOR" });
+          quarantined = true;
+          return { kind: "quarantined" };
+        }
         let requiredRollbackCents: number | undefined;
         const adapter = options.adapters?.[job.kind];
         if (options.releaseMode === "review-only" && ["deploy", "verify", "rollback", "evaluate"].includes(job.kind)) {

@@ -235,6 +235,8 @@ export async function startReplitFastStart(options = {}) {
     env: {
       ...process.env,
       NODE_ENV: "production",
+      SOFTWARE_FACTORY_ENABLED: process.env.SOFTWARE_FACTORY_ENABLED ?? "true",
+      SOFTWARE_FACTORY_AUTOSTART_SINCE: process.env.SOFTWARE_FACTORY_AUTOSTART_SINCE ?? "2026-12-14T03:47:00.000Z",
       HOST: upstreamHost,
       PORT: String(upstreamPort),
     },
