@@ -35,8 +35,8 @@ test("ten simultaneous retries create one order; changed text under the same id 
   const all = await Promise.all(Array.from({ length: 10 }, () => s.make().create(input)));
   assert.equal(new Set(all.map(r => r.order.ticket)).size, 1);
   assert.equal(all.filter(r => r.created).length, 1);
-  await assert.rejects(s.make().create({ ...input, problem: "otro" }), code("REPAIR_REQUEST_REUSED"));
-  for (const bad of [{ ...input, admin: true }, { ...input, requestId: "x" }, { ...input, problem: "a".repeat(1501) }]) await assert.rejects(s.make().create(bad), code("REPAIR_ORDER_INVALID"));
+  await assert.rejects(s.make().create({ ...input, problem: "otro problema distinto" }), code("REPAIR_REQUEST_REUSED"));
+  for (const bad of [{ ...input, admin: true }, { ...input, requestId: "x" }, { ...input, problem: "a".repeat(1501) }, { ...input, problem: "  corto  " }, { ...input, expected: "va" }]) await assert.rejects(s.make().create(bad), code("REPAIR_ORDER_INVALID"));
 });
 
 test("an observed order is never offered twice; a lost answer repeats only the check", async () => {
@@ -55,6 +55,16 @@ test("an observed order is never offered twice; a lost answer repeats only the c
   assert.equal((await s.make().view()).orders[0].events.length, 0, "an acknowledgment is not progress");
 });
 
+test("an order without its proof takes turns with the next one, and only unseen orders can be cancelled", async () => {
+  const s = setup(), a = (await s.make().create(s.order())).order, b = (await s.make().create(s.order())).order, c = (await s.make().create(s.order())).order;
+  await s.make().cancel(c.ticket);
+  await s.mac({ type: "poll" }); await s.mac({ type: "observed", delivery: a.delivery }); await s.mac({ type: "witness", delivery: a.delivery, value: null });
+  const next: any = await s.mac({ type: "poll" }); assert.equal(next.type, "offer"); assert.equal(next.payload.delivery, b.delivery);
+  const again: any = await s.mac({ type: "poll" }); assert.equal(again.type, "check"); assert.equal(again.challenge.delivery, a.delivery);
+  await assert.rejects(s.make().cancel(b.ticket), code("REPAIR_ALREADY_SENT"));
+  assert.deepEqual((await s.make().view()).orders.map(o => o.ticket), [b.ticket, a.ticket]);
+});
+
 test("nothing is applied without evidence and the owner's approval of that exact candidate; state survives a restart", async () => {
   const s = setup(), order = await receive(s), candidate = hex(), plan = steps(order.delivery, candidate);
   for (const step of plan.slice(0, 4)) await s.mac(step);
@@ -64,7 +74,9 @@ test("nothing is applied without evidence and the owner's approval of that exact
   await assert.rejects(s.mac(applied), code("REPAIR_APPROVAL_REQUIRED"));
   await assert.rejects(s.make().decide(order.ticket, hex(), "approved"), code("REPAIR_CANDIDATE_CHANGED"));
   await s.make().decide(order.ticket, candidate, "approved");
-  assert.deepEqual(await s.mac({ type: "poll" }), { type: "decision", delivery: order.delivery, candidate, value: "approved" });
+  const { at, ...decision } = await s.mac({ type: "poll" }) as any;
+  assert.deepEqual(decision, { type: "decision", delivery: order.delivery, candidate, value: "approved", purpose: "apply_secondary_development" });
+  assert.equal(new Date(at).toISOString(), at);
   await assert.rejects(s.mac({ ...applied, event: { ...applied.event, candidate: hex() } }), code("REPAIR_APPROVAL_REQUIRED"));
   await s.mac(applied);
   assert.equal((await s.make().view()).orders[0].events.at(-1)!.stage, "applied");

@@ -22,8 +22,10 @@ const MAX_ORDERS = 200, MAX_EVENTS = 60, CLOCK_MS = 5 * 60_000;
 export const REPAIR_LINK_MAX_BYTES = 16_384;
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/).refine(value => !/^0+$/.test(value));
-const line = (max: number) => z.string().trim().min(1).max(max);
-export const repairOrderInput = z.object({ requestId: z.string().uuid().regex(/^.{14}4/), problem: line(1500), expected: line(600) }).strict();
+const line = (max: number, min = 1) => z.string().trim().min(min).max(max);
+export const repairOrderInput = z.object({ requestId: z.string().uuid().regex(/^.{14}4/), problem: line(1500, 10), expected: line(600, 5) }).strict();
+/** What the owner authorizes: applying in a second private copy, never in production. */
+export const REPAIR_DECISION_PURPOSE = "apply_secondary_development" as const;
 const event = z.object({
   seq: z.number().int().min(1).max(MAX_EVENTS), stage: z.enum(REPAIR_STAGES), summary: line(500),
   tests: z.object({ passed: z.number().int().min(0), failed: z.number().int().min(0) }).strict().optional(),
@@ -44,8 +46,10 @@ export type RepairOrder = {
   delivery: string; recipient: string; content: string; state: "queued" | "awaiting_ack" | "recorded";
   receipt?: string; recordedAt?: string; events: RepairEvent[];
   decision?: { candidate: string; value: "approved" | "rejected"; at: string };
+  /** Poll turn this order last used; the oldest turn goes first. */
+  askedAt?: number;
 };
-type State = { version: 1; orders: RepairOrder[]; nonces: Array<{ value: string; at: number }>; lastSeenAt?: string };
+type State = { version: 1; orders: RepairOrder[]; nonces: Array<{ value: string; at: number }>; polls?: number; lastSeenAt?: string };
 export type RepairStore = { read(owner: string): Promise<string | null>; transact(owner: string, update: (raw: string | null) => Promise<string>): Promise<string> };
 
 export class RepairInboxError extends Error { constructor(readonly code: string, readonly status: number) { super(code); } }
@@ -85,13 +89,16 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
 
   function answer(state: State, input: z.output<typeof message>, recipient: string) {
     if (input.type === "poll") {
-      const decided = state.orders.find(order => order.recipient === recipient && order.decision && stageOf(order) === "awaiting_approval");
-      if (decided) return { type: "decision" as const, delivery: decided.delivery, candidate: decided.decision!.candidate, value: decided.decision!.value };
-      const open = state.orders.find(order => order.recipient === recipient && order.state !== "recorded");
-      if (!open) return { type: "empty" as const };
+      // Orders take turns, so one that is stuck waiting for its proof never blocks the others.
+      const waiting = state.orders.filter(order => order.recipient === recipient && (order.state !== "recorded" || (order.decision && stageOf(order) === "awaiting_approval")));
+      const next = waiting.sort((a, b) => (a.askedAt || 0) - (b.askedAt || 0))[0];
+      if (!next) return { type: "empty" as const };
+      state.polls = (state.polls || 0) + 1; next.askedAt = state.polls;
+      const { delivery, content } = next;
+      if (next.state === "recorded") return { type: "decision" as const, delivery, candidate: next.decision!.candidate, value: next.decision!.value, at: next.decision!.at, purpose: REPAIR_DECISION_PURPOSE };
       // Once observed, only the check is repeated. The order itself is never offered again.
-      if (open.state === "awaiting_ack") return { type: "check" as const, challenge: { delivery: open.delivery, recipient, content: open.content } };
-      return { type: "offer" as const, payload: { delivery: open.delivery, recipient, content: open.content, problem: open.problem, expected: open.expected } };
+      if (next.state === "awaiting_ack") return { type: "check" as const, challenge: { delivery, recipient, content } };
+      return { type: "offer" as const, payload: { delivery, recipient, content, problem: next.problem, expected: next.expected } };
     }
     const order = byDelivery(state, input.delivery);
     if (order.recipient !== recipient) return fail("REPAIR_DELIVERY_UNKNOWN", 404);
@@ -155,6 +162,15 @@ export function createRepairInbox(options: { store: RepairStore; owner: string; 
         if (order.decision) return order.decision.value === value ? order : fail("REPAIR_ALREADY_DECIDED");
         order.decision = { candidate: latest.candidate!, value, at: new Date(now()).toISOString() };
         return order;
+      });
+    },
+    /** Only while no computer has seen it: afterwards the local copy may already be working. */
+    async cancel(ticket: string) {
+      return change(state => {
+        const index = state.orders.findIndex(item => item.ticket === ticket);
+        if (index < 0) return fail("REPAIR_ORDER_UNKNOWN", 404);
+        if (state.orders[index].state !== "queued" || state.orders[index].askedAt) return fail("REPAIR_ALREADY_SENT");
+        return { cancelled: state.orders.splice(index, 1)[0].ticket };
       });
     },
     async view() {

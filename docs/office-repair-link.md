@@ -23,5 +23,8 @@ La Oficina guarda la orden de Robert y muestra lo que informa su Mac. No repara 
 Etapas: `diagnosing → repairing → testing → reviewing → awaiting_approval → applied → reverted`. `failed` cierra la orden, y se puede volver a `repairing` antes de aplicar.
 
 - `awaiting_approval` exige `candidate` (huella del cambio), pruebas sin fallos y evidencias.
-- `applied` exige que Robert haya aprobado esa misma huella. La decisión llega por `poll` como `{type:"decision",delivery,candidate,value}` hasta que la Mac informe otra etapa.
+- `applied` exige que Robert haya aprobado esa misma huella. La decisión llega por `poll` como `{type:"decision",delivery,candidate,value,at,purpose:"apply_secondary_development"}` hasta que la Mac informe otra etapa.
+- La aprobación solo autoriza aplicar en una segunda copia privada, nunca en producción.
+- `poll` reparte turnos entre las órdenes abiertas: una sin comprobante no bloquea a las siguientes.
+- `problem` lleva de 10 a 1.500 caracteres y `expected` de 5 a 600, ya recortados.
 - Un acuse solo prueba que la orden llegó; nunca cuenta como avance.
