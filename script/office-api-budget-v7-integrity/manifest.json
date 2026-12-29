@@ -99,7 +99,7 @@
     },
     {
       "path": "server/shared-openai-credit-runtime.ts",
-      "sha256": "f34293659cdd724dbbead3a989cd1d055d782e9dc1b622f11bd340760caac743"
+      "sha256": "17fd75cc7e48ba619c14647ac53858ccd26200a83697194df7c0ff0bd64c71d1"
     },
     {
       "path": "server/software-factory-anthropic-ledger.ts",
@@ -115,11 +115,11 @@
     },
     {
       "path": "server/software-factory-asistente-build.ts",
-      "sha256": "a920608dadb0fd718af0e8e9ec029e18a76db7f5bf46498f82bd8af1aed97c6f"
+      "sha256": "ddaa8832c6762edb95d914996bb3e648765e1a21bb5cc34dd5dedb35d3b573e7"
     },
     {
       "path": "server/software-factory-asistente-operator.ts",
-      "sha256": "61a205d825cd3c7d808c4dc4805f495bd552358ce07c2da2cae1a79d363df876"
+      "sha256": "931cc8db33806a8e0b73a232e1817663291c67afe8e26b08cb2d78ba906c474b"
     },
     {
       "path": "server/software-factory-asistente-review.ts",
@@ -135,7 +135,7 @@
     },
     {
       "path": "server/software-factory-object-store.ts",
-      "sha256": "dd32f5bf223bb4d4b00a37f65e1a675aaa717893939477ab6cedf693ba32f679"
+      "sha256": "7fe6851ee19daa67e2000e8291718414d7c645247363aa36cf4915a9c3fc653f"
     },
     {
       "path": "server/software-factory-openai-builder.ts",
@@ -151,7 +151,7 @@
     },
     {
       "path": "server/software-factory-openai.ts",
-      "sha256": "b21bdec9d000dd97040d1e8b82eaa00a54f4b2899ca96df0377fc809131ad1c6"
+      "sha256": "22e2310b02b21b25eb184978696c234f3ce5e146bae43c124eb2263e1ef1ee63"
     },
     {
       "path": "server/software-factory-pilot-review.ts",
@@ -163,7 +163,7 @@
     },
     {
       "path": "server/software-factory-routes.ts",
-      "sha256": "42dd97c70a55f9a54fb57363246d6aa7ce4d968e6f1bbf95283e59b4efa42b19"
+      "sha256": "7051174e0f3f8c6bbee7db83ae5d21ebdc65b07da3bd5f8fa8161cfc16233404"
     },
     {
       "path": "server/software-factory-store-provider.ts",
@@ -171,11 +171,11 @@
     },
     {
       "path": "server/software-factory-store.ts",
-      "sha256": "e45d64b85c53e0c98e354d9163535c1d76e74841344306b70061bcdd0f340e78"
+      "sha256": "d59c0d0de5f6d43400bd7b19498928dee7a53d87e54ce22607f2fd9aec816e3d"
     },
     {
       "path": "server/software-factory-worker.ts",
-      "sha256": "fc2b5fb7ea3a656a30a61b9c118c9d5791c41307f83c8663b340dd28ef9b9fee"
+      "sha256": "f684f6730901014034b777c6846ddb606268dd534fee7be99101a97556a12764"
     }
   ]
 }

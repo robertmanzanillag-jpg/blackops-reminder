@@ -19,6 +19,28 @@ function setup(clock:Clock, jobs:FactoryJob[]=[]) {
  return {calls,store,jobs};
 }
 function job(clock:Clock,kind:FactoryJob["kind"]="build"):FactoryJob{return {id:kind,key:kind,kind,projectId:"pilot",ownerKey:"owner",month:"2026-11",status:"running",fence:"00000000-0000-4000-8000-000000000001",payload:{},headSha:"a".repeat(40),reservedCents:10,recoveryCents:0,createdAt:new Date(clock.time).toISOString(),leaseExpiresAt:new Date(clock.time+60000).toISOString()};}
+test("CEO order interrupts only the idle poll and duplicate notifications coalesce",async()=>{
+ const {notifyFactoryOrderSaved}=await import("../server/software-factory-loop");
+ const clock=new Clock(),f=setup(clock),shutdown=new AbortController();
+ const worker=createSoftwareFactoryWorker({store:f.store as any,now:()=>new Date(clock.time)});
+ const loop=runSoftwareFactoryLoop(worker,{clock,signal:shutdown.signal});await flush();
+ try {
+  assert.equal(f.calls.filter(call=>call==="claim").length,1);
+  notifyFactoryOrderSaved();notifyFactoryOrderSaved();await flush();
+  assert.equal(f.calls.filter(call=>call==="claim").length,2);
+ } finally {shutdown.abort();await loop;}
+ assert.equal(clock.timers.size,0);
+});
+test("on-demand loop ends after its short idle period, but an order saved meanwhile keeps it working",async()=>{
+ const {notifyFactoryOrderSaved}=await import("../server/software-factory-loop");
+ const clock=new Clock(),f=setup(clock);
+ const worker=createSoftwareFactoryWorker({store:f.store as any,now:()=>new Date(clock.time)});
+ const loop=runSoftwareFactoryLoop(worker,{clock,signal:new AbortController().signal,stopAfterIdleMs:60000});await flush();
+ await clock.advance(59000);notifyFactoryOrderSaved();await flush();
+ assert.equal(f.calls.filter(call=>call==="claim").length,2);
+ await clock.advance(60000);assert.equal(await loop,"idle");
+ const total=f.calls.length;await clock.advance(FACTORY_IDLE_POLL_MS);assert.equal(f.calls.length,total);assert.equal(clock.timers.size,0);
+});
 test("confirmed idle maintains process presence while claims remain hourly and stop clears timers",async()=>{
  const clock=new Clock(),f=setup(clock),shutdown=new AbortController();
  const worker=createSoftwareFactoryWorker({store:f.store as any,now:()=>new Date(clock.time)});

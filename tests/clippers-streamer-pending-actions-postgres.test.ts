@@ -7,13 +7,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { createPendingActionsQueue, STREAMER_APPROVAL_ACTION } from '../script/clippers-streamer-discovery.mjs';
+import { councilSchemaSql, createCouncilStore } from '../server/agent-council-store';
+import { renderReceipts } from '../script/clippers-render-receipts.mjs';
 
 const exec = promisify(execFile);
 const bin = process.env.FACTORY_TEST_POSTGRES_BIN || '/opt/homebrew/opt/postgresql@16/bin';
 // Private throwaway database on a Unix socket; no production connection string is read.
 test('streamer approval rows: idempotent insert and takedown rejection on real PostgreSQL', { timeout: 120000 }, async t => {
-  try { await access(path.join(bin, 'initdb')); } catch { t.skip('PostgreSQL tools not installed (set FACTORY_TEST_POSTGRES_BIN).'); return; }
-  if (process.getuid?.() === 0) { t.skip('initdb refuses to run as root.'); return; }
+  try { await access(path.join(bin, 'initdb')); } catch (error) {
+    if (process.env.FACTORY_TEST_POSTGRES_BIN) throw error;
+    t.skip('PostgreSQL tools not installed (set FACTORY_TEST_POSTGRES_BIN).'); return;
+  }
+  if (process.getuid?.() === 0) {
+    assert.ok(!process.env.FACTORY_TEST_POSTGRES_BIN, 'PostgreSQL CI must run as a non-root user');
+    t.skip('initdb refuses to run as root.'); return;
+  }
   const root = await mkdtemp(path.join(os.tmpdir(), 'spg-')), data = path.join(root, 'data');
   const env = { PATH: `${bin}:/usr/bin:/bin`, LANG: 'C', LC_ALL: 'C' };
   let started = false, pool: Pool | undefined;
@@ -48,6 +56,73 @@ test('streamer approval rows: idempotent insert and takedown rejection on real P
     const ids = await Promise.all([tq.insert(raced), tq.insert(raced), tq.insert(raced), tq.insert(raced)]);
     assert.equal(new Set(ids).size, 1);
     assert.equal((await pool.query("SELECT count(*)::int n FROM pending_actions WHERE resource_id='twitch-clip:race'")).rows[0].n, 1);
+
+    const db = pool;
+    await t.test('separate PostgreSQL sessions reserve a render only once without spending approvals', async () => {
+      await db.query(councilSchemaSql);
+      // Synthetic owner approval alongside the pending race candidate and the rejected fixture.
+      await db.query("UPDATE pending_actions SET status='approved' WHERE id=$1 AND user_id='o' AND status='pending'", [c]);
+      const approvals = async () => (await db.query("SELECT * FROM pending_actions ORDER BY id")).rows;
+      const before = await approvals();
+      assert.equal(before.find(r => r.id === a)?.status, 'rejected');
+      assert.equal(before.find(r => r.id === c)?.status, 'approved');
+      assert.equal(before.find(r => r.id === ids[0])?.status, 'pending');
+
+      const left = await db.connect();
+      try {
+        const right = await db.connect();
+        try {
+          const sessions = await Promise.all([left, right].map(async client =>
+            (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid));
+          assert.ok(sessions.every(Number.isInteger));
+          assert.notEqual(sessions[0], sessions[1], 'requires two independent PostgreSQL backends');
+          // Make both transactions overlap before either can obtain the owner lock.
+          const started = new Set<typeof left>();
+          let unblock!: () => void;
+          const bothStarted = new Promise<void>(resolve => { unblock = resolve; });
+          const rendezvous = async (client: typeof left) => {
+            if (started.has(client)) return;
+            started.add(client);
+            if (started.size === 2) unblock();
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await Promise.race([bothStarted, new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(Error('second transaction did not start')), 10000);
+              })]);
+            } finally { clearTimeout(timer); }
+          };
+          // Each worker uses a pinned backend. The outer finally blocks own both releases.
+          const worker = (client: typeof left, attempt: string) => renderReceipts({
+            owner: 'o', attempt, clock: () => 1800000000000,
+            store: createCouncilStore({ connect: async () => ({
+              async query(sql, values) {
+                const result = await client.query(sql, values);
+                if (sql === 'BEGIN') await rendezvous(client);
+                return result;
+              },
+              release() {},
+            }) }),
+          });
+          const jobs = [worker(left, 'left'), worker(right, 'right')];
+          const key = 'c'.repeat(64);
+          const claims = await Promise.all(jobs.map(job => job.claim(key)));
+          assert.equal(started.size, 2);
+          assert.equal(claims.filter(Boolean).length, 1);
+          const winner = jobs[claims.indexOf(true)], other = jobs[claims.indexOf(false)];
+          await assert.rejects(other.ready(key), /RENDER_LEASE_LOST/);
+          await winner.ready(key);
+          assert.equal(await winner.finish(false), 0, 'failed transfer releases the render');
+          assert.equal(await other.claim(key), true);
+          assert.equal(await winner.finish(true), 0, 'late completion cannot steal the retry');
+          await other.ready(key);
+          assert.equal(await other.finish(true), 1);
+          const next = worker(left, 'next');
+          assert.ok((await next.known()).has(key));
+          assert.equal(await next.claim(key), false, 'successful delivery is not repeated');
+          assert.deepEqual(await approvals(), before);
+        } finally { right.release(); }
+      } finally { left.release(); }
+    });
   } finally {
     await pool?.end().catch(() => undefined);
     if (started) await exec(path.join(bin, 'pg_ctl'), ['-D', data, '-m', 'immediate', '-w', 'stop'], { env, timeout: 15000 }).catch(() => undefined);

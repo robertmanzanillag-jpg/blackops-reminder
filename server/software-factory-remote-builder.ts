@@ -39,6 +39,7 @@ export interface FactoryRemoteBuilderOptions {
     finalizeCandidate: (candidate: PreparedFactoryCandidate) => ReturnType<NonNullable<FactoryBuilderDependencies["publishPullRequest"]>>;
     preflight: (project: FactoryProject, baseSha: string, context: FactoryRemoteCheckContext) => Promise<{
         allowed: boolean;
+        reason?: string;
     }>;
     verifyCandidate: (project: FactoryProject, candidate: PreparedFactoryCandidate, context: FactoryRemoteCheckContext) => Promise<FactoryRemoteCheckResult>;
     /** Verified upper bound for publication overhead. Zero must be explicitly configured. */
@@ -97,8 +98,9 @@ export function createFactoryRemotePipelineBuilder(options: FactoryRemoteBuilder
             if (!/^[a-f0-9]{40}$/.test(baseSha) || !request.trim() || !Number.isSafeInteger(context.maxCostCents) || context.maxCostCents <= o.publicationCostCents)
                 return result("blocked", "FACTORY_REMOTE_INPUT_INVALID");
             stopped();
-            if (!(await o.preflight(project, baseSha, context)).allowed)
-                return result("blocked", "FACTORY_REMOTE_PREFLIGHT_BLOCKED");
+            const preflight = await o.preflight(project, baseSha, context);
+            if (!preflight.allowed)
+                return result("blocked", preflight.reason ?? "FACTORY_REMOTE_PREFLIGHT_BLOCKED");
             stopped();
             phase = "SOURCE";
             workspace = await mkdtemp(path.join(os.tmpdir(), "factory-remote-"));

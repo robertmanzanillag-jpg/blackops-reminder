@@ -1,5 +1,5 @@
 #!/bin/bash
 set -e
 
-npm install
+npm ci --no-audit --no-fund
 npm run db:push

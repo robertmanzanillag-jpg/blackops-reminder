@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import {once} from 'node:events';
+import {randomBytes} from 'node:crypto';
+import {registerDevelopmentDocker,replitDockerRelay} from '../server/software-factory-docker-relay';
+const key=randomBytes(32).toString('hex');
+const origin='https://test.replit.dev';
+test('relay rejects invalid hosts and missing pairing material',()=>{
+ for(const host of ['https://test.replit.dev.invalid','http://test.replit.dev',origin+'/x','https://example.com'])assert.throws(()=>replitDockerRelay(host,key));
+ assert.throws(()=>replitDockerRelay(origin,''));
+ assert.throws(()=>registerDevelopmentDocker(express(),''));
+});
+test('authenticated dev relay and replay rejection with real Docker',{skip:process.env.TEST_REAL_FACTORY_DOCKER!=='1'},async t=>{
+ const app=express();app.use(express.json());registerDevelopmentDocker(app,key);
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ const addr=server.address();if(!addr||typeof addr==='string')throw Error('port');
+ const base='http://127.0.0.1:'+addr.port;
+ const original=globalThis.fetch;let first:RequestInit|undefined;
+ t.after(()=>{globalThis.fetch=original;server.closeAllConnections();server.close()});
+ globalThis.fetch=async(u,i)=>{if(typeof u==='string'&&u.startsWith(origin+'/')){first??=i;return original(base+u.slice(origin.length),i)}return original(u,i)};
+ const signal=AbortSignal.timeout(90000);const route=base+'/api/internal/factory/docker-v1';
+ assert.equal((await original(route,{method:'POST'})).status,403);
+ await assert.rejects(replitDockerRelay(origin,randomBytes(32).toString('hex')).preflight(signal));first=undefined;
+ const relay=replitDockerRelay(origin,key);const result=await relay.preflight(signal);
+ assert.match(result.packageSha256,/^[a-f0-9]{64}$/);assert.match(result.lockSha256,/^[a-f0-9]{64}$/);
+ assert.equal((await original(route,first)).status,409);
+ const {execFileSync}=await import('node:child_process');
+ const baseSha=execFileSync('git',['rev-parse','github/codex/replit-factory-20261213'],{encoding:'utf8'}).trim();
+ const proof=await relay.verifyBaseFingerprint({client:undefined as never,signal,baseSha,testPaths:[]});
+ assert.match(proof.fingerprintSha256,/^[a-f0-9]{64}$/);
+});

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { FactorySimulationInput, runFactorySimulation } from "./software-factory-simulator";
 import type { AppQaFinding } from "./app-qa-agent";
 import type { FactoryJob, FactoryJobInput } from "./software-factory-store";
-import type { FactoryAdapter, FactoryAdapterResult, FactoryWorkerOptions } from "./software-factory-worker";
+import type { FactoryAdapter, FactoryAdapterResult, FactoryCodeJobKind, FactoryWorkerOptions } from "./software-factory-worker";
 
 export interface FactoryPipelineState {
   version: 1; projectId: string; rootJobId: string; target: "staging" | "production";
@@ -25,7 +25,7 @@ export interface FactoryPipelineDependencies {
   recoveryPrevious?: (ownerKey: string, failedJobId: string, recoveryJobId: string) => Promise<FactoryJob | undefined>;
   isCurrentDeployment?: (ownerKey: string, projectId: string, deployJobId: string) => Promise<boolean>;
   claimFinding(ownerKey: string, projectId: string, key: string, jobId: string): Promise<boolean>;
-  reservations: Record<FactoryJob["kind"], number>;
+  reservations: Record<FactoryCodeJobKind, number>;
   /** status "blocked": terminal, known-cost stop (e.g. an invalid automatic file selection). */
   discover?: (project: FactoryProject, context: StageContext) => Promise<Costed & { status?: "blocked"; reason?: string; finding?: FactoryPipelineState["finding"]; findings?: FactoryPipelineState["finding"][] }>;
   build?: (project: FactoryProject, state: FactoryPipelineState, context: StageContext) => Promise<(Costed & { candidate: FactoryCandidate; tests: FactoryEvidence }) | { status: "blocked" | "failed" | "unknown"; costCents: number; reason?: string; deferUntil?: string }>;
@@ -39,13 +39,13 @@ export interface FactoryPipelineDependencies {
   recordValidation?: (ownerKey: string, projectId: string, rollbackJobId: string) => Promise<void>;
   now?: () => Date;
 }
-const predecessors: Record<FactoryJob["kind"], FactoryJob["kind"][]> = { discover: [], build: ["discover", "simulate", "review"], simulate: ["build"], review: ["simulate"], deploy: ["review"], verify: ["deploy"], rollback: ["verify"], evaluate: ["verify", "rollback"] };
+const predecessors: Record<FactoryCodeJobKind, FactoryCodeJobKind[]> = { discover: [], build: ["discover", "simulate", "review"], simulate: ["build"], review: ["simulate"], deploy: ["review"], verify: ["deploy"], rollback: ["verify"], evaluate: ["verify", "rollback"] };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const validSha = (value: string) => /^[a-f0-9]{40,64}$/.test(value);
 export function createFactoryPipeline(deps: FactoryPipelineDependencies): Pick<FactoryWorkerOptions, "adapters" | "releaseContext"> & { readiness(): { ready: boolean; missing: string[] } } {
   const now = deps.now || (() => new Date());
   const proposalOnly=deps.executionMode==="review-only";
-  const enabledStages:FactoryJob["kind"][]=proposalOnly?["discover","build","simulate","review"]:Object.keys(predecessors) as FactoryJob["kind"][];
+  const enabledStages:FactoryCodeJobKind[]=proposalOnly?["discover","build","simulate","review"]:Object.keys(predecessors) as FactoryCodeJobKind[];
   const readiness = () => {
     const missing = enabledStages.filter(key => !deps[key]).map(String);
     if(!proposalOnly && !deps.recordValidation)missing.push("recordValidation");
@@ -53,6 +53,7 @@ export function createFactoryPipeline(deps: FactoryPipelineDependencies): Pick<F
     return { ready: !missing.length, missing };
   };
   const load = async (job: FactoryJob): Promise<{ state: FactoryPipelineState; previous: FactoryJob }> => {
+    if (job.kind === "ceo-report") throw new Error("FACTORY_REPORT_REQUIRES_OWNED_EXECUTOR");
     const id = job.payload.previousJobId;
     if (typeof id !== "string") throw new Error("FACTORY_PREDECESSOR_REQUIRED");
     if (proposalOnly && job.kind === "build" && job.key === `${id}.repair` && deps.recoveryPrevious) {
@@ -66,7 +67,7 @@ export function createFactoryPipeline(deps: FactoryPipelineDependencies): Pick<F
       return {state,previous};
     }
     const previous = await deps.previous(job.ownerKey, id);
-    if (!previous || previous.ownerKey !== job.ownerKey || previous.projectId !== job.projectId || previous.status !== "completed" || !predecessors[job.kind].includes(previous.kind)) throw new Error("FACTORY_CHAIN_UNTRUSTED");
+    if (!previous || previous.kind === "ceo-report" || previous.ownerKey !== job.ownerKey || previous.projectId !== job.projectId || previous.status !== "completed" || !predecessors[job.kind].includes(previous.kind)) throw new Error("FACTORY_CHAIN_UNTRUSTED");
     const recurring = job.key !== `${previous.id}.next`;
     if (recurring) {
       const prefix = `${previous.id}.health:`;
@@ -81,10 +82,10 @@ export function createFactoryPipeline(deps: FactoryPipelineDependencies): Pick<F
     if (recurring && (state.target !== "production" || !state.candidate || state.candidate.projectId !== job.projectId || !validSha(state.candidate.baseSha) || !validSha(state.candidate.headSha) || previous.headSha !== state.candidate.headSha || state.deployment?.target !== "production" || state.deployment.headSha !== state.candidate.headSha || !state.deployment.id || job.reservedCents < deps.reservations.verify + deps.reservations.rollback || job.recoveryCents < deps.reservations.rollback || !(await deps.isCurrentDeployment!(job.ownerKey, job.projectId, previous.id)))) throw new Error("FACTORY_HEALTH_DEPLOYMENT_UNVERIFIED");
     return { state, previous };
   };
-  const next = (job: FactoryJob, kind: FactoryJob["kind"], state: FactoryPipelineState): FactoryJobInput => ({ key: `${job.id}.next`, projectId: job.projectId, kind, ...(kind !== "build" ? { headSha: state.candidate?.headSha } : {}), reservedCents: deps.reservations[kind] + (kind === "deploy" ? deps.reservations.verify + deps.reservations.rollback : kind === "verify" ? deps.reservations.rollback : 0), recoveryCents: kind === "deploy" ? deps.reservations.verify + deps.reservations.rollback : kind === "verify" ? deps.reservations.rollback : 0, payload: { previousJobId: job.id, repairAttempts: state.repairAttempts } });
+  const next = (job: FactoryJob, kind: FactoryCodeJobKind, state: FactoryPipelineState): FactoryJobInput => ({ key: `${job.id}.next`, projectId: job.projectId, kind, ...(kind !== "build" ? { headSha: state.candidate?.headSha } : {}), reservedCents: deps.reservations[kind] + (kind === "deploy" ? deps.reservations.verify + deps.reservations.rollback : kind === "verify" ? deps.reservations.rollback : 0), recoveryCents: kind === "deploy" ? deps.reservations.verify + deps.reservations.rollback : kind === "verify" ? deps.reservations.rollback : 0, payload: { previousJobId: job.id, repairAttempts: state.repairAttempts } });
   const result = (state: FactoryPipelineState, costCents: number, extra: Partial<FactoryAdapterResult> = {}): FactoryAdapterResult => ({ status: "completed", costCents, evidence: { pipelineState: state }, ...extra });
   const evidenceMatches = (state: FactoryPipelineState, evidence: FactoryEvidence, kind: FactoryEvidence["kind"]) => !!state.candidate && evidence.kind === kind && evidence.projectId === state.projectId && evidence.headSha === state.candidate.headSha && evidence.baseSha === state.candidate.baseSha;
-  const adapters: Partial<Record<FactoryJob["kind"], FactoryAdapter>> = {};
+  const adapters: Partial<Record<FactoryCodeJobKind, FactoryAdapter>> = {};
   for (const kind of enabledStages) adapters[kind] = { async execute(job, context) {
     context.signal.throwIfAborted();
     if (job.kind !== kind) return { status: "blocked", costCents: 0, reason: "FACTORY_STAGE_MISMATCH" };

@@ -100,7 +100,7 @@ Package: `rest-express`
 - `tests/harness/agents-world-integrated.tsx`: `/agents-office`
 - `tests/kong-office-browser-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
 - `tests/kong-repair-status-panel.test.mjs`: `/`, `/api/agent-council/state`, `/api/auth/me`, `/api/kong-supervisor/state`, `/panel.js`
-- `tests/software-factory-panel.test.mjs`: `/`, `/api/software-factory`, `/api/software-factory/:action`, `/panel.js`
+- `tests/software-factory-panel.test.mjs`: `/`, `/agents-office`, `/api/software-factory`, `/api/software-factory/:action`, `/api/workspace/me`, `/panel.js`
 - `tests/user-context.test.ts`: `/api/auth/login`, `/api/github/status`
 - `tests/workspace-access.test.ts`: `/api/agent-company/orders`, `/api/blackroom-team`, `/api/github/repos/:owner/:repo/file`, `/api/investments`, `/api/portfolio/summary`, `/api/radio/slots`, `/api/workspace/me`, `/api/x`, `/blackroom`, `/owner`
 
@@ -148,10 +148,12 @@ Package: `rest-express`
 - `tests/blackroom-links.test.ts`
 - `tests/blackroom-local-evidence.test.ts`
 - `tests/blackroom-local-worker.test.ts`
+- `tests/blackroom-mac-bridge.test.ts`
 - `tests/blackroom-manual-exploration.test.ts`
 - `tests/blackroom-manual-observations.test.ts`
 - `tests/blackroom-metricool-bridge.test.ts`
 - `tests/blackroom-office-operations.test.ts`
+- `tests/blackroom-office.test.ts`
 - `tests/blackroom-remote-control.test.ts`
 - `tests/blackroom-team-blackroom-analytics.test.ts`
 - `tests/blackroom-team-blackroom-ceo.test.ts`
@@ -214,6 +216,7 @@ Package: `rest-express`
 - `tests/developer-autopilot.test.ts`
 - `tests/developer-health-inventory.test.ts`
 - `tests/dropshipping-ceo.test.ts`
+- `tests/dropshipping-hot-products.test.ts`
 - `tests/env-loader-core.test.ts`
 - `tests/factory-api-authority-cli.test.ts`
 - `tests/factory-api-cache-write-coverage.test.ts`
@@ -272,6 +275,7 @@ Package: `rest-express`
 - `tests/office-capability-training.test.ts`
 - `tests/office-career-reconciliation.test.ts`
 - `tests/office-central-panel.test.ts`
+- `tests/office-ceo-remedy.test.ts`
 - `tests/office-city-agents.test.ts`
 - `tests/office-claude.test.ts`
 - `tests/office-cloud-runtime.test.ts`
@@ -312,6 +316,7 @@ Package: `rest-express`
 - `tests/office-shared-credits.test.ts`
 - `tests/office-source-documents.test.ts`
 - `tests/office-status.test.ts`
+- `tests/office-stripe-role-source.test.ts`
 - `tests/office-token-budget.test.ts`
 - `tests/office-training-receipts.test.ts`
 - `tests/office-verification.test.ts`
@@ -333,6 +338,7 @@ Package: `rest-express`
 - `tests/radio-youtube-command.test.ts`
 - `tests/rate-limit.test.ts`
 - `tests/reminder-scheduler.test.ts`
+- `tests/request-origin.test.ts`
 - `tests/revenue-engine-delivery-qa.test.ts`
 - `tests/revenue-engine-money-readiness-cli.test.ts`
 - `tests/revenue-engine-public-scout-connector.test.ts`
@@ -353,13 +359,16 @@ Package: `rest-express`
 - `tests/software-factory-api-budget.test.ts`
 - `tests/software-factory-api-postgres.test.ts`
 - `tests/software-factory-asistente-build.test.ts`
+- `tests/software-factory-asistente-docker.test.ts`
 - `tests/software-factory-asistente-operator.test.ts`
 - `tests/software-factory-asistente-review.test.ts`
+- `tests/software-factory-asistente-runtime.test.ts`
 - `tests/software-factory-asistente-source.test.ts`
 - `tests/software-factory-asistente-success.test.ts`
 - `tests/software-factory-build-recovery.test.ts`
 - `tests/software-factory-build-runtime-block-reason.test.ts`
 - `tests/software-factory-builder.test.ts`
+- `tests/software-factory-ceo-report.test.ts`
 - `tests/software-factory-company-scheduler.test.ts`
 - `tests/software-factory-company.test.ts`
 - `tests/software-factory-db-cli.test.ts`
@@ -378,6 +387,7 @@ Package: `rest-express`
 - `tests/software-factory-office-review.test.ts`
 - `tests/software-factory-office-ui-artifact.test.ts`
 - `tests/software-factory-office-ui-evidence.test.ts`
+- `tests/software-factory-office-ui-scope.test.ts`
 - `tests/software-factory-once.test.ts`
 - `tests/software-factory-openai-builder.test.ts`
 - `tests/software-factory-openai-count.test.ts`
@@ -454,6 +464,7 @@ Package: `rest-express`
 - `script/blackroom-deterministic-editor.ts` (script; 60 symbols, 8 imports)
 - `script/blackroom-local-evidence.ts` (script; 30 symbols, 10 imports)
 - `script/blackroom-local-worker.ts` (script; 73 symbols, 7 imports)
+- `script/blackroom-mac-bridge.mjs` (script; 60 symbols, 5 imports)
 - `script/blackroom-metricool-csv-bridge.mjs` (script; 38 symbols)
 - `script/blackroom-metricool-exporter.mjs` (script; 42 symbols, 7 imports)
 - `script/blackroom-publication-collector.ts` (script; 13 symbols, 2 imports)
