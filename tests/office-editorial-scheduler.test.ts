@@ -12,9 +12,9 @@ test("editorial export serializes reads and stop prevents a pending source from 
 test("editorial source failure remains isolated, redacted and cannot report ready",async()=>{
  let oldExports=0;
  const cycle=createEditorialExportCycle({read:async()=>{throw Error("private path and contents");},persist:async()=>{throw Error("unexpected write");}});
- assert.equal(await cycle.tick(),false);assert.equal(officeEditorialSourceStatus().status,"unavailable");assert.ok(!JSON.stringify(officeEditorialSourceStatus()).includes("private"));
+ assert.equal(await cycle.tick(),false);assert.equal(officeEditorialSourceStatus().status,"unavailable");assert.equal(officeEditorialSourceStatus().sourceStatus,"export_failed");assert.ok(!JSON.stringify(officeEditorialSourceStatus()).includes("private"));
  const existing=createWebSourceExportCycle({read:async()=>[],persist:async()=>{oldExports++;}});
  assert.equal(await existing.tick(),true);assert.equal(oldExports,1);
  const missing=createEditorialExportCycle({read:async()=>({status:"missing"} as EditorialSource),persist:async()=>{},now:()=>0});
- assert.equal(await missing.tick(),true);assert.equal(officeEditorialSourceStatus().status,"unavailable");assert.equal(officeEditorialSourceStatus().lastExportAt,"1970-01-01T00:00:00.000Z");
+ assert.equal(await missing.tick(),true);assert.equal(officeEditorialSourceStatus().status,"unavailable");assert.equal(officeEditorialSourceStatus().sourceStatus,"missing");assert.equal(officeEditorialSourceStatus().lastExportAt,"1970-01-01T00:00:00.000Z");
 });

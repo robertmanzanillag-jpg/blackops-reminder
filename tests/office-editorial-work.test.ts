@@ -1,7 +1,7 @@
 import test from "node:test";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {mkdtemp,writeFile,readdir,rm} from "node:fs/promises";
+import {mkdtemp,readFile,writeFile,readdir,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {canonicalEvidenceDigest as digest} from "../server/evidence-json";
@@ -10,6 +10,7 @@ import {projectEditorialSource,readWebEditorialSource,persistEditorialSource,rea
 import {prepareEditorialDelivery} from "../server/office-editorial-artifacts";
 import {createEditorialWorkRunner,recoverEditorialPreparation,readEditorialWork,parseEditorialWork,EDITORIAL_WORK_KIND,editorialWorkCapacity} from "../server/office-editorial-work";
 import type {BusinessPool} from "../server/office-business-sources";
+import {runClipperLocalNewsCycle} from "../server/clippers-local-news-agent";
 const owner="owner",NOW=Date.parse("2026-11-07T04:00:00Z"),iso=(n=NOW)=>new Date(n).toISOString();
 function fixture(){
  const e={id:"event",lane:"ny-news",title:"Bridge maintenance",description:"The bridge closes at 22:00 on November 7.",instruction:"PRIVATE INSTRUCTION NEVER EXPORTED",location:"East bridge",eventType:"traffic",source:"Notify NYC",sourceUrl:"https://nyc.gov/bridge",revision:1,risk:"low",lifecycle:"active",effective:iso(NOW-60000),expires:iso(NOW+3600000),updatedAt:iso(),provenance:{connectorId:"notify",canonicalHost:"nyc.gov",fetchedAt:iso(),claimHash:createHash("sha256").update(JSON.stringify(["fixture-event","Bridge maintenance","The bridge closes at 22:00 on November 7.","","East bridge","traffic","https://nyc.gov/bridge"])).digest("hex").slice(0,20),verified:true,sensitiveEligible:false}};
@@ -57,3 +58,25 @@ test("simultaneous recovery requests cannot duplicate a parent or evade old-proo
 test("empty or changed recovered source never produces a completed artifact or permits recovery chains",async()=>{for(const kind of ["empty","changed"]){const db=await blockedParent(),options=recovery(db),{sourceDigest,...body}=db.valid,emptyBody={...body,eventTotal:0,queueTotal:0,items:[],blocked:[]},empty={...emptyBody,sourceDigest:digest(emptyBody)};const job=await recoverEditorialPreparation({...options,expectedSourceDigest:kind==="changed"?digest("other"):empty.sourceDigest,readSource:async()=>kind==="empty"?empty:db.valid});assert.equal(job.status,"blocked");assert.equal(job.artifact,undefined);await assert.rejects(recoverEditorialPreparation({...options,parentId:job.id,expectedParentProof:job.proof!}));assert.deepEqual((await readEditorialWork(db.pool,owner)).jobs[0],db.parent);}});
 test("recovery late completion and changed generation retain unknown attempt without touching original",async()=>{for(const kind of ["late","generation"]){const db=await blockedParent();let now=NOW+1000,generation=1;const job=await recoverEditorialPreparation({...recovery(db),now:()=>now,getGeneration:async()=>generation,readSource:async()=>{if(kind==="late")now+=60000;else generation=2;return db.valid;}});assert.equal(job.status,"unknown");assert.equal(job.artifact,undefined);assert.equal(job.reason,kind==="late"?"LEASE_EXPIRED":"HOLDER_CHANGED");await assert.rejects(recoverEditorialPreparation(recovery(db)));assert.deepEqual((await readEditorialWork(db.pool,owner)).jobs[0],db.parent);}});
 test("recovery metadata cannot be removed, forged or pointed at a different parent on reload",async()=>{const db=await blockedParent();await recoverEditorialPreparation(recovery(db));const history=await readEditorialWork(db.pool,owner);for(const alter of [(j:any)=>{delete j.recoveryOf;},(j:any)=>{j.recoveryParentProof=digest("fake");},(j:any)=>{j.recoverySourceDigest=digest("fake");}]){const changed=structuredClone(history);alter(changed.jobs[1]);assert.throws(()=>parseEditorialWork(changed,owner));}});
+
+test("a real NWS alert with UTC-offset dates written by the news cycle does not invalidate the whole export",async()=>{
+ const dir=await mkdtemp(path.join(tmpdir(),"editorial-nws-")),db=database();
+ const alert={id:"https://api.weather.gov/alerts/urn:oid:fixture",properties:{id:"urn:oid:fixture",event:"Tornado Warning",headline:"Tornado Warning issued for Miami-Dade",description:"A tornado warning is in effect for Miami-Dade until 11 PM.",instruction:"Take shelter now.",areaDesc:"Miami-Dade",severity:"Extreme",urgency:"Immediate",certainty:"Observed",status:"Actual",sent:iso().replace(".000Z","+00:00"),effective:"2026-11-06T23:00:00-05:00",expires:"2026-11-07T01:00:00-05:00",senderName:"NWS Miami"}};
+ const fetcher=(async(url:any)=>new Response(JSON.stringify({features:String(url).includes("api.weather.gov")?[alert]:[]}),{headers:{"content-type":"application/json"}})) as typeof fetch;
+ try{
+  await runClipperLocalNewsCycle({workspaceDir:dir,now:iso(),fetch:fetcher,officialFeedTextFallback:async()=>null,env:{NODE_ENV:"test"} as NodeJS.ProcessEnv});
+  const state=JSON.parse(await readFile(path.join(dir,"state.json"),"utf8"));assert.ok(state.queue.length>0);assert.equal(state.events[0].expires,"2026-11-07T01:00:00-05:00");
+  const s=await readWebEditorialSource({pool:db.pool,owner,configuredOwner:owner,workspaceDir:dir,now:NOW});
+  assert.equal(s.status,"available");assert.equal(s.queueTotal,state.queue.length);
+  // High-risk alerts are still withheld; only the rest of the export is freed.
+  assert.equal(s.items.length,0);assert.ok(s.blocked.length>0);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test("offset feed dates keep the reviewed hashes and are exported in UTC",()=>{
+ const f=fixture(),e=f.events[0] as any;e.effective="2026-11-06T22:59:00-05:00";e.expires="2026-11-07T00:00:00-05:00";
+ const canonical=hashLocalNewsCanonicalEventIdentity({eventId:e.id,eventRevision:e.revision,lane:e.lane,title:e.title,description:e.description,instruction:e.instruction,location:e.location,eventType:e.eventType,source:e.source,sourceUrl:e.sourceUrl,risk:"low",lifecycle:e.lifecycle,effective:e.effective,expires:e.expires,claimIdentityHash:f.queue[0].claimIdentityHash});
+ for(const q of f.queue){Object.assign(q,{originalPublishedAt:e.effective,expires:e.expires,canonicalEventIdentity:canonical});q.reviewHash=hashLocalNewsQueueReview({queueItemId:q.id,eventId:q.eventId,eventRevision:q.eventRevision,lane:q.lane,copy:q.copy,platform:q.platform,risk:q.risk,canonicalEventIdentity:q.canonicalEventIdentity,claimIdentityHash:q.claimIdentityHash,verdicts:q.verdicts,evidence:q.evidence,consensus:q.consensus,publishDecision:q.publishDecision,checkedAt:q.checkedAt,originalPublishedAt:q.originalPublishedAt,expires:q.expires});}
+ const s=projectEditorialSource(f,owner,NOW);assert.equal(s.items.length,1);assert.equal(s.items[0].effective,iso(NOW-60000));assert.equal(s.items[0].expires,iso(NOW+3600000));
+ assert.equal(prepareEditorialDelivery(s,owner,"news:ny-news",NOW).status,"completed");
+ for(const q of f.queue)q.expires="2026-11-07T00:00:01-05:00";assert.equal(projectEditorialSource(f,owner,NOW).items.length,0);
+});
