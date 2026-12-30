@@ -84,7 +84,7 @@ Only after PRs, independent review and QA:
   explicit `KONG_REPAIR_WORKER_IDS`.
 
 Owner status separates configuration, actual private GitHub preflight, durable
-source-read timestamps (fresh within two polling intervals), actual maker
+source-read timestamps (fresh within three polling intervals: one lost read is not a lost connection), actual maker
 heartbeat (fresh within 30 minutes), checking and deployed verification. A
 recent idle poll means an idle connected worker, not missing execution.
 Independent checking may use the immutable receipt produced by a separate fresh
@@ -143,6 +143,15 @@ V2 writes a new status and a `baseBranch` field that older code rejects as `REPA
 **Rollback.** Turn `KONG_REPAIR_LANE_V2` off and keep this code. Reverting the code after V2 has written once makes
 the journal unreadable to the older version and stops all KONG repairs. Never edit the journal to work around it.
 
+## Places and reading
+
+- Three open repairs at most. A failed draft, a discarded pull request and a fix KONG already runs free their place; the
+  claim and the record stay and nothing is replayed. An uncertain attempt keeps its place. Three handoffs a day, as before.
+- KONG is read by `script/kong-tech-team.ts` in the cloud office job every 15 minutes, and by the web's timer while it is
+  awake. One reader at a time (`["kong-repair-pull-turn-v1", owner]`, five minutes at most).
+- That job reads and queues. To hand off from there too it needs `GITHUB_TOKEN`, `KONG_REPAIR_HANDOFF_ENABLED`,
+  `KONG_REPAIR_CHECKER_ENGINE_COMMIT` and `KONG_CLOUD_WORKER_ENABLED` in its environment; otherwise the web does it.
+
 ## KONG technical team
 
 `script/kong-tech-team.ts` runs inside `office-worker-cloud.yml`, at most once every 30 minutes, without AI. State:
@@ -154,6 +163,11 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   outside, so it never knows a file and line; those entries end as `blocked_insufficient_evidence` by design.
 - `KONG_TECH_TEAM_MESSAGES_ENABLED`: urgent messages and one daily report through the owner channel of the release review.
   Limits: once per episode, six hours per cause, three urgent a day, then one summary.
+  With the second watch on, everything that is not an emergency waits for the nightly report (from 22:00 Miami, every
+  night). Its first line says ready, nothing new or not yet and why (`shared/kong-publish-report.ts`): publishing takes the
+  whole branch, so it is "ready" only when every pending change has three tests ended in success. A reviewed repair is told
+  there too; `kong-repair-release.ts` sends its own message unless a report names it or the next one still can (36 hours).
+  Events, venues and promo tables failing together are an emergency; one of them alone waits for the night.
 - `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
 
 Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).

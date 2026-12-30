@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalRepairJson, createKongRepairBridge, repairKey, KONG_REPAIR_REPOSITORY } from "../server/kong-repair-bridge";
-import { pullRepairSources, readRepairPullStatus, createRepairPullLoop, KONG_REPAIR_PULL_INTERVAL_MS, RepairPullInitializationError, KONG_REPAIR_PULL_STARTUP_RETRY_MS } from "../server/kong-repair-pull";
+import { pullRepairSourcesInCloud, KONG_REPAIR_PULL_FRESH_MS, KONG_REPAIR_PULL_TURN_MS, pullRepairSources, readRepairPullStatus, createRepairPullLoop, KONG_REPAIR_PULL_INTERVAL_MS, RepairPullInitializationError, KONG_REPAIR_PULL_STARTUP_RETRY_MS } from "../server/kong-repair-pull";
 const now = Date.parse("2026-11-18T00:00:00Z"), owner = "fixture-owner", token = "fixture-read-token-only-12345678901234567890";
 function fixture() {
   const data = new Map<string, string>(); let tail = Promise.resolve(), issues = 0;
@@ -26,7 +26,7 @@ test("fixed existing GET/read credential imports durable source once, without pa
   assert.equal(f.calls(), 1); assert.equal(reads, 2);
   assert.equal((await f.bridge.view()).paidExecution, "blocked_unknown_credit");
   assert.equal((await readRepairPullStatus(f.store, owner, now)).sourceConnected, true);
-  assert.equal((await readRepairPullStatus(f.store, owner, now + 2 * KONG_REPAIR_PULL_INTERVAL_MS + 1)).sourceConnected, false);
+  assert.equal((await readRepairPullStatus(f.store, owner, now + KONG_REPAIR_PULL_FRESH_MS + 1)).sourceConnected, false);
 });
 test("invalid source hash, stale source and missing credentials never become a connected source or issue", async () => {
   for (const mode of ["digest", "stale", "credential"] as const) {
@@ -126,4 +126,37 @@ test("stop during initialization backoff prevents retries and concurrent interva
   const stop = createRepairPullLoop({ enabled: true, setInterval: callback => { interval = callback; return 1; }, clearInterval() {},
     waitBeforeRetry: () => new Promise<void>(resolve => { release = resolve; }), run: async () => { calls++; throw new RepairPullInitializationError(); } });
   await settle(); interval(); assert.equal(calls, 1); stop(); release(); await settle(); assert.equal(calls, 1);
+});
+
+test("one failed read, or one still running, is not a lost connection; failures that go on are", async () => {
+  const f = fixture(); let time = now, status = 200;
+  const pull = (during?: () => Promise<void>) => pullRepairSources({ bridge: f.bridge, store: f.store, owner, token, handoffEnabled: false, now: () => time, fetch: (async () => { await during?.(); f.source.observedAt = new Date(time).toISOString(); return Response.json({ softwareRepairs: f.source }, { status }); }) as typeof fetch });
+  const connected = async () => (await readRepairPullStatus(f.store, owner, time)).sourceConnected;
+  await pull(); time += KONG_REPAIR_PULL_INTERVAL_MS; let during: Awaited<ReturnType<typeof readRepairPullStatus>> | undefined;
+  await pull(async () => { during = await readRepairPullStatus(f.store, owner, time); }); assert.deepEqual([during!.sourceConnected, during!.lastHttpStatus], [true, 200]);
+  status = 502; time += KONG_REPAIR_PULL_INTERVAL_MS; const failed = await pull(); assert.equal(failed.errorCode, "SOURCE_HTTP_FAILED", "the failure is still told"); assert.equal(await connected(), true);
+  for (let index = 0; index < 3; index++) { time += KONG_REPAIR_PULL_INTERVAL_MS; await pull(); } assert.equal(await connected(), false);
+});
+test("a read that is never saved stops looking healthy", async () => {
+  const f = fixture(); let time = now; const bridge = { ...f.bridge, receive: async () => { throw Error("journal full"); } };
+  for (let index = 0; index < 5; index++) { f.source.observedAt = new Date(time).toISOString(); const state = await pullRepairSources({ bridge, store: f.store, owner, token, handoffEnabled: false, now: () => time, fetch: (async () => Response.json({ softwareRepairs: f.source })) as typeof fetch }); assert.equal(state.errorCode, "PERSISTENCE_UNCONFIRMED"); time += KONG_REPAIR_PULL_INTERVAL_MS; }
+  assert.equal((await readRepairPullStatus(f.store, owner, time)).sourceConnected, false);
+});
+test("the web and the cloud job never read at the same time, and a reader that died does not block the next one", async () => {
+  const f = fixture(); let time = now, reads = 0, finish!: () => void; const wait = new Promise<void>(resolve => { finish = resolve; });
+  const pull = (slow: boolean) => pullRepairSources({ bridge: f.bridge, store: f.store, owner, token, handoffEnabled: true, now: () => time, fetch: (async () => { reads++; if (slow) await wait; f.source.observedAt = new Date(time).toISOString(); return Response.json({ softwareRepairs: f.source }); }) as typeof fetch });
+  const first = pull(true); while (!reads) await settle();
+  assert.equal((await pull(false)).busy, true); assert.equal(reads, 1); finish(); await first; assert.equal(f.calls(), 1);
+  assert.equal((await pull(false)).busy, undefined); assert.equal(reads, 2);
+  await f.store.transact(JSON.stringify(["kong-repair-pull-turn-v1", owner]), async () => JSON.stringify({ holder: "dead", until: time + KONG_REPAIR_PULL_TURN_MS }));
+  assert.equal((await pull(false)).busy, true); time += KONG_REPAIR_PULL_TURN_MS + 1; assert.equal((await pull(false)).busy, undefined);
+});
+test("the cloud job reads and queues without GitHub, hands off only with every switch, and prints only counts and codes", async () => {
+  const pin = "a".repeat(40), base = { KONG_REPAIR_BRIDGE_ENABLED: "true", KONG_OFFICE_READ_TOKEN: token };
+  const run = (f: ReturnType<typeof fixture>, env: Record<string, string>) => pullRepairSourcesInCloud(env, { bridge: async () => f.bridge, store: async () => f.store, owner, now: () => now, fetch: (async () => Response.json({ softwareRepairs: f.source })) as typeof fetch });
+  const f = fixture(); assert.deepEqual(await run(f, base), { kongRead: "ok", http: 200, sources: 1, queued: 1 });
+  assert.equal((await readRepairPullStatus(f.store, owner, now)).sourceConnected, true); assert.equal((await f.bridge.view()).entries[0].status, "queued"); assert.equal(f.calls(), 0);
+  await run(f, { ...base, KONG_REPAIR_HANDOFF_ENABLED: "true", KONG_REPAIR_CHECKER_ENGINE_COMMIT: pin }); assert.equal(f.calls(), 0, "no GitHub access in that job");
+  await run(f, { ...base, KONG_REPAIR_HANDOFF_ENABLED: "true", KONG_REPAIR_CHECKER_ENGINE_COMMIT: pin, GITHUB_TOKEN: "fixture" }); assert.equal(f.calls(), 1);
+  for (const env of [{ ...base, KONG_REPAIR_PULL_ENABLED: "false" }, { ...base, KONG_REPAIR_BRIDGE_ENABLED: "" }, { KONG_REPAIR_BRIDGE_ENABLED: "true" }]) assert.deepEqual(await run(fixture(), env as Record<string, string>), { kongRead: "disabled" });
 });

@@ -1,11 +1,14 @@
 // GET-only reader of the private KONG repository for the second watch. Built only when KONG_TECH_WATCH_V2 is on.
 import { isSecurityChange, isUndo, type KongChangeFiles, type KongPending, type KongPull } from "@shared/kong-watch-release";
+import type { KongCheckRun } from "@shared/kong-publish-report";
 import { KONG_REPAIR_REPOSITORY } from "./kong-repair-bridge";
 
 export interface KongWatchGithub {
   /** What `to` (a branch or a commit) has after `running`. */
   pending(running: string, to: string): Promise<KongPending>;
   pull(number: number): Promise<KongPull>;
+  /** Name and tests of a merged pull request, for the nightly report. */
+  checks?(number: number): Promise<{ title: string; base: string; mergeSha: string | null; /** null = GitHub says this access has no permission to read them. */ runs: KongCheckRun[] | null; total: number; statuses: Array<{ state: string }> | null; statusTotal: number }>;
   /** The files that differ between `parent` and `merged`, with their content id in the four commits. */
   files(commits: { parent: string; merged: string; running: string; head: string }): Promise<KongChangeFiles>;
 }
@@ -19,9 +22,12 @@ export function createKongWatchGithub(token: string, request: typeof fetch = fet
   const get = async (path: string) => {
     const response = await request(`https://api.github.com/repos/${KONG_REPAIR_REPOSITORY}/${path}`, { method: "GET", redirect: "error", signal: AbortSignal.timeout(20_000),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
+    // 403 is also how GitHub answers "too many requests"; that one is an ordinary failed read.
+    if (response.status === 403 && response.headers.get("x-ratelimit-remaining") !== "0" && !response.headers.has("retry-after") && /not accessible by/i.test(await response.text().catch(() => ""))) throw Error("GITHUB_PERMISSION_MISSING");
     if (!response.ok) throw Error("GITHUB_READ_FAILED");
     return response.json();
   };
+  const allowed = (path: string) => get(path).catch(error => { if ((error as Error).message === "GITHUB_PERMISSION_MISSING") return null; throw error; });
   // KONG has too many files for one list. Folders are read one by one, only where something changed, and a folder that is
   // the same in two commits has the same id, so it is read once.
   const folders = new Map<string, Promise<Folder>>();
@@ -66,6 +72,15 @@ export function createKongWatchGithub(token: string, request: typeof fetch = fet
       if (pull?.number !== number || typeof pull.title !== "string" || typeof pull.base?.ref !== "string") throw Error("GITHUB_READ_INVALID");
       // The title itself goes no further than this line.
       return { base: pull.base.ref, mergedAt: typeof pull.merged_at === "string" ? pull.merged_at : null, security: isSecurityChange(pull.title, labels) };
+    },
+    async checks(number) {
+      const pull = await get(`pulls/${number}`), head = pull?.head?.sha;
+      if (pull?.number !== number || typeof pull.title !== "string" || typeof pull.base?.ref !== "string" || !SHA.test(head)) throw Error("GITHUB_READ_INVALID");
+      const found = await allowed(`commits/${head}/check-runs?filter=latest&per_page=100`);
+      const status = await allowed(`commits/${head}/status?per_page=100`);
+      if (status && (!Array.isArray(status.statuses) || !Number.isSafeInteger(status.total_count) || status.sha !== head)) throw Error("GITHUB_READ_INVALID");
+      if (found && (!Array.isArray(found.check_runs) || !Number.isSafeInteger(found.total_count) || found.check_runs.some((run: { head_sha?: unknown }) => run.head_sha !== head))) throw Error("GITHUB_READ_INVALID");
+      return { title: pull.title, base: pull.base.ref, mergeSha: pull.merged_at && SHA.test(pull.merge_commit_sha) ? pull.merge_commit_sha : null, statusTotal: status?.total_count ?? 0, statuses: !status ? null : status.statuses.map((row: { state?: unknown }) => ({ state: String(row.state) })), total: found?.total_count ?? 0, runs: !found ? null : found.check_runs.map((run: KongCheckRun) => ({ name: String(run.name), status: String(run.status), conclusion: run.conclusion ?? null })) };
     },
     async files({ parent, merged, running, head }) {
       const out = { parent: new Map<string, string>(), merged: new Map<string, string>(), running: new Map<string, string>(), head: new Map<string, string>() }, empty: Folder = new Map(); let read = 0;
