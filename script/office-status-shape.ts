@@ -7,7 +7,9 @@ import { parseCapabilityTraining } from "../server/office-capability-training";
 import { WEB_SOURCE_ROLES } from "../server/office-web-role-sources";
 import { OFFICE_SOURCE_DOCUMENT_KINDS } from "../server/office-source-documents";
 import { observeRoleAudits, SELF_HEAL_ALLOWLIST, SELF_HEAL_REPOSITORY, SELF_HEAL_DATA_ABSENCE_CODES } from "../server/office-self-heal";
-import { creditPacerView, parseCreditPacerState, taskEfficiency } from "../server/credit-pacer";
+import { roleAcademySummary, parseRoleAcademy } from "../server/office-role-academy";
+import { graduationEvidence } from "../shared/agent-company";
+import { academyCreditHold, creditPacerView, parseCreditPacerState, taskEfficiency } from "../server/credit-pacer";
 
 /** Daily credit pacer: static numbers, the mode enum and per-task-type average cost only. */
 export function shapeCreditPacer(raw: unknown, now: number) {
@@ -91,6 +93,15 @@ export function shapeTokens(raw: unknown, now: number) {
   return { month, reservations: countByStatus(reservations.filter(r => r.month === month).map(r => r.status), ["reserved", "accounted", "released"]) };
 }
 
+/** Role academy: enums, fixed codes, counts and dates per role. */
+export function shapeRoleAcademy(raw: unknown, creditPacer: unknown, now: number) {
+  if (!journalValid(() => parseRoleAcademy(raw))) return { valid: false as const };
+  return { valid: true as const, creditHold: academyCreditHold(creditPacer, now), roles: Object.fromEntries(roleAcademySummary(raw).map(row => [row.role, {
+    status: row.status, reasonCode: row.reasonCode, paused: row.paused, completedPairs: row.completedPairs, attempts: row.attempts,
+    attemptsExhausted: row.attemptsExhausted, lastEvaluationAt: row.lastEvaluationAt, lastAttemptAt: row.lastAttemptAt, nextAttemptAfter: row.nextAttemptAfter,
+    before: row.result.before, after: row.result.after, appliedInProduction: row.appliedInProduction }])) };
+}
+
 const isoOrNull = (value: unknown) => {
   const date = value instanceof Date ? value : typeof value === "string" ? new Date(value) : null;
   return date && Number.isFinite(date.getTime()) ? date.toISOString() : null;
@@ -146,6 +157,8 @@ export function shapeCouncil(raw: string | null, owner: string, now: number) {
     roleWork: shapeRoleWork(execution?.roleWork, owner, now),
     capabilityTraining: shapeCapabilityTraining(execution?.capabilityTraining, owner, now),
     reviewerAcademy: shapeReviewerAcademy(state.company),
+    graduations: graduationEvidence(object(state.company) ? list(state.company.trainees).filter(object) as never[] : []),
+    roleAcademy: shapeRoleAcademy(execution?.roleAcademy, execution?.creditPacer, now),
     tokens: shapeTokens(execution?.tokens, now),
     creditPacer: shapeCreditPacer(execution?.creditPacer, now),
     selfHeal: shapeSelfHeal(execution?.selfHeal),
