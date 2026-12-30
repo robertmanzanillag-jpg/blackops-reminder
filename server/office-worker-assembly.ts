@@ -107,12 +107,16 @@ const ceoRemedy=academy && process.env.OFFICE_CEO_REMEDY_ENABLED!=="false"?(awai
   readKong:(()=>{let last=0,cache:import("./office-ceo-remedy").KongAgentSummary[]=[];return async()=>{if(!process.env.KONG_OFFICE_READ_TOKEN)return [];if(Date.now()-last<3600_000)return cache;last=Date.now();
     const ev=(await (await import("./office-kong")).runOfficeKongReadOnly()).evidence;cache=ev.agents.filter(a=>a.kind!=="city").map(a=>({id:a.id,name:a.name,state:a.state,blocker:(a as {blocker?:string|null}).blocker??null}));return cache;};})(),
   ...(process.env.TELEGRAM_BOT_TOKEN?{deliver:async(text:string)=>{const {storage}=await import("./storage");const cfg=await storage.getTelegramConfig(getSystemUserId());if(!cfg?.chatId)return false;return (await import("./telegram")).sendTelegramPlainMessage(process.env.TELEGRAM_BOT_TOKEN!,cfg.chatId,text);}}:{})}):undefined;
-const roleExecution=roleAcademyEnabled && academy?(await import("./office-execution")).createOfficeExecution(academy,{...process.env,OPENAI_SHARED_CREDITS_REQUIRED:"true",OFFICE_OPENAI_MAX_OUTPUT_TOKENS:"1536"}):undefined;
-const roleAcademy=roleExecution && academy?(await import("./office-role-academy")).createRoleAcademyRunner({council:academy,dailyPairs:Number(process.env.OFFICE_ROLE_ACADEMY_DAILY_PAIRS),shouldStop,run:async(prompt,call)=>{
-  const result=await roleExecution.run(prompt,call.executionId);recordUsage(call.executionId,result);
-  if(!("provider" in result) || result.provider!=="openai" || !("usage" in result))throw new Error("Role academy requires measured OpenAI execution.");
-  return result as import("./office-openai").OfficeOpenAIResult;
-}}):undefined;
+// The academies only accept OpenAI results, so the Claude fallback is off here: it would bill an answer that is then discarded.
+const roleExecution=roleAcademyEnabled && academy?(await import("./office-execution")).createOfficeExecution(academy,{...process.env,OPENAI_SHARED_CREDITS_REQUIRED:"true",OFFICE_ANTHROPIC_FALLBACK_ENABLED:"false",OFFICE_OPENAI_MAX_OUTPUT_TOKENS:"1536"}):undefined;
+const roleAcademyModule=roleExecution?await import("./office-role-academy"):undefined;
+const roleAcademy=roleAcademyModule && roleExecution && academy?roleAcademyModule.createRoleAcademyRunner({council:academy,dailyPairs:Number(process.env.OFFICE_ROLE_ACADEMY_DAILY_PAIRS),shouldStop,
+  hold:()=>roleAcademyModule.roleAcademyHold({
+    ledger:async()=>{if(!sharedCredits)throw Error("CREDIT_LEDGER_UNAVAILABLE");return sharedCredits.ledger.status();},
+    openAiCooldown:async()=>{const [{readProviderCooldowns},{getCouncilStore}]=await Promise.all([import("./ai-provider-credit-cooldown"),import("./agent-council-store")]);return !!(await readProviderCooldowns(await getCouncilStore(),new Date())).active.openai;},
+    authority:async()=>(await (await import("./factory-api-invocation")).defaultFactoryApiInvocation()).preflight(),
+  }),
+  run:roleAcademyModule.createRoleAcademyProviderRun({execute:roleExecution.run,recordUsage,reservation:sharedCredits?key=>sharedCredits.ledger.reservation(key):undefined})}):undefined;
 // Black Room area of the academy: same measured, budget-admitted execution as the role academy,
 // its own bounded daily pairs (OFFICE_BLACKROOM_ACADEMY_DAILY_PAIRS, 1..14). Off when unset.
 const blackroomAcademy=roleExecution && academy && process.env.OFFICE_BLACKROOM_ACADEMY_DAILY_PAIRS?(await import("./office-academy-blackroom")).createBlackRoomAcademyRunner({council:academy,dailyPairs:Number(process.env.OFFICE_BLACKROOM_ACADEMY_DAILY_PAIRS),shouldStop,
@@ -152,7 +156,11 @@ const academyCycle = council ? async () => {
   if(roleWork && !shouldStop()) await roleWork.tick();
   if(selfHeal && !shouldStop()){try{await selfHeal.tick();}catch{console.error("Office self-heal step unconfirmed; it will be reconciled on the next cycle.");}}
   if(ceoRemedy && !shouldStop()){try{await ceoRemedy.tick();}catch{console.error("CEO remediation step unconfirmed; it will be reconciled on the next cycle.");}}
-  if(roleAcademy && !shouldStop() && await paceAllows("deferrable","academy_pair")) await roleAcademy.tick();
+  if(roleAcademy && !shouldStop()){
+    // Static codes only (public CI logs): a waiting academy must say why instead of looking idle.
+    const held=await paceAllows("deferrable","academy_pair")?(await roleAcademy.tick())?.held:"CREDIT_PACER_REFUSED";
+    if(held)console.log(`Role academy waiting (${held}); no evaluation was started.`);
+  }
   if(blackroomAcademy && !shouldStop() && await paceAllows("deferrable","blackroom_pair")) await blackroomAcademy.tick();
   // The web scheduler is disabled in this deployment. Preserve the
   // scout's durable daily cadence here; it only reads public releases.

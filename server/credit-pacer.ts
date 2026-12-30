@@ -277,6 +277,15 @@ export function estimateFactoryOrder(ledger: CreditPacerLedgerState | undefined,
 }
 
 /** Public, static view for the office header / status script: USD numbers, mode and streak only. */
+/** Why training (deferrable work) cannot start right now, from the last persisted pace; null when nothing
+ * known holds it. A grant can expire with money left: that remainder is not spendable. */
+export function academyCreditHold(raw: unknown, now: number): "GRANT_EXPIRED" | "GRANT_EXHAUSTED" | "SOFT_MODE" | "PACE_UNKNOWN" | null {
+  const view = creditPacerView(raw, now);
+  if (!view.present || !view.current) return "PACE_UNKNOWN";
+  if (view.mode === "hard") return view.remainingUsd > 0 ? "GRANT_EXPIRED" : "GRANT_EXHAUSTED";
+  return view.mode === "soft" ? "SOFT_MODE" : null;
+}
+
 export function creditPacerView(raw: unknown, now: number): { present: false } | { present: true; day: string; current: boolean; mode: PacerMode; allowanceUsd: number; spentTodayUsd: number;
   remainingUsd: number; grantUsd: number; usedPercent: number; daysLeft: number; streak: number; projectedTotalUsd: number; overDaysLast7: number } {
   try {
