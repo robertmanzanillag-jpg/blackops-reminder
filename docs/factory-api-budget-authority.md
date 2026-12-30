@@ -1,6 +1,17 @@
 # Factory API monetary authority — storage contract
 
-The Factory allowance is US$100 per UTC calendar month, not a provider deposit.
+The monthly authority is US$250 per UTC calendar month (owner-approved 2026-12-29), not a provider
+deposit: OpenAI at most US$150 and Claude at most US$100. The only source is
+`shared/api-monthly-budget.ts`. The two ceilings are independent and enforced inside the same locked
+reservation as the total, so unused room of one provider never funds the other. Claude reservations
+carry the key prefix `api:anthropic:`; every other row, external checkpoint amounts and Claude rows
+older than the prefix count against OpenAI. Children of Factory jobs count too.
+
+A further US$50 is kept in reserve: it is shown as "requires approval" and no admission path reads it.
+
+No database migration is needed: the stored `CHECK` bounds only `fixed_cents` (0 to 10000, unchanged),
+a single job or reservation keeps its US$100 bound, and checkpoints do not store the limit.
+
 `initializeMonth` remains explicit and immutable. This change does not initialize
 any month, create a checkpoint, apply SQL, provision credits, or call a provider.
 
@@ -24,7 +35,7 @@ The existing parent outcome remains at its original cents precision.
 The owner GET `/api/software-factory` keeps the legacy cents projection and adds
 `apiBudget`: period, limit, fixed/spent/reserved microUSD, nullable remaining,
 readiness, unknown hold, reason and reconciliation evidence digest. No checkpoint
-means remaining is **null**, not US$100 or the legacy remaining balance. This
+means remaining is **null**, not US$250 or the legacy remaining balance. This
 projection does not imply that historical provider charges have been reconciled.
 
 ## Manual reconciliation boundary
@@ -93,6 +104,8 @@ new methods must fail selection rather than silently use a different budget.
 - `status` now includes `apiAuthority`: month initialized, checkpoint present, fixed/spent/reserved
   microUSD, unknown-hold counts and `newsExecutionHold` (booleans/counts only; ids stay in code).
 - `api-month-init` (dry run; `confirm=APLICAR` applies) calls the explicit immutable `initializeMonth`.
+- Every new UTC month needs both `api-month-init` and `api-checkpoint` before paid work resumes. Neither
+  is automatic: a checkpoint states that all external spending is accounted for, which code cannot infer.
 - `api-checkpoint` (dry run; `confirm=APLICAR` applies) builds the `checkpointApiMonth` input from
   `api_month`, `api_external_spent_usd`, `api_external_reserved_usd`, `api_external_unknown_count`
   and `api_evidence` (only its SHA-256 is stored or printed). It refuses while the News hold is

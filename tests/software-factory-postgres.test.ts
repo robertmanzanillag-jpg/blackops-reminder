@@ -25,13 +25,14 @@ test('factory PostgreSQL transactional integration', { timeout: 120000 }, async 
   await pool.query(createSoftwareFactorySchemaSql());
   const store=createSoftwareFactoryStore(pool as unknown as OfficeCloudPool),month=new Date().toISOString().slice(0,7);
   const reset=async()=>{await pool!.query('TRUNCATE software_factory_jobs,software_factory_budget,software_factory_controls,software_factory_projects,software_factory_workers,software_factory_findings');};
-  const setup=async(owner='owner',fixed=0)=>{await store.initializeMonth(owner,month,fixed);await store.setPaused(owner,false);};
+  // The fixed cost keeps its 0..100 USD bound, so near-limit cases add 150 USD already spent.
+  const setup=async(owner='owner',fixed=0,spent=0)=>{await store.initializeMonth(owner,month,fixed);if(spent)await pool!.query('UPDATE software_factory_budget SET spent_cents=$1',[spent]);await store.setPaused(owner,false);};
   const input=(key:string,reservedCents=100)=>({key,projectId:'pilot',kind:'build' as const,reservedCents,payload:{}});
   await t.test('concurrent reservations never exceed remaining monthly budget',async()=>{
-   await reset();await setup('owner',9000);
+   await reset();await setup('owner',9000,15000);
    const outcomes=await Promise.allSettled(Array.from({length:12},(_,i)=>store.enqueue('owner',input(`job-${i}`,300))));
    assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,3);
-   const status=await store.status('owner');assert.equal(status.fixedCents+status.reservedCents+status.spentCents,9900);
+   const status=await store.status('owner');assert.equal(status.fixedCents+status.reservedCents+status.spentCents,24900);
    assert.equal((await store.list('owner')).length,3);
   });
   await t.test('concurrent duplicate requests reserve only once; changed request conflicts',async()=>{
@@ -87,19 +88,19 @@ test('factory PostgreSQL transactional integration', { timeout: 120000 }, async 
    const status=await store.status('owner');assert.equal(status.spentCents,20);assert.equal(status.reservedCents,150);assert.equal((await store.list('owner')).length,2);
   });
   await t.test('recovery escrow survives exact cap and pause through verify and rollback',async()=>{
-   await reset();await setup('owner',9850);
+   await reset();await setup('owner',9850,15000);
    await store.enqueue('owner',{...input('release',150),kind:'deploy',recoveryCents:50});
    await assert.rejects(store.enqueue('owner',input('competing',1)),/BUDGET_UNAVAILABLE/);
    const deploy=(await store.claim('worker'))!;assert.equal(deploy.kind,'deploy');
    assert.equal(await store.complete(deploy,{status:'completed',costCents:100},{...input('verify',50),kind:'verify',recoveryCents:30}),true);
-   let status=await store.status('owner');assert.equal(status.spentCents,100);assert.equal(status.reservedCents,50);
-   assert.equal(status.fixedCents+status.spentCents+status.reservedCents,10000);
+   let status=await store.status('owner');assert.equal(status.spentCents,15100);assert.equal(status.reservedCents,50);
+   assert.equal(status.fixedCents+status.spentCents+status.reservedCents,25000);
    await store.setPaused('owner',true);
    const verify=(await store.claim('worker'))!;assert.ok(verify,'Recovery verification must run despite pause');assert.equal(verify.kind,'verify');
    assert.equal(await store.complete(verify,{status:'completed',costCents:20},{...input('rollback',30),kind:'rollback',recoveryCents:0}),true);
    const rollback=(await store.claim('worker'))!;assert.ok(rollback,'Escrowed rollback must run despite pause');assert.equal(rollback.kind,'rollback');
    assert.equal(await store.complete(rollback,{status:'completed',costCents:30}),true);
-   status=await store.status('owner');assert.equal(status.spentCents,150);assert.equal(status.reservedCents,0);assert.equal(status.fixedCents+status.spentCents,10000);assert.equal(status.paused,true);
+   status=await store.status('owner');assert.equal(status.spentCents,15150);assert.equal(status.reservedCents,0);assert.equal(status.fixedCents+status.spentCents,25000);assert.equal(status.paused,true);
   });
   await t.test('actual overrun records full cost and pauses further work',async()=>{
    await reset();await setup();await store.enqueue('owner',input('overrun',100));const job=(await store.claim('worker'))!;

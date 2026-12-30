@@ -57,7 +57,8 @@ jobs:
           # database the factory run uses (script/shared-credit-config-from-db.ts). The derived config
           # wins; the secret above is only the fallback while that ledger does not exist yet.
           DATABASE_URL: ${{ secrets.FACTORY_DATABASE_URL }}
-          OFFICE_SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE || 'openai-2026-11-19' }}
+          # Optional override. Empty = the current UTC month's ledger (openai-YYYY-MM).
+          OFFICE_SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE }}
           OFFICE_SHARED_CREDIT_PRICING_MODEL: ${{ vars.OFFICE_SHARED_CREDIT_PRICING_MODEL || 'gpt-6.1-sol' }}
           OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION: ${{ vars.OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION || '2' }}
           OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION: ${{ vars.OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION || '10' }}
@@ -68,11 +69,11 @@ jobs:
           dir="$RUNNER_TEMP/factory-config"
           mkdir -p "$dir"
           test -n "$SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON"
-          # 1) Derived from the configured scope's ledger (prints only a static status line or code).
+          # 1) Derived from the month's (or the overriding scope's) ledger (prints only a static status line or code).
           # 2) Otherwise the OPENAI_SHARED_CREDIT_CONFIG_JSON secret, unchanged.
-          if [ -n "${OFFICE_SHARED_CREDIT_SCOPE:-}" ] && [ -f script/shared-credit-config-from-db.ts ] &&
+          if [ -f script/shared-credit-config-from-db.ts ] &&
              node --import tsx script/shared-credit-config-from-db.ts "--out=$dir/shared-credit.json"; then
-            echo "shared credit config: derived from the configured ledger"
+            echo "shared credit config: derived from the ledger"
           elif [ -n "$OPENAI_SHARED_CREDIT_CONFIG_JSON" ]; then
             rm -f "$dir/shared-credit.json"
             printf '%s' "$OPENAI_SHARED_CREDIT_CONFIG_JSON" > "$dir/shared-credit.json"

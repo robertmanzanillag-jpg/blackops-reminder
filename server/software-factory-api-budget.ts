@@ -1,8 +1,16 @@
 import { z } from "zod";
+import { API_MONTHLY_LIMIT_MICRO_USD, API_OWNER_RESERVE_USD, API_PROVIDER_CAP_MICRO_USD, FACTORY_JOB_MAX_CENTS } from "../shared/api-monthly-budget";
 
 /** Monetary amounts are integer microUSD. Grants are secondary provider
  * constraints, never deposits into this monthly allowance. No I/O or bootstrap. */
-export const FACTORY_API_LIMIT_MICRO_USD = 100_000_000;
+export const FACTORY_API_LIMIT_MICRO_USD = API_MONTHLY_LIMIT_MICRO_USD;
+/** Claude reservations carry this key prefix; EVERY other row counts against the OpenAI
+ * ceiling (OpenAI calls, other providers and Claude rows older than the prefix), so an
+ * unlabelled call can never escape the smaller provider limit. No stored field: older
+ * builds keep reading the same state. */
+export const ANTHROPIC_API_KEY_PREFIX = "api:anthropic:";
+export type FactoryApiProvider = keyof typeof API_PROVIDER_CAP_MICRO_USD;
+export const factoryApiProviderOf = (key: string): FactoryApiProvider => key.startsWith(ANTHROPIC_API_KEY_PREFIX) ? "anthropic" : "openai";
 const amount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -12,7 +20,7 @@ const checkpointSchema = z.object({ month, evidenceSha256: sha, reconciledAt: in
   complete: z.literal(true) }).strict();
 const parentSchema = z.object({ jobId: z.string().uuid(), fence: z.string().uuid() }).strict();
 export const factoryApiReservationSchema = z.object({ key: z.string().min(1).max(200), requestSha256: sha,
-  maximumMicroUsd: amount.refine(n => n > 0 && n <= FACTORY_API_LIMIT_MICRO_USD),
+  maximumMicroUsd: amount.refine(n => n > 0 && n <= FACTORY_JOB_MAX_CENTS * 10000),
   consumer: z.enum(["office", "academy", "clippers", "router", "other"]),
   parent: parentSchema.optional() }).strict();
 const rowSchema = factoryApiReservationSchema.extend({ month, createdAt: instant,
@@ -72,6 +80,23 @@ export function effectiveFactoryApiUnknown(state: FactoryApiState) {
   const external = state.checkpoints.reduce((sum, c) => sum + c.externalUnknownReservations, 0) - resolutions.filter(r => r.source === "external-checkpoint").length;
   return { apiReservations: state.reservations.filter(r => r.status === "unknown" && !resolvedKeys.has(r.key)).length, externalCheckpoint: external };
 }
+/** Exact month use of each provider, children of Factory jobs included (their escrow is the
+ * global debit, but the provider bills the child). Open holds count in full in every month.
+ * External checkpoint amounts have no provider and count against OpenAI. */
+function factoryApiProviderUse(state: FactoryApiState, period: string) {
+  const resolved = new Map((state.resolutions ?? []).filter(r=>r.source==="api-reservation").map(r=>[r.reservationKey!,r]));
+  const used = (provider: FactoryApiProvider) => state.reservations.filter(r=>factoryApiProviderOf(r.key)===provider).map(r=>{
+    const receipt=resolved.get(r.key), inPeriod=(at: string)=>r.month===period || at.slice(0,7)===period;
+    if(receipt)return inPeriod(receipt.resolvedAt)?receipt.settledMicroUsd:0;
+    if(r.status==="settled")return inPeriod(r.settledAt!)?r.actualMicroUsd!:0;
+    return Math.max(r.maximumMicroUsd,r.reportedOverrunMicroUsd??0);
+  });
+  const view = (provider: FactoryApiProvider, external: number[] = []) => {
+    const limitMicroUsd=API_PROVIDER_CAP_MICRO_USD[provider], usedMicroUsd=safeSum([...external,...used(provider)]);
+    return { limitMicroUsd, usedMicroUsd, remainingMicroUsd: Math.max(0,limitMicroUsd-usedMicroUsd) };
+  };
+  return { openai: view("openai",[state.checkpoints.find(c=>c.month===period)?.externalSpentMicroUsd??0,...state.checkpoints.map(c=>c.externalReservedMicroUsd)]), anthropic: view("anthropic") };
+}
 export function factoryApiBudgetStatus(state: FactoryApiState, exposure: FactoryApiExposure, now: string) {
   instant.parse(now); state = parseFactoryApiState(state);
   const period = now.slice(0,7), checkpoint = state.checkpoints.find(c=>c.month===period);
@@ -93,6 +118,9 @@ export function factoryApiBudgetStatus(state: FactoryApiState, exposure: Factory
     reservedMicroUsd, remainingMicroUsd:configured ? Math.max(0,FACTORY_API_LIMIT_MICRO_USD-used) : null,
     configured, unknown, paidAdmissionReady:configured && !unknown && used<FACTORY_API_LIMIT_MICRO_USD,
     reason:!exposure.configured ? "FACTORY_MONTH_UNINITIALIZED" : !checkpoint ? "FACTORY_API_RECONCILIATION_REQUIRED" : unknown ? "FACTORY_API_UNKNOWN_HOLD" : used>=FACTORY_API_LIMIT_MICRO_USD ? "FACTORY_API_BUDGET_EXHAUSTED" : "FACTORY_API_READY",
+    providers:factoryApiProviderUse(state,period),
+    // Display only. No admission path reads it.
+    ownerReserve:{usd:API_OWNER_RESERVE_USD,status:"requires_owner_approval" as const},
     reconciliationEvidenceSha256:checkpoint?.evidenceSha256 ?? null};
 }
 /** Explicit operator-only checkpoint; callers must first prove all external
@@ -149,6 +177,8 @@ export function reserveFactoryApi(state: FactoryApiState, exposure: FactoryApiEx
     const allocated=safeSum(state.reservations.filter(r=>r.parent?.jobId===p.jobId).map(r=>r.status==="settled"?r.actualMicroUsd!:r.maximumMicroUsd));
     if (allocated+input.maximumMicroUsd>p.maximumCents*10000) throw Error("FACTORY_API_PARENT_ESCROW_EXHAUSTED");
   } else if (input.maximumMicroUsd>status.remainingMicroUsd!) throw Error("FACTORY_API_BUDGET_EXHAUSTED");
+  // Independent provider ceilings: unused room of one provider never funds the other.
+  if (input.maximumMicroUsd>status.providers[factoryApiProviderOf(input.key)].remainingMicroUsd) throw Error("FACTORY_API_BUDGET_EXHAUSTED");
   const row: FactoryApiState["reservations"][number]={...input,month:status.month,createdAt:now,status:"reserved"};
   state.reservations.push(row); return {admitted:true,reservation:row};
 }

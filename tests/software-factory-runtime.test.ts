@@ -40,7 +40,7 @@ function fixture() {
   stages.discover = async () => ({costCents:1,finding:{id:"bug",kind:"bug",regressionScenarioId:"home",request:"Fix home",baseSha:"a".repeat(40),artifactIds:["proof"]}});
   const reservations = Object.fromEntries(factoryCodeJobKinds.map(kind => [kind,5])) as Record<typeof factoryCodeJobKinds[number],number>;
   const store = {
-    status:async (raw:string)=>{calls.push(["status",raw]);return {configured:true,paused:true,limitCents:10000,fixedCents:2000,spentCents:0,reservedCents:0};},
+    status:async (raw:string)=>{calls.push(["status",raw]);return {configured:true,paused:true,limitCents:25000,fixedCents:2000,spentCents:0,reservedCents:0};},
     projectByOwnerKey:async (...args:unknown[])=>{calls.push(["project",...args]);return project;},
     getCompletedJob:async (...args:unknown[])=>{calls.push(["previous",...args]);return undefined;},
     claimFinding:async (...args:unknown[])=>{calls.push(["claim",...args]);return true;},
@@ -78,7 +78,7 @@ test("runtime preserves configured reservations against later caller mutation",a
 test("uninitialized or unverifiable budget blocks startup without assuming free costs",async()=>{
  const f=fixture();f.options.store.status=async()=>({configured:false}) as any;
  await assert.rejects(createTrustedFactoryWorkerOptions(f.options),/FIXED_COST_RESERVATION_REQUIRED/);
- f.options.store.status=async()=>({configured:true,limitCents:10000,fixedCents:undefined,spentCents:0,reservedCents:0}) as any;
+ f.options.store.status=async()=>({configured:true,limitCents:25000,fixedCents:undefined,spentCents:0,reservedCents:0}) as any;
  await assert.rejects(createTrustedFactoryWorkerOptions(f.options),/BUDGET_UNVERIFIED/);
 });
 

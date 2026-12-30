@@ -105,7 +105,9 @@ export function createFactoryApiInvocation(options:{store:Store;owner:()=>string
    throw new FactoryApiBudgetError('FACTORY_API_EXECUTION_UNCONFIRMED',dispatched,subCause);
   }
  };
- return Object.assign(invoke,{async preflight(){try{const owner=options.owner(),context=currentFactoryApiParent();if(context?.signal?.aborted)throw new FactoryApiBudgetError("FACTORY_API_EXECUTION_CANCELLED");if(context&&createHash("sha256").update(owner).digest("hex")!==context.ownerKey)throw new FactoryApiBudgetError("FACTORY_API_PARENT_OWNER_MISMATCH");const status=await options.store.apiBudgetStatus(owner);const withinParent=context&&status.configured&&!status.unknown&&status.fixedMicroUsd+status.spentMicroUsd+status.reservedMicroUsd<=status.limitMicroUsd;if(!status.paidAdmissionReady&&!withinParent)throw new FactoryApiBudgetError(status.reason);}catch(error){throw factoryApiAdmissionError(error);}}});
+ return Object.assign(invoke,{async preflight(){try{const owner=options.owner(),context=currentFactoryApiParent();if(context?.signal?.aborted)throw new FactoryApiBudgetError("FACTORY_API_EXECUTION_CANCELLED");if(context&&createHash("sha256").update(owner).digest("hex")!==context.ownerKey)throw new FactoryApiBudgetError("FACTORY_API_PARENT_OWNER_MISMATCH");const status=await options.store.apiBudgetStatus(owner);const withinParent=context&&status.configured&&!status.unknown&&status.fixedMicroUsd+status.spentMicroUsd+status.reservedMicroUsd<=status.limitMicroUsd;if(!status.paidAdmissionReady&&!withinParent)throw new FactoryApiBudgetError(status.reason);
+  // Everything sent through this boundary counts against the OpenAI ceiling (Claude has its own path).
+  if(status.providers?.openai.remainingMicroUsd===0)throw new FactoryApiBudgetError("FACTORY_API_BUDGET_EXHAUSTED");}catch(error){throw factoryApiAdmissionError(error);}}});
 }
 const catalogSchema=z.object({version:z.literal(1),prices:z.array(factoryApiPriceSchema.extend({provider:z.enum(['openai','deepseek','gemini','integration'])})).max(100)}).strict();
 export function configuredFactoryApiPrice(provider:string,model:string,configuration:string|undefined){

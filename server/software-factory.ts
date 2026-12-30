@@ -1,5 +1,6 @@
+import { API_MONTHLY_LIMIT_CENTS, FACTORY_JOB_MAX_CENTS } from "../shared/api-monthly-budget";
 /** Policy is code-owned: neither model output nor project settings can override it. */
-export const FACTORY_POLICY = Object.freeze({ monthlyLimitCents: 10_000, maxRepairs: 2, maxConcurrentBuilds: 1, minimumRehearsals: 3, evidenceMaxAgeMs: 86_400_000 });
+export const FACTORY_POLICY = Object.freeze({ monthlyLimitCents: API_MONTHLY_LIMIT_CENTS, maxJobCents: FACTORY_JOB_MAX_CENTS, maxRepairs: 2, maxConcurrentBuilds: 1, minimumRehearsals: 3, evidenceMaxAgeMs: 86_400_000 });
 export type FactoryStage = "discover" | "build" | "simulate" | "review" | "release" | "verify" | "learn";
 export interface FactoryProject {
   id: string; repo: string; testCommand: string; buildCommand: string; stagingUrl: string;

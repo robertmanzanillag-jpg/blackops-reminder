@@ -34,6 +34,7 @@ export function createCreditLimitedOfficeRun(options: {
     const key = `office:${createHash("sha256").update(executionId).digest("hex")}`;
     let captured: {model:string;responseId:string;inputTokens:number;outputTokens:number;totalTokens:number;
       cache:ReturnType<typeof readOpenAiCacheUsage>} | undefined;
+    let notDispatchedSince: string | undefined, holdCreatedAt: string | undefined;
     let admitted = false, tokenReservation: string | undefined, rejected: string | undefined;
     let monetary=options.factoryInvocation;
     const provider = createOfficeOpenAI({ env, now,
@@ -47,7 +48,7 @@ export function createCreditLimitedOfficeRun(options: {
         const reservation = await ledger.reserve({ key, consumer: "office", requestSha256,
           maximumMicroUsd: Math.max(1, factoryTextMaximumMicroUsd(profile,limits.requestBytes! + 1024,limits.maxOutputTokens,true)) });
         if (!reservation.admitted) throw Error("OFFICE_CREDIT_ALREADY_ADMITTED");
-        admitted = true;
+        admitted = true; holdCreatedAt = reservation.reservation.createdAt;
         tokenReservation = await authorizeTokens({model:limits.model,promptBytes:limits.promptBytes,maxOutputTokens:limits.maxOutputTokens});
       },
       fetch: (async (url, init) => {
@@ -65,6 +66,8 @@ export function createCreditLimitedOfficeRun(options: {
           // FactoryApiBudgetError("FACTORY_OPENAI_REQUEST_REJECTED:<status>:<code>"); accept both shapes.
           const message = error instanceof Error ? error.message : "";
           if (isFactoryOpenAiRequestRejected(error) || (error instanceof FactoryApiBudgetError && /^FACTORY_OPENAI_REQUEST_REJECTED:\d{3}:[a-z0-9_]{1,64}$/.test(message))) rejected = message;
+          // Refused by the monetary authority before the request left the process.
+          else if (error instanceof FactoryApiBudgetError && !error.dispatched) notDispatchedSince = holdCreatedAt;
           throw error; }
         // The monetary guard has already bounded and validated this response. Cache details
         // stay private to this execution; the Office token/result protocol remains unchanged.
@@ -95,6 +98,12 @@ export function createCreditLimitedOfficeRun(options: {
         // The token hold for this not-executed call is released too (counts 0 tokens).
         if (tokenReservation) await releaseTokens(tokenReservation).catch(() => undefined);
         throw Error(isOpenAiRejectionCauseExhausted(rejected) ? "OFFICE_OPENAI_CREDIT_EXHAUSTED" : "OFFICE_OPENAI_REQUEST_REJECTED");
+      }
+      // Proven undispatched (e.g. the OpenAI monthly ceiling refused it): drop the hold instead of
+      // leaving an unknown one that would block every later paid call.
+      if (admitted && notDispatchedSince && await ledger.releaseUndispatched(key, notDispatchedSince).then(r => r.released, () => false)) {
+        if (tokenReservation) await releaseTokens(tokenReservation).catch(() => undefined);
+        throw Error("OFFICE_CREDIT_NOT_DISPATCHED");
       }
       if (admitted) await ledger.markUnknown(key, `office-execution:${key.slice(7)}`).catch(() => undefined);
       throw Error("OFFICE_CREDIT_EXECUTION_UNCONFIRMED");

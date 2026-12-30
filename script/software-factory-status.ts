@@ -1,5 +1,6 @@
 import "../server/env-loader";
 import pg from "pg";
+import { API_MONTHLY_LIMIT_CENTS } from "../shared/api-monthly-budget";
 import { blackopsApplicationName, createCouncilStore, type CouncilClient } from "../server/agent-council-store";
 import {
   creditLedgerOwner, currentMonth, factoryTableNames, ownerKeyFor, parseStatusArgs, safeErrorCode,
@@ -45,7 +46,7 @@ async function main() {
         const budget = await client.query("SELECT fixed_cents,spent_cents,reserved_cents FROM software_factory_budget WHERE owner_key=$1 AND month=$2", [key, month]);
         const row = budget.rows[0];
         report.budget = row
-          ? { rowExists: true, fixedCents: Number(row.fixed_cents), spentCents: Number(row.spent_cents), reservedCents: Number(row.reserved_cents), limitCents: 10000 }
+          ? { rowExists: true, fixedCents: Number(row.fixed_cents), spentCents: Number(row.spent_cents), reservedCents: Number(row.reserved_cents), limitCents: API_MONTHLY_LIMIT_CENTS }
           : { rowExists: false };
       }
       if (key && has("software_factory_projects")) {

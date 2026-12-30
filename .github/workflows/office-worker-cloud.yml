@@ -87,14 +87,26 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: npm ci --no-audit --no-fund
 
+      - name: Renew the monthly OpenAI grant (standing approval)
+        # Creates this UTC month's ledger once, only while OPENAI_MONTHLY_BUDGET_USD holds the owner's
+        # approval (absent, invalid or above 150 = no grant). Skipped when a scope override is set.
+        if: vars.OPENAI_MONTHLY_BUDGET_USD != '' && vars.OFFICE_SHARED_CREDIT_SCOPE == ''
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          OPENAI_MONTHLY_BUDGET_USD: ${{ vars.OPENAI_MONTHLY_BUDGET_USD }}
+        run: if [ -f script/openai-monthly-grant.ts ]; then node --import tsx script/openai-monthly-grant.ts --apply; fi
+
       - name: Install private configuration outside the checkout
         env:
           OPENAI_SHARED_CREDIT_CONFIG_JSON: ${{ secrets.OPENAI_SHARED_CREDIT_CONFIG_JSON }}
           # Read-only: derives the credit configuration from the ledger of this scope in the database
           # (script/shared-credit-config-from-db.ts). The derived config wins; the secret above is only
-          # the fallback while that ledger does not exist yet. Defaults = the 2026-11-19 grant.
+          # the fallback while that ledger does not exist yet.
           DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
-          OFFICE_SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE || 'openai-2026-11-19' }}
+          # Optional override. Empty = the current UTC month's ledger (openai-YYYY-MM).
+          OFFICE_SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE }}
           OFFICE_SHARED_CREDIT_PRICING_MODEL: ${{ vars.OFFICE_SHARED_CREDIT_PRICING_MODEL || 'gpt-6.1-sol' }}
           OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION: ${{ vars.OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION || '2' }}
           OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION: ${{ vars.OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION || '10' }}
@@ -105,11 +117,11 @@ jobs:
           dir="$RUNNER_TEMP/office-config"
           mkdir -p "$dir"
           # Only needed when role academy, capability training or shared credits are enabled.
-          # 1) Derived from the configured scope's ledger (prints only a static status line or code).
+          # 1) Derived from the month's (or the overriding scope's) ledger (prints only a static status line or code).
           # 2) Otherwise the OPENAI_SHARED_CREDIT_CONFIG_JSON secret, unchanged.
-          if [ -n "${OFFICE_SHARED_CREDIT_SCOPE:-}" ] && [ -f script/shared-credit-config-from-db.ts ] &&
+          if [ -f script/shared-credit-config-from-db.ts ] &&
              node --import tsx script/shared-credit-config-from-db.ts "--out=$dir/shared-credit.json"; then
-            echo "shared credit config: derived from the configured ledger"
+            echo "shared credit config: derived from the ledger"
           elif [ -n "$OPENAI_SHARED_CREDIT_CONFIG_JSON" ]; then
             rm -f "$dir/shared-credit.json"
             printf '%s' "$OPENAI_SHARED_CREDIT_CONFIG_JSON" > "$dir/shared-credit.json"
@@ -290,6 +302,17 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: npm ci --no-audit --no-fund
 
+      - name: Renew the monthly OpenAI grant (standing approval)
+        # Creates this UTC month's ledger once, only while OPENAI_MONTHLY_BUDGET_USD holds the owner's
+        # approval (absent, invalid or above 150 = no grant). Skipped when a scope override is set.
+        if: vars.OPENAI_MONTHLY_BUDGET_USD != '' && vars.OFFICE_SHARED_CREDIT_SCOPE == ''
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          DATABASE_URL: ${{ secrets.FACTORY_DATABASE_URL || secrets.OFFICE_DATABASE_URL }}
+          OPENAI_MONTHLY_BUDGET_USD: ${{ vars.OPENAI_MONTHLY_BUDGET_USD }}
+        run: if [ -f script/openai-monthly-grant.ts ]; then node --import tsx script/openai-monthly-grant.ts --apply; fi
+
       - name: Install private configuration outside the checkout
         env:
           OPENAI_SHARED_CREDIT_CONFIG_JSON: ${{ secrets.OPENAI_SHARED_CREDIT_CONFIG_JSON }}
@@ -301,7 +324,8 @@ jobs:
           # database the factory run uses (script/shared-credit-config-from-db.ts). The derived config
           # wins; the secret above is only the fallback while that ledger does not exist yet.
           DATABASE_URL: ${{ secrets.FACTORY_DATABASE_URL || secrets.OFFICE_DATABASE_URL }}
-          OFFICE_SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE || 'openai-2026-11-19' }}
+          # Optional override. Empty = the current UTC month's ledger (openai-YYYY-MM).
+          OFFICE_SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE }}
           OFFICE_SHARED_CREDIT_PRICING_MODEL: ${{ vars.OFFICE_SHARED_CREDIT_PRICING_MODEL || 'gpt-6.1-sol' }}
           OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION: ${{ vars.OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION || '2' }}
           OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION: ${{ vars.OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION || '10' }}
@@ -312,11 +336,11 @@ jobs:
           dir="$RUNNER_TEMP/factory-config"
           mkdir -p "$dir"
           test -n "$SOFTWARE_FACTORY_OPERATOR_CONFIG_JSON"
-          # 1) Derived from the configured scope's ledger (prints only a static status line or code).
+          # 1) Derived from the month's (or the overriding scope's) ledger (prints only a static status line or code).
           # 2) Otherwise the OPENAI_SHARED_CREDIT_CONFIG_JSON secret, unchanged.
-          if [ -n "${OFFICE_SHARED_CREDIT_SCOPE:-}" ] && [ -f script/shared-credit-config-from-db.ts ] &&
+          if [ -f script/shared-credit-config-from-db.ts ] &&
              node --import tsx script/shared-credit-config-from-db.ts "--out=$dir/shared-credit.json"; then
-            echo "shared credit config: derived from the configured ledger"
+            echo "shared credit config: derived from the ledger"
           elif [ -n "$OPENAI_SHARED_CREDIT_CONFIG_JSON" ]; then
             rm -f "$dir/shared-credit.json"
             printf '%s' "$OPENAI_SHARED_CREDIT_CONFIG_JSON" > "$dir/shared-credit.json"
