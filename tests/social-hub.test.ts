@@ -1,3 +1,4 @@
+import "./clippers-tiktok-feedback.test";
 import { classifyDriveSetsError, driveMediaUrl, withStreamErrorBody, DriveScopeInsufficientError, hasDriveReadScope, parseByteRange, setsFolderId, toSetVideo } from "../server/social-hub/drive-sets";
 import test from "node:test";
 import assert from "node:assert/strict";
