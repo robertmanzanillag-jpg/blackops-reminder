@@ -10,7 +10,7 @@ Subscription CLI work, deterministic work and local models are unchanged.
 - OpenAI singleton, routed own OpenAI/DeepSeek clients, custom router clients,
   router-disabled legacy and Replit OpenAI integration clients all pass the same
   monetary invocation boundary. The router's existing 200/50 provider limits are
-  secondary constraints and never add allowance to Factory100.
+  secondary constraints and never add allowance to the monthly authority.
 - Clippers local-news OpenAI translation (including its legacy path) uses that
   boundary. Local OpusMT translation remains local.
 - Office reviews, optional chat, Academy and capability training all use the

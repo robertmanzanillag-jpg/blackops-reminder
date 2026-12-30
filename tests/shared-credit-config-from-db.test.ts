@@ -100,12 +100,13 @@ test("CLI failure prints a static code, never the connection string", () => {
 
 test("workflows prefer the derived config for the configured scope and keep the secret as fallback", async () => {
   const { readFile } = await import("node:fs/promises");
-  for (const [file, count] of [["office-worker-cloud.yml", 2], ["software-factory-cloud.yml", 1]] as const) {
+  for (const [file, count] of [["office-worker-cloud.yml", 2], ["software-factory-cloud.yml", 1], ["kong-cloud-repairs.yml", 1]] as const) {
     const workflow = await readFile(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
     const steps = workflow.split(/^      - /m).filter(step => step.startsWith("name: Install private configuration outside the checkout\n"));
     assert.equal(steps.length, count, file);
     for (const step of steps) {
-      assert.match(step, /OFFICE_SHARED_CREDIT_SCOPE: \$\{\{ vars.OFFICE_SHARED_CREDIT_SCOPE \|\| 'openai-2026-11-19' \}\}/);
+      assert.match(step, /OFFICE_SHARED_CREDIT_SCOPE: \$\{\{ vars.OFFICE_SHARED_CREDIT_SCOPE \}\}/);
+      assert.doesNotMatch(step, /\[ -n "\$\{OFFICE_SHARED_CREDIT_SCOPE/);
       assert.match(step, /OFFICE_SHARED_CREDIT_PRICING_MODEL: \$\{\{ vars.OFFICE_SHARED_CREDIT_PRICING_MODEL \|\| 'gpt-6.1-sol' \}\}/);
       assert.match(step, /OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL: \$\{\{ vars.OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL \|\| '2026-12-31T00:00:00Z' \}\}/);
       const derive = step.indexOf("script/shared-credit-config-from-db.ts \"--out="), secret = step.indexOf("printf '%s' \"$OPENAI_SHARED_CREDIT_CONFIG_JSON\"");
@@ -115,24 +116,30 @@ test("workflows prefer the derived config for the configured scope and keep the 
   }
 });
 
-test("credit-new is confirm-gated, idempotent by scope, and never prints the CONFIG_JSON line", async () => {
+test("without an override the current month's ledger wins; another month's never does", () => {
+  const rows = [ledgerRow("openai-2026-11", "2026-12-01T00:00:00.000Z"), ledgerRow("org:a"), ledgerRow("org:b")];
+  assert.equal(selectGrant(rows, now).accountScope, "openai-2026-11");
+  assert.equal(selectGrant(rows, now, "org:b").accountScope, "org:b");
+  const december = new Date("2026-12-01T00:00:00.000Z");
+  assert.throws(() => selectGrant([rows[0]], december), /GRANT_EXPIRED/);
+  assert.equal(selectGrant([rows[0], ledgerRow("openai-2026-12", "2027-01-01T00:00:00.000Z")], december).accountScope, "openai-2026-12");
+});
+
+test("credit-new is confirm-gated and only runs the monthly grant tool with the approval variable", async () => {
   const { readFile } = await import("node:fs/promises");
   const workflow = await readFile(new URL("../.github/workflows/factory-ops.yml", import.meta.url), "utf8");
   assert.match(workflow, /inputs.action == 'credit-new'\) && inputs.confirm != 'APLICAR'/);
   const step = workflow.split(/^      - /m).find(step => step.startsWith("name: Create the new shared credit ledger"))!;
   assert.match(step, /if: inputs.action == 'credit-new' && inputs.confirm == 'APLICAR'/);
-  assert.match(step, /shared-credit-grant.ts new --scope=openai-2026-11-19 --id=grant-2026-11-19-200/);
-  assert.match(step, /--usd=200 --expires=2026-12-19T23:59:59Z --evidence=owner-approved-2026-11-19/);
-  assert.match(step, /--apply > "\$out"/);
-  assert.doesNotMatch(step, /OPENAI_API_KEY|GITHUB_TOKEN|cat "\$out"/);
-  // Run the step's own filter on a sample of the tool's real output.
-  const filter = /node -e '([\s\S]*?)' "\$out"/.exec(step)![1];
-  const dir = mkdtempSync(join(tmpdir(), "credit-new-"));
-  const out = join(dir, "out");
-  const { writeFileSync } = await import("node:fs");
-  writeFileSync(out, `${JSON.stringify({ applied: true, status: { grantId: "grant-2026-11-19-200", availableMicroUsd: 200_000_000, uncertain: false } })}\nCONFIG_JSON={"grant":{"verificationEvidenceId":"leak-marker"}}\n`);
-  const result = spawnSync(process.execPath, ["-e", filter, out], { encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stdout, /CONFIG_JSON|leak-marker/);
-  assert.equal(JSON.parse(result.stdout.trim()).status.availableMicroUsd, 200_000_000);
+  assert.match(step, /OPENAI_MONTHLY_BUDGET_USD: \$\{\{ vars.OPENAI_MONTHLY_BUDGET_USD \}\}/);
+  assert.match(step, /run: node --import tsx script\/openai-monthly-grant.ts --apply/);
+  assert.doesNotMatch(step, /OPENAI_API_KEY|GITHUB_TOKEN|--usd|inputs.api_/);
+  const worker = await readFile(new URL("../.github/workflows/office-worker-cloud.yml", import.meta.url), "utf8");
+  const renew = worker.split(/^      - /m).filter(step => step.startsWith("name: Renew the monthly OpenAI grant"));
+  assert.equal(renew.length, 2);
+  for (const step of renew) {
+    assert.match(step, /if: vars.OPENAI_MONTHLY_BUDGET_USD != '' && vars.OFFICE_SHARED_CREDIT_SCOPE == ''/);
+    assert.match(step, /continue-on-error: true/);
+    assert.doesNotMatch(step, /OPENAI_API_KEY|\|\| '150'/);
+  }
 });

@@ -5,6 +5,7 @@ import { createAnthropicFactoryTextProvider, type AnthropicFactoryModelConfig } 
 import { isOpenAiRejectionCauseExhausted } from "./ai-provider-credit-cooldown";
 import { createHash } from "node:crypto";
 import { currentFactoryApiParent } from "./factory-api-context";
+import { ANTHROPIC_API_KEY_PREFIX } from "./software-factory-api-budget";
 
 type Ledger = ReturnType<typeof createSharedOpenAiCreditLedger>;
 type GenerateInput = Parameters<ReturnType<typeof createOpenAiFactoryTextProvider>>[0];
@@ -22,7 +23,7 @@ type ApiAuthorityStore = { reserveApi(owner: string, input: { key: string; consu
   settleApi(owner: string, key: string, input: { actualMicroUsd: number; evidenceSha256: string }): Promise<unknown>; unknownApi(owner: string, key: string): Promise<unknown> };
 export type FactoryAnthropicApiAuthority = { store: ApiAuthorityStore; owner: () => string };
 const authorityHash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export const factoryAnthropicAuthorityKey = (callKey: string) => "api:" + authorityHash(["factory-anthropic", callKey]);
+export const factoryAnthropicAuthorityKey = (callKey: string) => ANTHROPIC_API_KEY_PREFIX + authorityHash(["factory-anthropic", callKey]);
 /** Every ledger that may already hold this key: each route's own ledger plus
  * read-only history ledgers (e.g. the OpenAI ledger in a Claude-only run). */
 const keyLedgers = (routes: readonly FactoryModelRoute[]) => {

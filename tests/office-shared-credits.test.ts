@@ -1,4 +1,5 @@
 import {fixtureFactoryInvocation} from "./fixtures/factory-api-budget";
+import { FactoryApiBudgetError } from "../server/factory-api-invocation";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCreditLimitedOfficeRun } from "../server/office-shared-credits";
@@ -13,7 +14,7 @@ const approvedPrice = { model, inputNanoUsdPerToken: 400, outputNanoUsdPerToken:
 const catalog = (price: unknown = approvedPrice) => JSON.stringify({ version: 1, prices: [{ provider: "openai", ...price as any }] });
 const response = () => ({ id: "resp_fixture", model, status: "completed", usage: { input_tokens_details:{cached_tokens:0,cache_write_tokens:0}, input_tokens: 100, output_tokens: 10, total_tokens: 110 },
   output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Verified fixture" }] }] });
-async function fixture(fixedCents=0, pricingConfig: string | null = catalog()) {
+async function fixture(fixedCents=0, pricingConfig: string | null = catalog(), refuse = false) {
   let time = new Date(initialTime), credit: SharedCreditState = { version: 1, grant: null, lastObservedAt: null, reservations: [] };
   let tokens: OfficeTokenBudgetState = { reservations: [] }, calls = 0, fail = false, expireBeforeRequest = false, loseSettlementAck = false;
   let body: any = response(), rawResponse: Response | undefined, sentBody = "";
@@ -31,6 +32,7 @@ async function fixture(fixedCents=0, pricingConfig: string | null = catalog()) {
   let primaryPromptBytes: number | undefined;
   const monetary = Object.assign(async <T>(input: Parameters<typeof primary<T>>[0]) => {
     primaryPromptBytes = input.promptBytes;
+    if (refuse) throw new FactoryApiBudgetError("FACTORY_API_BUDGET_EXHAUSTED"); // provider ceiling, before dispatch
     return primary<T>(input);
   }, {preflight:primary.preflight});
   const run = createCreditLimitedOfficeRun({ factoryInvocation:monetary, ledger, now: () => time,
@@ -120,7 +122,7 @@ test("active provider execution with partial usage must retain money and token h
   }
 });
 
-test("Factory zero balance holds before shared/token reservations and provider dispatch",async()=>{const f=await fixture(10000);await assert.rejects(f.run("Review synthetic work","zero-factory"),/OFFICE_CREDIT_EXECUTION_UNCONFIRMED/);assert.equal(f.calls(),0);assert.equal(f.credit().reservations.length,0);assert.equal(f.tokens().reservations.length,0);});
+test("Factory zero balance holds before shared/token reservations and provider dispatch",async()=>{const f=await fixture(25000);await assert.rejects(f.run("Review synthetic work","zero-factory"),/OFFICE_CREDIT_EXECUTION_UNCONFIRMED/);assert.equal(f.calls(),0);assert.equal(f.credit().reservations.length,0);assert.equal(f.tokens().reservations.length,0);});
 
 
 test("Office secondary reserve uses the worst approved cache rate and keeps public usage unchanged", async () => {
@@ -211,4 +213,12 @@ test("OpenAI 429 insufficient_quota settles money at $0 and releases the token h
   assert.equal(f.tokens().reservations[0].status, "released");
   // Replay of the same assignment never calls the provider again.
   await assert.rejects(f.run("Review synthetic work", "assignment:quota")); assert.equal(f.calls(), 1);
+});
+
+test("a monthly-ceiling refusal before dispatch drops both holds and never blocks the shared ledger", async () => {
+  const f = await fixture(0, catalog(), true);
+  await assert.rejects(f.run("Review synthetic work", "assignment:ceiling"), /^Error: OFFICE_CREDIT_NOT_DISPATCHED$/);
+  assert.equal(f.calls(), 0); assert.equal(f.credit().reservations.length, 0);
+  assert.equal((await f.ledger.status()).uncertain, false);
+  assert.ok(f.tokens().reservations.every(r => r.status !== "reserved"));
 });

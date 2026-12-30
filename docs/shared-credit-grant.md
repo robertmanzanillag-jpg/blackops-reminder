@@ -1,5 +1,22 @@
 # Shared OpenAI credit grant (Office + factory)
 
+## Monthly OpenAI grant (standing approval)
+
+`script/openai-monthly-grant.ts` creates the ledger of the current UTC month: scope `openai-YYYY-MM`,
+valid until the first instant of the next month, evidence `owner-approved-2026-12-29`. The repository
+variable `OPENAI_MONTHLY_BUDGET_USD` is the approval switch: `150` renews each month; missing, invalid or
+above 150 means no grant. Deleting it stops the next renewal but does not cancel the current month.
+It runs from `factory-ops` `credit-new` (confirm=APLICAR) and before each office and factory run.
+
+- OpenAI spending already recorded this calendar month on any other shared ledger (open holds in full)
+  is deducted, so December 2026 cannot exceed 150 with the old and new scopes together.
+- Another grant that is still valid refuses the creation (`CREDIT_GRANT_OVERLAP`).
+- A repeat or a concurrent run is a no-op. A grant is never edited, refilled or, if its row is lost,
+  recreated (`CREDIT_MONTHLY_LEDGER_MISSING`).
+- Every grant is recorded in the append-only council row `shared-openai-credit-monthly-grants-v1`.
+
+## Ledger
+
 One durable ledger funds both consumers (`office`, `factory`). It holds a single
 verified grant with an expiry: there is no monthly reset, refill or top-up. A new
 billing period (for example the ChatGPT Pro API credit renewal) gets a **new
@@ -28,10 +45,9 @@ Run it with `DATABASE_URL` set to the production database (for example
 `DATABASE_URL="$PROD_DB_URL" node --import tsx ...`). The line starting with
 `CONFIG_JSON=` is the value for the GitHub secret `OPENAI_SHARED_CREDIT_CONFIG_JSON`
 used by both `office-worker-cloud.yml` and `software-factory-cloud.yml` as a fallback: the workflows first
-derive that JSON read-only from the ledger of `OFFICE_SHARED_CREDIT_SCOPE` (variable; default
-`openai-2026-11-19`; pricing from the `OFFICE_SHARED_CREDIT_*` variables, defaults gpt-6.1-sol $2/$10 valid
-until 2026-12-31) with `script/shared-credit-config-from-db.ts`. The 2026-11-19 grant is created by the
-`factory-ops` action `credit-new` (confirm=APLICAR). It contains
+derive that JSON read-only with `script/shared-credit-config-from-db.ts` from the ledger of the variable
+`OFFICE_SHARED_CREDIT_SCOPE` when it is set, otherwise from the current UTC month's ledger (`openai-YYYY-MM`).
+It contains
 no credentials, but treat it as private configuration.
 
 `--usd` must be the balance verified in the OpenAI billing page **after** all

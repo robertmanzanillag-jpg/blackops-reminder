@@ -1,3 +1,4 @@
+import { API_MONTHLY_LIMIT_CENTS } from "../shared/api-monthly-budget";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { execFile } from "node:child_process";
@@ -129,7 +130,7 @@ export async function enqueueFailedBuildRecovery(options: { pool: CouncilPool; o
             if (!prior || prior.input_hash!==hash(jobInput(failed)) || (prior.proof as any)?.rebase?.targetBaseSha!==state.finding.baseSha) fail();
         }
         const input = recoveryInput(failed, state, request.reservedCents, receipt,rebase), month = options.now().toISOString().slice(0, 7);
-        const admitted = await c.query("UPDATE software_factory_budget SET reserved_cents=reserved_cents+$3 WHERE owner_key=$1 AND month=$2 AND reserved_cents=0 AND fixed_cents+spent_cents+reserved_cents+$3<=10000 RETURNING *", [key, month, request.reservedCents]);
+        const admitted = await c.query(`UPDATE software_factory_budget SET reserved_cents=reserved_cents+$3 WHERE owner_key=$1 AND month=$2 AND reserved_cents=0 AND fixed_cents+spent_cents+reserved_cents+$3<=${API_MONTHLY_LIMIT_CENTS} RETURNING *`, [key, month, request.reservedCents]);
         if (!admitted.rows.length) fail();
         const inserted = await c.query("INSERT INTO software_factory_jobs(id,owner_key,month,input,request_hash,job_key,status) VALUES($1,$2,$3,$4::jsonb,$5,$6,'pending') RETURNING *", [randomUUID(), key, month, JSON.stringify(input), createHash('sha256').update(JSON.stringify(input)).digest('hex'), input.key]);
         if (!inserted.rows[0]) fail();

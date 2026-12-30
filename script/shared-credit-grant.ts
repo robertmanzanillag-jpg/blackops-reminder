@@ -19,6 +19,8 @@ import { createSharedOpenAiCreditLedger, type SharedCreditState, type VerifiedCr
 
 export const identifier = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MICRO = 1_000_000;
+/** Scope of the monthly OpenAI grant for a UTC calendar month (script/openai-monthly-grant.ts). */
+export const monthlyCreditScope = (at: Date) => `openai-${at.toISOString().slice(0, 7)}`;
 
 export function parseArgs(argv: string[]) {
   const [command, ...rest] = argv;

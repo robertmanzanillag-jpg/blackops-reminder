@@ -41,9 +41,9 @@ export async function createTrustedFactoryWorkerOptions(options: FactoryRuntimeO
   const reservations = { ...options.reservations };
   for (const kind of factoryCodeJobKinds) {
     if (typeof stages[kind] !== "function") throw new Error(`FACTORY_STAGE_REQUIRED:${kind}`);
-    if (!Number.isSafeInteger(reservations[kind]) || reservations[kind] < 1 || reservations[kind] > FACTORY_POLICY.monthlyLimitCents) throw new Error(`FACTORY_RESERVATION_INVALID:${kind}`);
+    if (!Number.isSafeInteger(reservations[kind]) || reservations[kind] < 1 || reservations[kind] > FACTORY_POLICY.maxJobCents) throw new Error(`FACTORY_RESERVATION_INVALID:${kind}`);
   }
-  if (reservations.deploy + reservations.verify + reservations.rollback > FACTORY_POLICY.monthlyLimitCents) throw new Error("FACTORY_RECOVERY_RESERVATION_INVALID");
+  if (reservations.deploy + reservations.verify + reservations.rollback > FACTORY_POLICY.maxJobCents) throw new Error("FACTORY_RECOVERY_RESERVATION_INVALID");
   if (options.promoteLearning !== undefined && typeof options.promoteLearning !== "function") throw new Error("FACTORY_LEARNING_ADAPTER_INVALID");
   Object.freeze(reservations);
   const store: NonNullable<FactoryRuntimeOptions["store"]> = options.store ?? softwareFactoryStore;
@@ -89,7 +89,7 @@ export async function createTrustedFactoryProposalWorkerOptions(options:FactoryP
   const owner=options.owner,key=createHash("sha256").update(owner).digest("hex");
   const scope=(actual:string)=>{if(actual!==key)throw Error("FACTORY_RUNTIME_OWNER_MISMATCH");};
   const kinds=["discover","build","simulate","review"] as const;
-  for(const kind of kinds){if(typeof options.stages[kind]!=="function")throw Error(`FACTORY_STAGE_REQUIRED:${kind}`);if(!Number.isSafeInteger(options.reservations[kind]) || options.reservations[kind]<1 || options.reservations[kind]>FACTORY_POLICY.monthlyLimitCents)throw Error(`FACTORY_RESERVATION_INVALID:${kind}`);}
+  for(const kind of kinds){if(typeof options.stages[kind]!=="function")throw Error(`FACTORY_STAGE_REQUIRED:${kind}`);if(!Number.isSafeInteger(options.reservations[kind]) || options.reservations[kind]<1 || options.reservations[kind]>FACTORY_POLICY.maxJobCents)throw Error(`FACTORY_RESERVATION_INVALID:${kind}`);}
   const store=options.store || softwareFactoryStore,status=await store.status(owner);
   if(!status.configured)throw Error("FACTORY_FIXED_COST_RESERVATION_REQUIRED");
   if(status.limitCents!==FACTORY_POLICY.monthlyLimitCents || ![status.fixedCents,status.spentCents,status.reservedCents].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("FACTORY_BUDGET_UNVERIFIED");
@@ -124,5 +124,5 @@ export function validateFactoryWorkerOptions(config: unknown): asserts config is
   }
   if (!proposalOnly && typeof value.releaseContext !== "function") throw new Error("FACTORY_TRUSTED_RELEASE_EVIDENCE_UNAVAILABLE");
   const reserve = value.discoveryReservationCents;
-  if (typeof reserve !== "number" || !Number.isSafeInteger(reserve) || reserve < 1 || reserve > FACTORY_POLICY.monthlyLimitCents) throw new Error("FACTORY_DISCOVERY_COST_REQUIRED");
+  if (typeof reserve !== "number" || !Number.isSafeInteger(reserve) || reserve < 1 || reserve > FACTORY_POLICY.maxJobCents) throw new Error("FACTORY_DISCOVERY_COST_REQUIRED");
 }

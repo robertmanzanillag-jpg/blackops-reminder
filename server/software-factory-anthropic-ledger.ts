@@ -1,6 +1,7 @@
 import { createSharedOpenAiCreditLedger, type CreditTransaction, type SharedCreditState, type VerifiedCreditGrant } from "./shared-openai-credit-ledger";
 import type { createCouncilStore } from "./agent-council-store";
 import { resolveAiModel } from "../shared/ai-model-policy";
+import { ANTHROPIC_MONTHLY_CAP_USD } from "../shared/api-monthly-budget";
 import { ANTHROPIC_FACTORY_MODEL, ANTHROPIC_FACTORY_PRICES, ANTHROPIC_FACTORY_PRICING_VALID_UNTIL } from "./software-factory-anthropic";
 
 type DurableStore = Pick<ReturnType<typeof createCouncilStore>, "transact" | "read">;
@@ -16,7 +17,7 @@ export function factoryAnthropicFallbackEnabled(env: NodeJS.ProcessEnv) {
 export function factoryAnthropicMonthlyBudgetMicroUsd(env: NodeJS.ProcessEnv) {
   const raw = env.FACTORY_ANTHROPIC_MONTHLY_BUDGET_USD?.trim();
   const usd = raw ? Number(raw) : ANTHROPIC_FACTORY_DEFAULT_MONTHLY_BUDGET_USD;
-  if (!Number.isFinite(usd) || usd < 0 || usd > 10000) throw Error("FACTORY_ANTHROPIC_BUDGET_INVALID");
+  if (!Number.isFinite(usd) || usd < 0 || usd > ANTHROPIC_MONTHLY_CAP_USD) throw Error("FACTORY_ANTHROPIC_BUDGET_INVALID");
   return Math.floor(usd * 1000000);
 }
 const monthWindow = (now: Date) => {
@@ -142,7 +143,7 @@ export function officeAnthropicFallbackEnabled(env: NodeJS.ProcessEnv) {
 export function officeAnthropicMonthlyBudgetMicroUsd(env: NodeJS.ProcessEnv) {
   const raw = env.OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD?.trim();
   const usd = raw ? Number(raw) : 0;
-  if (!Number.isFinite(usd) || usd < 0 || usd > 10000) throw Error("OFFICE_ANTHROPIC_BUDGET_INVALID");
+  if (!Number.isFinite(usd) || usd < 0 || usd > ANTHROPIC_MONTHLY_CAP_USD) throw Error("OFFICE_ANTHROPIC_BUDGET_INVALID");
   return Math.floor(usd * 1000000);
 }
 /** model: the policy's Claude model for this office job (shared/ai-model-policy.ts); it must

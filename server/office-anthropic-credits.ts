@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { createSharedOpenAiCreditLedger } from "./shared-openai-credit-ledger";
 import { isProviderCreditExhausted } from "./ai-provider-credit-cooldown";
+import { ANTHROPIC_API_KEY_PREFIX } from "./software-factory-api-budget";
 
 /** Office Claude API run (used only when OpenAI is out of credit). Own
  * persistent ledger ("office-anthropic"), reserved for the worst case before
@@ -51,7 +52,7 @@ export function createCreditLimitedOfficeClaudeRun(options: { ledger: Ledger; pr
     const maximumMicroUsd = Math.max(1, Math.ceil((maxInput * reserveRate.inputNanoUsdPerToken + maxOutputTokens * reserveRate.outputNanoUsdPerToken) / 1000));
     const key = `office-claude:${createHash("sha256").update(executionId).digest("hex")}`;
     const requestSha256 = createHash("sha256").update(JSON.stringify([pricing, body])).digest("hex");
-    const apiKey = "api:" + createHash("sha256").update(JSON.stringify(["office-anthropic", key])).digest("hex");
+    const apiKey = ANTHROPIC_API_KEY_PREFIX + createHash("sha256").update(JSON.stringify(["office-anthropic", key])).digest("hex");
     // Monthly API authority first: refused (cap reached / unknown hold) = no call.
     if (authority) {
       let held = false;
