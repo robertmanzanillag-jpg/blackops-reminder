@@ -5,6 +5,8 @@
 // live connection and every tracker, so nothing is signed in, submitted, reserved, paid or counted as a visit.
 // The log is public: it prints fixed codes and counts only.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import http from "node:http";
+import net, { type Socket } from "node:net";
 import path from "node:path";
 import { chromium, devices, type Browser, type BrowserContext, type Page } from "playwright";
 import { addKongScreensRun, judgeKongScreen, kongScreensNamespace, kongScreensRunSchema, kongScreensStateSchema, kongScreenState, parseKongScreensState, KONG_SCREEN_IDS, KONG_SCREENS_DEVICES,
@@ -51,21 +53,55 @@ export function screensOrigin(value = KONG_ORIGIN): string {
 
 type Look = { codes: KongScreenCode[]; contentMs: number | null; overflowPx: number; pageErrors: number; failedRequests: number; blockedSends: number; shot: Buffer | null };
 
-/** Engine switches: SharedWorker traffic is invisible to every filter below, so the browser runs without it. */
-export const KONG_SCREENS_BROWSER_ARGS = ["--disable-blink-features=SharedWorker"];
+/** Engine switches: the filters below cannot see what these send, so the browser runs without them. */
+export const KONG_SCREENS_BROWSER_ARGS = ["--disable-blink-features=SharedWorker,WebSocketStream,FetchLaterAPI", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"];
 const WORKER_MARK = "kong-screens-worker";
 const WORKER_OFFLINE = "for (const name of ['WebSocket','WebSocketStream','WebTransport','EventSource','Worker']) { try { Object.defineProperty(self, name, { value: undefined }); } catch {} };";
-type Guard = { page: Page | null; mapbox: boolean; blocked: number; leftKong: boolean };
+type Guard = { page: Page | null; mapbox: boolean; blocked: number; leftKong: boolean; away: Set<string>; line: PhoneLine };
+
+/** The phone's only way out. Cutting it drops every open connection, so whatever a page tries while it closes has nowhere to go. */
+type PhoneLine = { url: string; open(): void; cut(): void; close(): Promise<void> };
+async function phoneLine(upstream?: string): Promise<PhoneLine> {
+  let live = false; const sockets = new Set<Socket>(), next = upstream ? new URL(upstream) : null;
+  const keep = (socket: Socket) => { sockets.add(socket); socket.on("error", () => socket.destroy()); socket.once("close", () => sockets.delete(socket)); return socket; };
+  const server = http.createServer((request, response) => {
+    // Plain http is only ever a test copy on this machine.
+    if (!live || !URL.canParse(request.url!)) { request.destroy(); return; }
+    const out = http.request(request.url!, { method: request.method, headers: request.headers, agent: false }, answer => { response.writeHead(answer.statusCode!, answer.headers); answer.pipe(response); });
+    out.on("socket", keep); out.on("error", () => response.destroy()); request.pipe(out);
+  });
+  server.on("connection", keep);
+  server.on("connect", (request, client: Socket, head) => {
+    if (!live) { client.destroy(); return; }
+    const [, host, port] = /^\[?([^\]]+?)\]?:(\d+)$/.exec(request.url || "") ?? []; if (!host) { client.destroy(); return; }
+    const out = keep(net.connect(next ? Number(next.port || 80) : Number(port), next ? next.hostname : host));
+    out.once("close", () => client.destroy()); client.once("close", () => out.destroy());
+    out.once("connect", () => {
+      if (next) out.write(`CONNECT ${request.url} HTTP/1.1\r\nHost: ${request.url}\r\n${next.username ? `Proxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(next.username)}:${decodeURIComponent(next.password)}`).toString("base64")}\r\n` : ""}\r\n`);
+      else client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      out.write(head); out.pipe(client); client.pipe(out);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const cut = () => { live = false; for (const socket of sockets) socket.destroy(); };
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, open: () => { live = true; }, cut, close: () => { cut(); return new Promise(resolve => server.close(() => resolve())); } };
+}
 
 /** One filter for everything the phone does: the page, its frames and workers, and any tab that it tries to open. */
-async function guardContext(context: BrowserContext, origin: string): Promise<Guard> {
-  const guard: Guard = { page: null, mapbox: false, blocked: 0, leftKong: false };
+async function guardContext(context: BrowserContext, origin: string, line: PhoneLine): Promise<Guard> {
+  const guard: Guard = { page: null, mapbox: false, blocked: 0, leftKong: false, away: new Set(), line };
   await context.exposeBinding("__kongScreensBlocked", () => { guard.blocked++; });
   // As text: a compiled function would carry a helper that does not exist inside the page.
   // Workers lose live connections too: the filter for those works only in pages.
   await context.addInitScript(`(() => {
-    const count = () => { try { void window.__kongScreensBlocked(); } catch {} };
+    // A tab that has just been opened cannot report yet, so it counts through the page that opened it.
+    const count = () => { for (const from of [window.opener, window]) try { void from.__kongScreensBlocked(); return; } catch {} };
     Object.defineProperty(window, "SharedWorker", { configurable: false, get() { count(); return undefined; } });
+    for (const name of ["WebSocketStream", "fetchLater"]) Object.defineProperty(window, name, { configurable: false, get() { count(); return undefined; } });
+    // "Accepted", so that the page does not try again by another way.
+    Object.defineProperty(Navigator.prototype, "sendBeacon", { configurable: false, writable: false, value() { count(); return true; } });
+    // An empty new tab can be used by its opener before any filter is inside it: none is ever handed over.
+    Object.defineProperty(window, "open", { configurable: false, writable: false, value() { count(); return null; } });
     const RealWorker = window.Worker, off = ${JSON.stringify(WORKER_OFFLINE)};
     if (RealWorker) window.Worker = new Proxy(RealWorker, { construct(target, [url, options]) {
       const full = new URL(url, document.baseURI);
@@ -83,7 +119,7 @@ async function guardContext(context: BrowserContext, origin: string): Promise<Gu
     if (!owner || owner !== guard.page) { guard.blocked++; return block(); }
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) { guard.blocked++; return block(); }
     // Never leave KONG: a ticket or ride link must not open another company's page.
-    if (request.isNavigationRequest() && main && url.origin !== origin) { guard.leftKong = true; return block(); }
+    if (request.isNavigationRequest() && main && url.origin !== origin) { guard.leftKong = true; guard.away.add(url.href); return block(); }
     if (TRACKERS.test(url.hostname) || (!guard.mapbox && /(^|\.)mapbox\.com$/.test(url.hostname))) return block();
     if (url.searchParams.has(WORKER_MARK)) {
       url.searchParams.delete(WORKER_MARK);
@@ -100,14 +136,15 @@ async function guardContext(context: BrowserContext, origin: string): Promise<Gu
 async function stayOnKong(page: Page, origin: string, guard: Guard) {
   const session = await page.context().newCDPSession(page), { frameTree } = await session.send("Page.getFrameTree");
   session.on("Fetch.requestPaused", ({ requestId, frameId, request }) => {
-    const away = frameId === frameTree.frame.id && new URL(request.url).origin !== origin; if (away) guard.leftKong = true;
+    const away = frameId === frameTree.frame.id && new URL(request.url).origin !== origin; if (away) { guard.leftKong = true; guard.away.add(request.url); }
     void (away ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }) : session.send("Fetch.continueRequest", { requestId })).catch(() => undefined);
   });
   await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
 }
 
 async function look(context: BrowserContext, guard: Guard, origin: string, target: Target, tickets: boolean, options: ScreensOptions): Promise<Look> {
-  Object.assign(guard, { page: null, mapbox: Boolean(target.mapbox), blocked: 0, leftKong: false });
+  Object.assign(guard, { page: null, mapbox: Boolean(target.mapbox), blocked: 0, leftKong: false, away: new Set() });
+  guard.line.open();
   const page = await context.newPage(), width = page.viewportSize()!.width; guard.page = page;
   await stayOnKong(page, origin, guard);
   let pageErrors = 0, failedRequests = 0, notFoundRequests = 0, crashed = false, contentMs: number | null = null, shot: Buffer | null = null, extra: KongScreenCode[] = [];
@@ -159,8 +196,17 @@ async function look(context: BrowserContext, guard: Guard, origin: string, targe
     const codes = [...judgeKongScreen({ status: response?.status() ?? null, crashed, path: ended, text, ready, spinner, missingButtons: measured.missing, contentMs, overflowPx: measured.overflowPx,
       pageErrors, failedRequests, notFoundRequests, paths: target.ends ?? [target.path], leftKong: guard.leftKong || (Boolean(response) && !own(page.url())), elsewhere: target.elsewhere }), ...extra];
     if (kongScreenState(codes) === "failed" && !crashed) shot = await page.screenshot({ timeout: 8_000 }).catch(() => null);
-    return { codes, contentMs, overflowPx: Math.min(100_000, measured.overflowPx), pageErrors: Math.min(999, pageErrors), failedRequests: Math.min(999, failedRequests + notFoundRequests), blockedSends: Math.min(999, guard.blocked), shot };
-  } finally { await page.close().catch(() => undefined); }
+    await leave(page, guard);
+    return { codes, contentMs, overflowPx: Math.min(100_000, measured.overflowPx), pageErrors: Math.min(999, pageErrors), failedRequests: Math.min(999, failedRequests + notFoundRequests), blockedSends: Math.min(999, guard.blocked + guard.away.size), shot };
+  } finally { await leave(page, guard); }
+}
+
+/** Pages like to send something when they are closed. First the line is cut, then the page is left for an empty one, and only then closed. */
+async function leave(page: Page, guard: Guard) {
+  guard.line.cut(); if (page.isClosed()) return;
+  await page.goto("about:blank", { timeout: 5_000 }).catch(() => undefined);
+  await page.close().catch(() => undefined);
+  await sleep(300); // the line stays cut until the next page starts
 }
 
 /** Price → buy button → ticket sheet, and stop. The next button asks to sign in and then creates a payment in Stripe. */
@@ -192,20 +238,21 @@ async function findExamples(context: BrowserContext, origin: string, ticketEvent
 
 export async function runKongScreens(options: ScreensOptions = {}): Promise<KongScreensRun> {
   const origin = screensOrigin(options.origin), started = Date.now(), results: KongScreenResult[] = [];
-  const proxy = process.env.HTTPS_PROXY && origin === KONG_ORIGIN ? { server: process.env.HTTPS_PROXY } : undefined;
-  const browser = options.browser ?? await chromium.launch({ proxy, args: KONG_SCREENS_BROWSER_ARGS });
+  const upstream = origin === KONG_ORIGIN ? process.env.HTTPS_PROXY : undefined;
+  const browser = options.browser ?? await chromium.launch({ args: KONG_SCREENS_BROWSER_ARGS });
   let down = 0, waitedForRestart = false, examples: Awaited<ReturnType<typeof findExamples>> | undefined;
   try {
     for (const device of options.phones ?? KONG_SCREENS_DEVICES) {
       // A clean phone with no account, no saved permissions and no location.
-      const context = await browser.newContext({ ...PHONES[device], serviceWorkers: "block", acceptDownloads: false, permissions: [], locale: "en-US", timezoneId: "America/New_York" });
-      const guard = await guardContext(context, origin);
+      const line = await phoneLine(upstream);
+      const context = await browser.newContext({ proxy: { server: line.url, bypass: "<-loopback>" }, ...PHONES[device], serviceWorkers: "block", acceptDownloads: false, permissions: [], locale: "en-US", timezoneId: "America/New_York" });
+      const guard = await guardContext(context, origin, line);
       try {
         for (const screen of (options.only ?? KONG_SCREEN_IDS)) {
           const skip = (code: KongScreenCode) => results.push({ screen, device, state: "not_measured", codes: [code], contentMs: null, overflowPx: 0, pageErrors: 0, failedRequests: 0, blockedSends: 0, attempts: 0 });
           if (Date.now() - started > (options.totalMs ?? 12 * 60_000)) { skip("TIME_LIMIT"); continue; }
           if (down >= 2) { skip("SITE_DOWN"); continue; }
-          if (!examples?.event && ["event", "tickets", "venue"].includes(screen)) examples = await findExamples(context, origin, options.ticketEvent);
+          if (!examples?.event && ["event", "tickets", "venue"].includes(screen)) { line.open(); examples = await findExamples(context, origin, options.ticketEvent); line.cut(); }
           if (screen === "event" && !examples?.event) { skip("NO_EVENT_FOUND"); continue; }
           if (screen === "venue" && !examples?.venue) { skip("NO_VENUE_FOUND"); continue; }
           if (screen === "tickets" && !examples?.tickets) { skip("NO_KONG_TICKETS"); continue; }
@@ -222,7 +269,7 @@ export async function runKongScreens(options: ScreensOptions = {}): Promise<Kong
           results.push({ screen, device, state: kongScreenState(seen.codes), codes: seen.codes, contentMs: seen.contentMs, overflowPx: seen.overflowPx, pageErrors: seen.pageErrors, failedRequests: seen.failedRequests, blockedSends: seen.blockedSends, attempts });
           if (options.shots && seen.shot) { await mkdir(options.shots, { recursive: true }); await writeFile(path.join(options.shots, `${screen}-${device}.png`), seen.shot); }
         }
-      } finally { await context.close().catch(() => undefined); }
+      } finally { line.cut(); await context.close().catch(() => undefined); await line.close(); }
     }
   } finally { if (!options.browser) await browser.close().catch(() => undefined); }
   return kongScreensRunSchema.parse({ at: new Date(started).toISOString(), ms: Date.now() - started, results });
