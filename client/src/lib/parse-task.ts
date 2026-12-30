@@ -141,14 +141,14 @@ export function parseTaskInput(input: string): ParsedTask | null {
   // Parsear hora - soporta "a las X", "de X", "X-Y"
   let hour = 9; // default
   let minute = 0;
-  let timeMatch = lowerInput.match(/(?:a las|de)\s+(\d{1,2})(?::(\d{2}))?(?:\s*(?:pm|am))?/);
+  let timeMatch = lowerInput.match(/(?:a las|de)\s+(\d{1,2})(?::(\d{2}))?(?:\s*(pm|am)(?![\wáéíóúüñ]))?/);
   
   if (timeMatch) {
     hour = parseInt(timeMatch[1]);
     minute = timeMatch[2] ? parseInt(timeMatch[2]) : 0;
     
-    if (lowerInput.includes("pm") && hour < 12) {
-      hour += 12;
+    if ((lowerInput.includes("pm") && hour < 12) || (hour === 12 && timeMatch[3] === "am")) {
+      hour += hour === 12 ? -12 : 12;
     }
   }
 
