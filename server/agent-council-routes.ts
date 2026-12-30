@@ -143,7 +143,7 @@ export function registerAgentCouncilRoutes(app: Express, dependencies: {
       }));
       const roleWork=(state.officeExecution?.roleWork?.jobs || []).slice(-28).reverse().map(job=>({id:job.id,role:job.role,status:job.status,startedAt:job.startedAt,completedAt:job.completedAt,reason:job.reason,artifactId:job.artifactId,audit:job.audit,webAudit:job.webAudit}));
       const capabilityTraining={policies:capabilityTrainingSummary(state.officeExecution?.capabilityTraining,ownerUserId(),Object.fromEntries(Object.entries(state.company.careers).map(([id,career])=>[id,career.generation]))),runs:(state.officeExecution?.capabilityTraining?.runs || []).slice(-28).reverse().map(capabilityRunSummary)};
-      return res.json({...state.officeExecution?.internalWork || {version:1,jobs:[]},roleWork,capabilityTraining,roleAcademy:roleAcademySummary(state.officeExecution?.roleAcademy),academy:[...radioAcademy,...academy].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt)).slice(0,20)});
+      return res.json({...state.officeExecution?.internalWork || {version:1,jobs:[]},roleWork,capabilityTraining,roleAcademy:roleAcademySummary(state.officeExecution?.roleAcademy),creditHold:academyCreditHold(state.officeExecution?.creditPacer,Date.now()),graduations:graduationEvidence(state.company?.trainees || []),academy:[...radioAcademy,...academy].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt)).slice(0,20)});
     } catch {return res.status(503).json({error:"No se pudo verificar el trabajo interno."});}
   });
 
@@ -219,3 +219,5 @@ export function registerAgentCouncilRoutes(app: Express, dependencies: {
   });
 }
 import {roleAcademySummary} from "./office-role-academy";
+import {academyCreditHold} from "./credit-pacer";
+import {graduationEvidence} from "@shared/agent-company";

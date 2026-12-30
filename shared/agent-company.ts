@@ -152,6 +152,14 @@ export function recordAcademyAssessment(state: CompanyState, traineeId: string, 
   }) };
 }
 
+/** Historic trainees could "graduate" by reading modules. Their records stay as they are; only a graduate
+ * with a stored passed assessment counts as having passed an exam. */
+export function graduationEvidence(trainees: readonly Trainee[]): { withPassedAssessment: number; withoutAssessment: number } {
+  const graduated = trainees.filter(t => t.graduatedAt);
+  const passed = graduated.filter(t => Array.isArray(t.assessments) && t.assessments.some(a => validAssessment(a) && a.passed)).length;
+  return { withPassedAssessment: passed, withoutAssessment: graduated.length - passed };
+}
+
 function eligibleAcademyEvidence(trainee: Trainee, version: string, now: number): AcademyAssessment[] {
   return (Array.isArray(trainee.assessments) ? trainee.assessments : []).filter(a => validAssessment(a) && a.curriculumVersion === version &&
     Date.parse(a.completedAt) >= Date.parse(trainee.startedAt) && Date.parse(a.completedAt) <= now && now - Date.parse(a.completedAt) <= 7 * 86400000).slice(-3);
