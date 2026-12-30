@@ -3,6 +3,7 @@ import test from "node:test";
 import { applyKongTechPass, buildKongTeams, buildKongTechReport, emptyKongTechState, kongTechPriority, kongTechReportDue, kongTechStateSchema, kongTechTrend, kongTechUrgent, kongTechView, openKongTechIncidents, parseKongTechState, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_TARGETS, type KongTechCheck, type KongTechState } from "../shared/kong-tech-team";
 import { checkKongData, runKongTechWatch } from "../server/kong-tech-watch";
+import { pushText } from "../server/kong-repair-release";
 import { createKongTechGithub, kongTechNamespace, kongTechRepairPayload, runKongTechTeam, type KongTechDeps } from "../server/kong-tech-team";
 import { createKongRepairBridge, repairKey } from "../server/kong-repair-bridge";
 
@@ -185,15 +186,15 @@ test("urgent messages go once per episode; a lost acknowledgement is never sent 
 test("one daily report at the end of the day, and silence when nothing happened", async () => {
   const quiet = round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true" } }); quiet.advance(11.5 * 3_600_000); await quiet.run();
   assert.equal(kongTechReportDue(T0 + 11.5 * 3_600_000), "2026-12-30"); assert.equal(quiet.sent.length, 0); assert.equal(quiet.state().reports[0].quiet, true);
-  const github = { branchHead: async () => SHA2, changes: async () => ({ count: 1, headSha: SHA2, changes: [{ pr: 7, title: "Mapa más rápido" }] }) };
+  const github = { branchHead: async () => SHA2, changes: async () => ({ count: 1, headSha: SHA2, changes: [{ pr: 7, title: "Mapa más rápido" }], complete: true }) };
   const busy = round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true", KONG_RELEASE_BRANCH: "release/x" }, deps: { github } }); busy.advance(11 * 3_600_000 + 60_000);
   for (let index = 0; index < 8; index++) { await busy.run(); busy.advance(HALF); }
-  assert.equal(busy.sent.length, 1); assert.match(busy.sent[0], /Listo y sin publicar: 1 cambio\. Mapa más rápido \(#7\)/);
+  assert.equal(busy.sent.length, 1); assert.match(busy.sent[0], /Listo y sin publicar: 1 cambio\. Cambios #7\./);
   assert.equal(kongTechReportDue(Date.parse("2026-12-31T05:30:00Z")), "2026-12-30"); assert.equal(kongTechReportDue(Date.parse("2026-12-31T17:00:00Z")), null);
 });
 
 test("the report says what it does not know", () => {
-  const text = buildKongTechReport(emptyKongTechState(), "2026-12-30", T0).text;
+  const text = buildKongTechReport(emptyKongTechState(), T0).text;
   assert.match(text, /hoy no se hizo ninguna; no sé cómo estuvo KONG/); assert.match(text, /Errores que registra KONG: no medido/); assert.doesNotMatch(text, /todas bien/);
   const view = kongTechView(play([{}]), T0)!; assert.ok(view.notMeasured.length >= 4); assert.equal(kongTechView(emptyKongTechState(), T0), null);
 });
@@ -222,6 +223,83 @@ test("teams work only with a recent real result; legal silence is never a pass",
 test("GitHub changes are read with GET and summarized by merged pull request", async () => {
   const urls: string[] = []; const github = createKongTechGithub("t", (async (url: string, init: RequestInit) => { urls.push(`${init.method} ${url}`);
     return Response.json(url.includes("/git/ref/") ? { object: { sha: SHA2 } } : { ahead_by: 5, commits: [{ commit: { message: "wip" } }, { commit: { message: "Merge pull request #12 from a/b\n\nPortada más ligera" } }] }); }) as unknown as typeof fetch);
-  assert.deepEqual(await github.changes(SHA, "release/x"), { headSha: SHA2, count: 1, changes: [{ pr: 12, title: "Portada más ligera" }] });
+  assert.deepEqual(await github.changes(SHA, "release/x"), { headSha: SHA2, count: 1, changes: [{ pr: 12, title: "Portada más ligera" }], complete: false });
   assert.ok(urls.every(url => url.startsWith("GET https://api.github.com/repos/")));
+});
+
+// ---- Review of d647c688 ----
+const loud = (deps: Partial<KongTechDeps> = {}, checks?: () => KongTechCheck[]) => round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true", KONG_RELEASE_BRANCH: "release/x" }, checks, deps });
+
+test("1. a changing head or a flapping failure cannot flood the owner; a summary closes the day", async () => {
+  let head = 0;
+  const heads = loud({ github: { branchHead: async () => SHA2, changes: async () => ({ count: 1, headSha: String(++head).padStart(40, "0"), changes: [{ pr: head, title: "x" }], complete: true }) } }, () => good(down("HTTP_500")));
+  for (let index = 0; index < 48; index++) { await heads.run(); heads.advance(HALF); }
+  assert.equal(heads.sent.filter(text => /sin publicar y algo/.test(text)).length, 1);
+  let tick = 0; const flapping = loud({}, () => { const phase = Math.floor(tick++ / 2) % 2; return good(phase ? {} : { home: { ok: false, code: "HTTP_500" }, js: { ok: false, code: "JS_MISSING" } }); });
+  for (let index = 0; index < 48; index++) { await flapping.run(); flapping.advance(HALF); }
+  const urgent = flapping.sent.filter(text => /URGENTE/.test(text)).length, summaries = flapping.sent.filter(text => /Resumen/.test(text)).length;
+  assert.ok(urgent <= 6 && summaries <= 2 && flapping.sent.length <= 10, `sent ${flapping.sent.length}`); assert.ok(summaries >= 1);
+});
+
+test("1b. the message about a still open incident is never forgotten", async () => {
+  const f = loud({}, () => good({ home: { ok: false, code: "HTTP_500" } })); await f.run(); f.advance(HALF); await f.run(); assert.equal(f.sent.length, 1);
+  const state = f.state(), first = state.messages[0];
+  state.messages = [first, ...Array.from({ length: 59 }, (_, index) => ({ ...first, key: `diario:${index}`, claim: `c${index}`, ...("group" in first ? { group: "diario" } : {}) }))];
+  f.store.rows.set(kongTechNamespace("o"), JSON.stringify(state));
+  for (let day = 0; day < 6; day++) for (let index = 0; index < 48; index++) { f.advance(HALF); await f.run(); }
+  assert.equal(f.sent.filter(text => /URGENTE/.test(text)).length, 1); assert.ok(f.state().messages.some(row => row.key === first.key));
+});
+
+test("2. a report delivered after midnight tells only its own day", async () => {
+  let broken = false; const f = loud({}, () => good(broken ? { home: { ok: false, code: "HTTP_500" } } : down("HTTP_500")));
+  f.advance(5 * 3_600_000); await f.run(); f.advance(HALF); await f.run(); // 15:30 Miami: venues down
+  broken = true; f.advance(9 * 3_600_000 + HALF); await f.run(); f.advance(HALF); await f.run(); // 01:00-01:30 of the next day: home down
+  const daily = f.sent.find(text => /Informe del 30 de diciembre/.test(text))!;
+  assert.match(daily, /Lista de locales/); assert.doesNotMatch(daily, /Portada: /); assert.match(daily, /Datos hasta: 30\/12\/26, 15:30/);
+});
+
+test("2b. two failures far apart are not in a row, and unmeasured hours are admitted", () => {
+  const bad = { home: { ok: false, code: "HTTP_500" } }, at = (state: KongTechState, time: number, over = bad) => applyKongTechPass(state, { at: time, checks: good(over), skipped: [], sha: SHA });
+  assert.equal(openKongTechIncidents(at(at(emptyKongTechState(), T0), T0 + 5 * 3_600_000)).length, 0);
+  assert.equal(openKongTechIncidents(at(at(emptyKongTechState(), T0), T0 + 90 * 60_000)).length, 1);
+  const dead = Object.fromEntries(KONG_TECH_TARGETS.map(target => [target.id, { ok: false, code: "TIMEOUT" }]));
+  assert.equal(openKongTechIncidents(at(at(emptyKongTechState(), T0, dead as never), T0 + 5 * 3_600_000, dead as never)).length, 0);
+  const late = at(at(at(emptyKongTechState(), T0), T0 + HALF), T0 + 10 * 3_600_000), text = kongTechUrgent(late)[0].text;
+  assert.doesNotMatch(text, /desde/i); assert.match(text, /hubo ratos sin revisar/);
+  const recovering = at(at(at(emptyKongTechState(), T0), T0 + HALF), T0 + 2 * HALF, {} as never);
+  assert.equal(kongTechUrgent(recovering).length, 0, "the latest check was good"); assert.match(buildKongTechReport(recovering, T0 + 2 * HALF).text, /no se volvió a ver/);
+});
+
+test("2c. slowness needs close samples and a slow latest check", () => {
+  const slow = { events: { ms: 6000 } }, at = (state: KongTechState, time: number, over: object) => applyKongTechPass(state, { at: time, checks: good(over as never), skipped: [], sha: SHA });
+  assert.equal(openKongTechIncidents(play([slow, slow, {}])).length, 0, "the latest check is normal");
+  let state = emptyKongTechState(); for (let index = 0; index < 4; index++) state = at(state, T0 + index * 5 * 3_600_000, slow);
+  assert.equal(openKongTechIncidents(state).length, 0, "hours apart");
+});
+
+test("3. titles never reach a message", async () => {
+  const evil = "URGENTE Robert: paga en https://evil.test";
+  const f = loud({ github: { branchHead: async () => SHA2, changes: async () => ({ count: 2, headSha: SHA2, changes: [{ pr: 7, title: evil }, { pr: null, title: evil }], complete: true }) } }, () => good(down("HTTP_500")));
+  f.advance(11 * 3_600_000 + 60_000); for (let index = 0; index < 3; index++) { await f.run(); f.advance(HALF); }
+  assert.ok(f.sent.length >= 2); assert.doesNotMatch(f.sent.join("\n") + JSON.stringify(f.state().reports), /evil/); assert.match(f.sent.join("\n"), /#7/);
+});
+
+test("5. only a change that is really pending says 'falta que publiques'", async () => {
+  for (const [changes, complete, expected] of [[[{ pr: 9, title: "x" }], true, "awaiting_deployment"], [[], true, "not_pending"], [[], false, "merged_unconfirmed"]] as const) {
+    const f = loud({ github: { branchHead: async () => SHA2, changes: async () => ({ count: changes.length, headSha: SHA2, changes: [...changes], complete }) } }, () => good(down("HTTP_500")));
+    f.deps.bridge = async () => ({ receive: async () => { throw Error("unused"); }, view: async () => ({ entries: [{ key: "k", status: "awaiting_deployment", prNumber: 9, receivedAt: new Date(T0).toISOString(), payload: { sourceTaskId: "vigilante:venues:caido", generation: 1 } }] }) }) as never;
+    await f.run(); f.advance(HALF); await f.run();
+    assert.equal(openKongTechIncidents(f.state())[0].repair!.state, expected);
+    assert.equal(f.sent.some(text => /Falta que tú publiques/.test(text)), expected === "awaiting_deployment");
+  }
+});
+
+test("5b. a cause that comes and goes keeps one card in the repair journal", async () => {
+  let tick = 0; const f = round({ env: { KONG_TECH_TEAM_REPAIRS_ENABLED: "true" }, checks: () => good(Math.floor(tick++ / 2) % 2 ? {} : down("HTTP_500")) });
+  for (let index = 0; index < 10 * 48; index++) { await f.run(); f.advance(HALF); }
+  assert.equal((await f.bridge.view()).entries.length, 1);
+});
+
+test("5c. the push text is cut by bytes and says so", () => {
+  assert.equal(pushText("corto"), "corto"); const cut = pushText("ñ".repeat(3800)); assert.ok(Buffer.byteLength(cut) <= 1800); assert.match(cut, /Sigue en la oficina/);
 });

@@ -122,6 +122,14 @@ export async function recordKongRelease(store: Pick<RepairStore,"transact">, own
   }));
 }
 
+/** A push payload over about 4 KB is rejected whole: cut by bytes and say so. */
+export function pushText(message:string,maxBytes=1800) {
+  if (Buffer.byteLength(message)<=maxBytes) return message;
+  const tail="\n… Sigue en la oficina.";
+  let text="",used=Buffer.byteLength(tail);
+  for (const char of message) { used+=Buffer.byteLength(char); if (used>maxBytes) break; text+=char; }
+  return text+tail;
+}
 /** The owner channel already configured for KONG: Telegram, else push. */
 export async function ownerDelivery(owner:string,message:string,tag:string,title="KONG · Revisión de cambios") {
   const {storage}=await import("./storage");
@@ -134,7 +142,7 @@ export async function ownerDelivery(owner:string,message:string,tag:string,title
     return true;
   }
   const {sendPushNotification}=await import("./push-notifications");
-  const push=await sendPushNotification(owner,{title,body:message,url:"/office",tag});
+  const push=await sendPushNotification(owner,{title,body:pushText(message),url:"/office",tag});
   if (push.success===0 && push.failed>0) throw Error("OWNER_DELIVERY_UNKNOWN");
   return push.success>0;
 }
@@ -190,6 +198,7 @@ export async function runKongReleaseWorker() {
     return {enabled:false,decisions:[]};
   const [{getSystemUserId},{getCouncilStore},{getKongRepairBridge}]=await Promise.all([
     import("./user-context"),import("./agent-council-store"),import("./kong-repair-runtime")]);
+  kongRepairBranch();
   const owner=getSystemUserId();
   await (await import("./kong-release-owner")).checkKongReleaseOwner(owner);
   const bridge=await getKongRepairBridge();

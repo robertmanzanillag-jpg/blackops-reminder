@@ -4,7 +4,7 @@ import { verifyRepairEnvelope, verifyWorkerEnvelope, verifyRepairStatus, signVer
 import { getKongRepairBridge, readKongRepairMakerHealth, readKongRepairGithubReadiness } from "./kong-repair-runtime";
 import { getAuthenticatedCurrentUserId, getSystemUserId } from "./user-context";
 import { officeSameOrigin } from "./office-routes";
-import { kongRepairBranch } from "./kong-release-lane";
+import { kongRepairBranchOrNull } from "./kong-release-lane";
 export function registerKongRepairRoutes(app: Express, options: {
   resolve?: () => Promise<ReturnType<typeof createKongRepairBridge> | undefined>;
   owner?: (req: Request) => boolean; signingSecret?: () => string | undefined; handoffEnabled?: () => boolean; now?: () => number;
@@ -43,6 +43,9 @@ export function registerKongRepairRoutes(app: Express, options: {
     res.set("Cache-Control", "no-store");
     try {
       if (process.env.KONG_REPAIR_MAKER_ENABLED !== "true") return res.status(503).json({ code: "REPAIR_MAKER_DISABLED" });
+      // Before any lease: a claim answered with an error would leave the repair taken by nobody.
+      const baseBranch = kongRepairBranchOrNull();
+      if (!baseBranch) return res.status(503).json({ code: "KONG_RELEASE_BRANCH_REQUIRED" });
       const request = verifyWorkerEnvelope(req.rawBody, req.get("x-kong-signature"), secret(), (options.now || Date.now)());
       const allowed = (process.env.KONG_REPAIR_WORKER_IDS || "").split(",").map(id => id.trim()).filter(Boolean);
       if (!allowed.includes(request.payload.workerId)) return res.status(403).json({ code: "REPAIR_WORKER_NOT_ALLOWED" });
@@ -50,7 +53,7 @@ export function registerKongRepairRoutes(app: Express, options: {
       const entry = await bridge.worker(request);
       return res.json({ accepted: true, eventId: request.eventId, idempotencyKey: request.idempotencyKey,
         claim: entry ? { key: entry.key, fence: entry.maker?.fence, leaseExpiresAt: entry.maker?.expiresAt,
-          repository: entry.payload.repository, baseBranch: kongRepairBranch(), issueUrl: entry.issueUrl,
+          repository: entry.payload.repository, baseBranch: entry.baseBranch ?? baseBranch, issueUrl: entry.issueUrl,
           sourceTaskId: entry.payload.sourceTaskId, errorId: entry.payload.errorId, summary: entry.payload.summary, status: entry.status } : null });
     } catch { return res.status(409).json({ code: "REPAIR_WORKER_UNCONFIRMED" }); }
   });

@@ -5,7 +5,10 @@ import { z } from "zod";
 
 export const KONG_TECH_INTERVAL_MS = 30 * 60_000;
 export const KONG_TECH_STALE_MS = 2 * 60 * 60_000;
-export const KONG_TECH_BOUNDS = { samples: 96, days: 30, versions: 20, evidence: 6, episodes: 10, messages: 60, reports: 14, repairsPerDay: 2, ready: 10 } as const;
+export const KONG_TECH_BOUNDS = { samples: 96, days: 30, versions: 20, evidence: 6, episodes: 10, messages: 120, reports: 14, repairsPerDay: 2, repairsTotal: 100, ready: 10, urgentPerDay: 3 } as const;
+/** Two checks further apart than this are not "in a row": what happened in between was not measured. */
+export const KONG_TECH_MAX_GAP_MS = 90 * 60_000;
+export const KONG_TECH_COOLDOWN_MS = 6 * 60 * 60_000;
 const P95_WINDOW = 20;
 
 export type KongTechKind = "caido" | "contenido" | "lento" | "pesado";
@@ -47,7 +50,7 @@ const episode = z.object({ openedAt: iso, closedAt: iso, shaBefore: z.string().n
 const evidence = z.object({ at: iso, code: code.nullable(), ms: z.number(), bytes: z.number() }).strict();
 const repair = z.object({ state: z.string().max(60), key: z.string().max(100).nullable(), sentAt: iso.nullable(), prNumber: z.number().nullable() }).strict();
 const incident = z.object({ cause: z.string().max(80), target: z.string(), kind: z.enum(["caido", "contenido", "lento", "pesado"]), severity: z.enum(["critica", "alta", "media"]),
-  open: z.boolean(), openedAt: iso, lastSeenAt: iso, shaBefore: z.string().nullable(), occurrences: z.number().int().positive(),
+  open: z.boolean(), openedAt: iso, lastSeenAt: iso, unmeasuredGap: z.boolean(), shaBefore: z.string().nullable(), occurrences: z.number().int().positive(),
   evidence: z.array(evidence).max(KONG_TECH_BOUNDS.evidence), repair: repair.nullable(), episodes: z.array(episode).max(KONG_TECH_BOUNDS.episodes) }).strict();
 export type KongTechIncident = z.infer<typeof incident>;
 const readySchema = z.object({ checkedAt: iso, measured: z.boolean(), reason: z.string().max(200).nullable(), headSha: z.string().nullable(), count: z.number(), changes: z.array(change).max(KONG_TECH_BOUNDS.ready),
@@ -70,7 +73,7 @@ const orgSchema = z.object({ checkedAt: iso, kongRead: z.boolean(), briefAt: iso
   areas: z.record(z.object({ resultAt: iso.nullable(), attention: z.array(z.string().max(200)).max(5) }).strict()), repairAt: iso.nullable(), reviewAt: iso.nullable(),
   academy: z.object({ examAt: iso.nullable(), withExam: z.number(), withoutExam: z.array(z.string().max(80)).max(50) }).strict().nullable() }).strict();
 export type KongTechOrg = z.infer<typeof orgSchema>;
-const message = z.object({ key: z.string().max(200), kind: z.enum(["diario", "urgente"]), state: z.enum(["sending", "sent", "unavailable", "unknown"]), claim: z.string(), at: iso }).strict();
+const message = z.object({ key: z.string().max(200), group: z.string().max(120), kind: z.enum(["diario", "urgente", "resumen"]), state: z.enum(["sending", "sent", "unavailable", "unknown"]), claim: z.string(), at: iso }).strict();
 const reportSchema = z.object({ day: z.string(), text: z.string().max(3800), quiet: z.boolean(), builtAt: iso }).strict();
 const daySchema = z.object({ day: z.string(), targets: z.record(z.object({ checks: z.number(), fails: z.number(), p50: z.number().nullable(), p95: z.number().nullable() }).strict()) }).strict();
 export const kongTechStateSchema = z.object({ version: z.literal(1), lastCheckAt: iso.nullable(), lastPassAt: iso.nullable(), lastSkipped: z.array(z.string()).max(20), sha: z.string().nullable(),
@@ -99,7 +102,8 @@ const localHour = (at: number, timeZone: string) => Number(new Intl.DateTimeForm
 export function applyKongTechPass(previous: KongTechState, pass: KongTechPass, timeZone = KONG_TECH_TIME_ZONE): KongTechState {
   const state = structuredClone(previous), at = new Date(pass.at).toISOString();
   state.lastPassAt = at; state.lastSkipped = pass.skipped.slice(0, 20);
-  const shaBefore = state.sha;
+  const shaBefore = state.sha, broken = !!previous.lastPassAt && pass.at - Date.parse(previous.lastPassAt) > KONG_TECH_MAX_GAP_MS;
+  if (broken) { state.siteFails = 0; state.siteOks = 0; for (const item of state.incidents) if (item.open) item.unmeasuredGap = true; }
   if (pass.sha && pass.sha !== state.sha) {
     if (state.sha) state.versions = [...state.versions, { sha: pass.sha, previous: state.sha, seenAt: at, changes: null }].slice(-KONG_TECH_BOUNDS.versions);
     state.sha = pass.sha;
@@ -107,9 +111,9 @@ export function applyKongTechPass(previous: KongTechState, pass: KongTechPass, t
   const open = (target: string, kind: KongTechKind, severity: KongTechSeverity, rows: z.infer<typeof evidence>[]) => {
     const cause = `${target}:${kind}`, prior = state.incidents.find(row => row.cause === cause);
     if (prior) {
-      if (!prior.open) Object.assign(prior, { open: true, openedAt: rows[0]?.at || at, occurrences: prior.occurrences + 1, evidence: [], repair: null, shaBefore });
+      if (!prior.open) Object.assign(prior, { open: true, openedAt: rows[0]?.at || at, occurrences: prior.occurrences + 1, evidence: [], repair: null, shaBefore, unmeasuredGap: false });
       prior.lastSeenAt = at; note(prior, rows);
-    } else state.incidents.push({ cause, target, kind, severity, open: true, openedAt: rows[0]?.at || at, lastSeenAt: at, shaBefore, occurrences: 1, evidence: rows.slice(-2), repair: null, episodes: [] });
+    } else state.incidents.push({ cause, target, kind, severity, open: true, openedAt: rows[0]?.at || at, lastSeenAt: at, unmeasuredGap: false, shaBefore, occurrences: 1, evidence: rows.slice(-2), repair: null, episodes: [] });
   };
   // The first two records (what opened it) never change; the rest are the latest ones.
   const note = (row: KongTechIncident, rows: z.infer<typeof evidence>[]) => {
@@ -132,10 +136,12 @@ export function applyKongTechPass(previous: KongTechState, pass: KongTechPass, t
   for (const check of pass.checks) {
     const target = kongTechTarget(check.target); if (!target || target.id === "site") continue;
     const own = state.targets[target.id] ||= { samples: [], fails: 0, oks: 0, slow: 0, heavy: 0, light: 0, windowFrom: 0 };
+    const last = own.samples.at(-1);
+    if (last && pass.at - last.t > KONG_TECH_MAX_GAP_MS) Object.assign(own, { fails: 0, oks: 0, slow: 0, heavy: 0, light: 0, windowFrom: last.t });
     own.samples = [...own.samples, { t: pass.at, ok: check.ok, ms: Math.round(check.ms), b: Math.round(check.bytes), c: check.ok ? null : check.code || "UNKNOWN" }].slice(-KONG_TECH_BOUNDS.samples);
     if (!check.ok) {
-      own.oks = 0;
-      if (siteDown) continue;
+      own.oks = 0; own.slow = 0;
+      if (siteDown) { for (const item of state.incidents) if (item.open && item.target === target.id && ["caido", "contenido"].includes(item.kind)) item.lastSeenAt = at; continue; }
       own.fails++;
       const already = state.incidents.find(item => item.open && item.target === target.id && ["caido", "contenido"].includes(item.kind));
       if (already) { already.lastSeenAt = at; note(already, [row(own.samples.at(-1)!)]); }
@@ -145,7 +151,7 @@ export function applyKongTechPass(previous: KongTechState, pass: KongTechPass, t
     own.fails = 0; own.oks++;
     if (own.oks >= 2) close(target.id, ["caido", "contenido"]);
     const limit = kongTechLimitMs(target), window = own.samples.filter(item => item.ok && item.t > own.windowFrom).slice(-P95_WINDOW);
-    const slow = window.filter(item => item.ms > limit), isSlow = slow.length >= 2 && percentile(window.map(item => item.ms), 0.95)! > limit;
+    const slow = window.filter(item => item.ms > limit), isSlow = check.ms > limit && slow.length >= 2 && percentile(window.map(item => item.ms), 0.95)! > limit;
     own.slow = isSlow ? own.slow + 1 : 0;
     const slowOpen = state.incidents.find(item => item.open && item.cause === `${target.id}:lento`);
     if (slowOpen) {
@@ -198,7 +204,7 @@ export function describeKongTechIncident(row: KongTechIncident): string {
 const REPAIR: Record<string, string> = { queued: "en cola de reparación", blocked_insufficient_evidence: "frenada: la vigilancia ve el fallo desde fuera y no sabe en qué línea del código está", blocked_handoff_capacity: "esperando turno (máximo 3 a la vez)",
   blocked_no_github: "frenada: sin acceso confirmado a GitHub", blocked_operational_condition: "no es un fallo de código", handoff_created: "entregada al reparador", maker_claimed: "el reparador la tomó", maker_running: "reparando",
   maker_failed: "el reparador no pudo", maker_unknown: "resultado sin confirmar", held_stale_base: "frenada: el código cambió", awaiting_checker: "esperando pruebas", awaiting_independent_review: "en revisión independiente", awaiting_qareview: "esperando pruebas de la app",
-  awaiting_deployment: "lista: falta que publiques", verified: "arreglada y comprobada", superseded_old_branch: "anulada: era para una copia antigua del código", superseded_unclaimed: "reemplazada por un intento sobre el código actual", dispatch_unknown: "entrega sin confirmar", owner_only: "no es una reparación de código: necesita revisar el servidor o publicar", daily_limit: "esperando a mañana (límite diario)" };
+  awaiting_deployment: "lista: falta que publiques", merged_unconfirmed: "fusionada; no sé si ya está publicada", not_pending: "fusionada y ya no está entre lo pendiente de publicar; falta comprobar que lo arregló", journal_limit: "sin enviar: el registro de reparaciones llegó a su límite para el vigilante", verified: "arreglada y comprobada", superseded_old_branch: "anulada: era para una copia antigua del código", superseded_unclaimed: "reemplazada por un intento sobre el código actual", dispatch_unknown: "entrega sin confirmar", owner_only: "no es una reparación de código: necesita revisar el servidor o publicar", daily_limit: "esperando a mañana (límite diario)" };
 export const kongTechRepairText = (state: string | null | undefined) => state ? REPAIR[state] || state : "sin enviar a reparación";
 
 /** Latest 24 h against the 24 h before. Needs 6 good checks on each side; otherwise it is not claimed. */
@@ -210,7 +216,12 @@ export function kongTechTrend(state: KongTechState, id: string, now: number): "m
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const changeText = (rows: KongTechChange[]) => rows.slice(0, 5).map(row => `${row.title}${row.pr ? ` (#${row.pr})` : ""}`).join("; ");
+/** Titles are written by whoever opens a pull request: messages carry only numbers and fixed words. */
+const changeText = (rows: KongTechChange[]) => { const numbers = rows.flatMap(row => row.pr ? [`#${row.pr}`] : []).slice(0, 5); return numbers.length ? `Cambios ${numbers.join(", ")}` : "Cambios sin número"; };
+const clock = (value: string | number) => new Date(value).toLocaleString("es", { timeZone: KONG_TECH_TIME_ZONE, dateStyle: "short", timeStyle: "short" });
+/** Only what was observed. The latest check decides whether it is still failing. */
+const stillSeen = (state: KongTechState, row: KongTechIncident) => row.lastSeenAt === state.lastPassAt;
+const seenText = (row: KongTechIncident) => `Visto por primera vez: ${clock(row.openedAt)}. Última vez que falló: ${clock(row.lastSeenAt)}${row.unmeasuredGap ? ". Entre esas horas hubo ratos sin revisar" : ""} (hora de Miami).`;
 /** What the watcher cannot see. Shown in the panel and in the report. */
 export function kongTechNotMeasured(state: KongTechState): string[] {
   return [
@@ -223,8 +234,9 @@ export function kongTechNotMeasured(state: KongTechState): string[] {
   ];
 }
 
-export function buildKongTechReport(state: KongTechState, day: string, now: number, timeZone = KONG_TECH_TIME_ZONE) {
-  const on = (value: string) => kongTechDay(value, timeZone) === day, totals = Object.values(state.days.find(item => item.day === day)?.targets || {});
+/** Always about the day of `now`: a past day is only told by the report stored during that day. */
+export function buildKongTechReport(state: KongTechState, now: number, timeZone = KONG_TECH_TIME_ZONE) {
+  const day = kongTechDay(now, timeZone), on = (value: string) => kongTechDay(value, timeZone) === day, totals = Object.values(state.days.find(item => item.day === day)?.targets || {});
   const checks = totals.reduce((sum, item) => sum + item.checks, 0), fails = totals.reduce((sum, item) => sum + item.fails, 0);
   const open = openKongTechIncidents(state), closed = state.incidents.flatMap(row => row.episodes.filter(item => on(item.closedAt)).map(item => ({ row, item })));
   const versions = state.versions.filter(item => on(item.seenAt)), ready = state.ready;
@@ -233,8 +245,9 @@ export function buildKongTechReport(state: KongTechState, day: string, now: numb
   const date = new Intl.DateTimeFormat("es", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
   const lines = [`KONG · Informe del ${date}`, "",
     checks ? `Revisiones: ${plural(checks, "comprobación", "comprobaciones")}, ${fails ? plural(fails, "falló", "fallaron") : "todas bien"}.` : "Revisiones: hoy no se hizo ninguna; no sé cómo estuvo KONG.",
+    checks && state.lastPassAt ? `Datos hasta: ${clock(state.lastPassAt)}.` : null,
     open.length ? "Sigue abierto:" : checks ? "No hay fallos abiertos." : null,
-    ...open.slice(0, 8).map(row => `- ${describeKongTechIncident(row)} Reparación: ${kongTechRepairText(row.repair?.state)}.`),
+    ...open.slice(0, 8).map(row => `- ${describeKongTechIncident(row)}${stillSeen(state, row) ? "" : " En la última revisión no se volvió a ver; falta confirmarlo."} Reparación: ${kongTechRepairText(row.repair?.state)}.`),
     ...(closed.length ? ["Recuperado hoy:", ...closed.slice(0, 8).map(({ row, item }) => `- ${kongTechTarget(row.target)?.label || row.target} (${row.kind}). ${item.learning.fix}.`)] : []),
     versions.length ? `KONG se publicó ${plural(versions.length, "vez", "veces")}:` : "No se detectó ninguna publicación nueva de KONG.",
     ...versions.slice(-5).map(item => `- Versión ${item.sha.slice(0, 7)}: ${item.changes?.length ? changeText(item.changes) : "detalle no medido"}`),
@@ -252,15 +265,45 @@ export function kongTechReportDue(now: number, timeZone = KONG_TECH_TIME_ZONE): 
   return hour >= 21 ? kongTechDay(now, timeZone) : hour < 9 ? kongTechDay(Date.parse(`${kongTechDay(now, timeZone)}T12:00:00Z`) - 86_400_000, "UTC") : null;
 }
 
-/** Urgent: KONG broken for everybody, or something ready that only Robert can publish while users are affected. One per episode/version. */
-export function kongTechUrgent(state: KongTechState): Array<{ key: string; text: string }> {
-  const open = openKongTechIncidents(state), critical = open.filter(row => row.severity === "critica"), hurting = open.filter(row => row.severity !== "media");
-  const out = critical.map(row => ({ key: `critico:${row.cause}:${row.occurrences}`, text: `KONG · URGENTE\n${describeKongTechIncident(row)}\nFalla desde ${new Date(row.openedAt).toLocaleString("es", { timeZone: KONG_TECH_TIME_ZONE, dateStyle: "short", timeStyle: "short" })} (hora de Miami).\nReparación: ${kongTechRepairText(row.repair?.state)}.` }));
-  for (const row of open.filter(item => item.repair?.state === "awaiting_deployment")) out.push({ key: `publicar:${row.cause}:${row.occurrences}`,
+/** `key` is said once; `group` shares a cooldown, so a cause that comes and goes cannot repeat itself. */
+export type KongTechNotice = { key: string; group: string; text: string };
+/** Urgent: KONG broken for everybody, or something only Robert can publish while users are affected. Only failures seen in the latest check. */
+export function kongTechUrgent(state: KongTechState): KongTechNotice[] {
+  const open = openKongTechIncidents(state).filter(row => stillSeen(state, row)), hurting = open.filter(row => row.severity !== "media");
+  const out = open.filter(row => row.severity === "critica").map(row => ({ key: `critico:${row.cause}:${row.occurrences}`, group: `critico:${row.cause}`,
+    text: `KONG · URGENTE\n${describeKongTechIncident(row)}\n${seenText(row)}\nReparación: ${kongTechRepairText(row.repair?.state)}.` }));
+  const fixed = open.filter(row => row.repair?.state === "awaiting_deployment");
+  for (const row of fixed) out.push({ key: `publicar:${row.cause}:${row.occurrences}`, group: `publicar:${row.cause}`,
     text: `KONG · Hay que publicar\n${describeKongTechIncident(row)}\nEl arreglo${row.repair?.prNumber ? ` (#${row.repair.prNumber})` : ""} ya pasó sus revisiones. Falta que tú publiques KONG.` });
-  if (hurting.length && state.ready?.measured && state.ready.count && state.ready.headSha) out.push({ key: `publicar:${state.ready.headSha}`,
-    text: `KONG · Hay cambios sin publicar y algo está fallando\n${describeKongTechIncident(hurting[0])}\nSin publicar: ${changeText(state.ready.changes)}.\nNo está demostrado que esos cambios lo arreglen. Tú decides si publicar.` });
+  if (hurting.length && !fixed.length && state.ready?.measured && state.ready.count) out.push({ key: `pendiente:${hurting[0].cause}:${hurting[0].occurrences}`, group: "pendiente",
+    text: `KONG · Hay cambios sin publicar y algo está fallando\n${describeKongTechIncident(hurting[0])}\nSin publicar: ${plural(state.ready.count, "cambio", "cambios")}. ${changeText(state.ready.changes)}.\nNo está demostrado que esos cambios lo arreglen. Tú decides si publicar.` });
   return out;
+}
+
+type Message = KongTechState["messages"][number];
+/** At most `urgentPerDay` urgent messages a day, then ONE summary, then silence until tomorrow. */
+export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice[], now: number): (KongTechNotice & { kind: "urgente" | "resumen" }) | null {
+  const retry = (row: Message) => row.state === "unavailable" && now - Date.parse(row.at) >= 60 * 60_000, day = kongTechDay(now);
+  const pending = notices.filter(item => {
+    const same = state.messages.find(row => row.key === item.key);
+    if (same) return retry(same);
+    return !state.messages.some(row => row.group === item.group && now - Date.parse(row.at) < KONG_TECH_COOLDOWN_MS);
+  });
+  if (!pending.length) return null;
+  // A message with no available channel was not delivered; anything else counts, also an unconfirmed one.
+  const used = state.messages.filter(row => row.kind === "urgente" && row.state !== "unavailable" && kongTechDay(row.at) === day).length;
+  if (used < KONG_TECH_BOUNDS.urgentPerDay) return { ...pending[0], kind: "urgente" };
+  const key = `resumen:${day}`, same = state.messages.find(row => row.key === key);
+  if (same && !retry(same)) return null;
+  const open = openKongTechIncidents(state);
+  return { key, group: "resumen", kind: "resumen", text: `KONG · Resumen: llegué al máximo de ${KONG_TECH_BOUNDS.urgentPerDay} avisos urgentes por hoy\nSiguen abiertos ${plural(open.length, "fallo", "fallos")}:\n${open.slice(0, 5).map(row => `- ${describeKongTechIncident(row)}`).join("\n")}\nHoy no mando más. El detalle está en la oficina.` };
+}
+/** Bounded, but a message about an incident that is still open is never forgotten (it would be sent again). */
+export function keepKongTechMessages(state: KongTechState, now: number): Message[] {
+  const open = new Set(state.incidents.filter(row => row.open).flatMap(row => ["critico", "publicar", "pendiente"].map(kind => `${kind}:${row.cause}:${row.occurrences}`)));
+  const keep = [...state.messages.filter(row => !open.has(row.key) && now - Date.parse(row.at) < 3 * 86_400_000), ...state.messages.filter(row => open.has(row.key))], room = Math.max(0, KONG_TECH_BOUNDS.messages - keep.length);
+  const old = state.messages.filter(row => !keep.includes(row));
+  return [...(room ? old.slice(-room) : []), ...keep].slice(-KONG_TECH_BOUNDS.messages);
 }
 
 const KONG_AREAS: Record<string, string[]> = {
@@ -317,7 +360,7 @@ export function kongTechView(state: KongTechState, now: number) {
     checkedAt: state.lastPassAt, stale, version: state.sha?.slice(0, 7) || null,
     teams: buildKongTeams(state, now),
     legal: state.org?.legal || [], academy: state.org?.academy || null,
-    open: open.map(row => ({ cause: row.cause, severity: row.severity, priority: kongTechPriority(row), text: describeKongTechIncident(row), since: row.openedAt, repair: kongTechRepairText(row.repair?.state), prNumber: row.repair?.prNumber ?? null })),
+    open: open.map(row => ({ cause: row.cause, severity: row.severity, priority: kongTechPriority(row), text: describeKongTechIncident(row), since: row.openedAt, seen: seenText(row), confirmed: stillSeen(state, row), repair: kongTechRepairText(row.repair?.state), prNumber: row.repair?.prNumber ?? null })),
     targets: KONG_TECH_TARGETS.map(target => { const last = state.targets[target.id]?.samples.at(-1), today = state.days.at(-1)?.targets[target.id];
       return { id: target.id, label: target.label, ok: last?.ok ?? null, ms: last?.ok ? last.ms : null, bytes: last?.ok && target.baseBytes ? last.b : null, detail: last && !last.ok ? kongTechCodeText(last.c) : null, p95: today?.p95 ?? null, trend: kongTechTrend(state, target.id, now) }; }),
     recovered: state.incidents.flatMap(row => row.episodes.map(item => ({ id: row.cause, label: kongTechTarget(row.target)?.label || row.target, kind: row.kind, times: row.occurrences, closedAt: item.closedAt, ...item.learning }))).sort((a, b) => b.closedAt.localeCompare(a.closedAt)).slice(0, 10),

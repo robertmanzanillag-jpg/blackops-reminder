@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import express from "express";
 import test from "node:test";
 import { KONG_LEGACY_REPAIR_BRANCH, kongReleaseBranch, kongRepairBranch, kongRepairBranchOrNull } from "../server/kong-release-lane";
-import { createKongRepairBridge, KONG_REPAIR_REPOSITORY, repairKey, type RepairProof } from "../server/kong-repair-bridge";
+import { registerKongRepairRoutes } from "../server/kong-repair-routes";
+import { canonicalRepairJson, createKongRepairBridge, KONG_REPAIR_REPOSITORY, repairKey, type RepairProof } from "../server/kong-repair-bridge";
 import { createKongImprovementScouts, kongProductionBranch } from "../server/kong-improvement-scouts";
 // @ts-expect-error plain JS worker without types
 import { repairBaseBranch } from "../script/kong-repair-subscription-worker.mjs";
@@ -37,8 +39,9 @@ function lane(releaseBranch: string | null | undefined, store = { raw: null as s
 }
 
 test("without a valid release branch nothing is handed off", async () => {
-  const f = lane(null), key = await f.add("one");
-  assert.equal((await f.bridge.dispatch(key)).status, "queued"); assert.equal(f.issues(), 0);
+  const f = lane(null), key = await f.add("one").catch(error => { assert.match(String(error), /KONG_RELEASE_BRANCH_REQUIRED/); return "refused"; });
+  const before = f.store.raw;
+  assert.equal(key, "refused"); assert.equal(before, null); assert.equal(f.issues(), 0);
 });
 
 test("work handed off on the old branch is superseded, frees its place and is never replayed", async () => {
@@ -75,4 +78,37 @@ test("improvement scouts stop instead of using an old default branch", async () 
     github: { createIssue: async () => { issues++; return { number: 1, url: "x" }; }, findPullByBranch: async () => null, listMirrorRuns: async () => [] },
     readInputs: async () => ({ agents: [{ id: "a", name: "A", blocker: "Falla el importador" }], cities: [], repairs: [], lessons: [] }), mirrorStatusFor: async () => null });
   assert.deepEqual(await scouts.run(), { ran: false, reason: "release_branch_required" }); assert.equal(issues, 0);
+});
+
+test("4. without a branch every write is refused before the journal or GitHub is touched", async () => {
+  const seeded = lane(undefined), key = await seeded.add("a"); await seeded.bridge.dispatch(key);
+  const before = seeded.store.raw, touched: string[] = [], now = () => NOW;
+  const stopped = createKongRepairBridge({ owner: "o", now, readPaidState: async () => "unavailable", lane: { releaseBranch: null },
+    store: { read: async () => seeded.store.raw, transact: async (_owner, change) => { touched.push("journal"); return seeded.store.raw = await change(seeded.store.raw); } },
+    createHandoff: async () => { touched.push("issue"); throw Error("no"); }, readProof: async () => { touched.push("proof"); throw Error("no"); }, readGithubMaker: async () => { touched.push("maker"); return { claimed: true, ref: "x" }; }, prepareCloseHandoff: async () => { touched.push("close"); throw Error("no"); } });
+  const claim = { schemaVersion: "1", eventType: "software_repair_worker_claim", eventId: "e", correlationId: "w", taskId: "w", issuedAt: new Date(NOW).toISOString(), expiresAt: new Date(NOW + 1000).toISOString(), nonce: "n".repeat(16), idempotencyKey: "i", payload: { workerId: "w" } } as const;
+  for (const act of [() => stopped.dispatch(key), () => stopped.sync(key, true), () => stopped.check(key, 5), () => stopped.worker(claim), () => stopped.reconcileClosure(key)]) await assert.rejects(act(), /KONG_RELEASE_BRANCH_REQUIRED/);
+  assert.deepEqual(touched, []); assert.equal(seeded.store.raw, before); assert.equal((await stopped.view()).entries.length, 1);
+});
+
+test("4b. the worker route refuses a claim before asking the bridge", async () => {
+  const names = ["KONG_REPAIR_MAKER_ENABLED", "KONG_REPAIR_WORKER_IDS", "KONG_REPAIR_LANE_V2", "KONG_RELEASE_BRANCH"], saved = names.map(name => process.env[name]); let claims = 0;
+  Object.assign(process.env, { KONG_REPAIR_MAKER_ENABLED: "true", KONG_REPAIR_WORKER_IDS: "w", KONG_REPAIR_LANE_V2: "true" }); delete process.env.KONG_RELEASE_BRANCH;
+  const app = express(), secret = "synthetic-only-signing-secret-123456789"; app.use(express.json({ verify: (req, _res, raw) => { (req as unknown as { rawBody: Buffer }).rawBody = raw; } }));
+  registerKongRepairRoutes(app, { resolve: async () => ({ worker: async () => { claims++; return null; } }) as never, signingSecret: () => secret, now: () => NOW });
+  const server = app.listen(0, "127.0.0.1"); await new Promise(resolve => server.once("listening", resolve));
+  try {
+    const body = canonicalRepairJson({ schemaVersion: "1", eventType: "software_repair_worker_claim", eventId: "e", correlationId: "w", taskId: "w", issuedAt: new Date(NOW).toISOString(), expiresAt: new Date(NOW + 60_000).toISOString(), nonce: "n".repeat(16), idempotencyKey: "i", payload: { workerId: "w" } });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/integrations/kong/software-repairs/worker`, { method: "POST", body, headers: { "content-type": "application/json", "x-kong-signature": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } });
+    assert.equal(response.status, 503); assert.equal((await response.json()).code, "KONG_RELEASE_BRANCH_REQUIRED"); assert.equal(claims, 0);
+  } finally { server.close(); names.forEach((name, index) => { if (saved[index] === undefined) delete process.env[name]; else process.env[name] = saved[index]; }); }
+});
+
+test("5. a merged repair already published goes back to verification, not to 'publish'", async () => {
+  const f = lane("release/x"), key = await f.add("a"); await f.bridge.dispatch(key);
+  f.setProof({ merged: true, deployedSha: "b".repeat(40) }); assert.equal((await f.bridge.check(key, 5)).status, "awaiting_qareview");
+});
+
+test("with the flag off the journal stays readable by the previous version", async () => {
+  const f = lane(undefined), key = await f.add("a"); await f.bridge.dispatch(key); assert.doesNotMatch(f.store.raw!, /baseBranch|superseded_old_branch/);
 });

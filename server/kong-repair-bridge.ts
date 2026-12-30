@@ -81,7 +81,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   readGithubMaker?: (entry: RepairEntry, allowRefresh?: boolean) => Promise<{ claimed: boolean; ref: string; prNumber?: number; state?: "maker_failed" | "maker_unknown" | "held_stale_base" | "superseded_unclaimed" }>;
   readProof: (entry: RepairEntry, prNumber: number) => Promise<RepairProof>;
   readPaidState: () => Promise<"available" | "blocked_unknown_credit" | "unavailable">;
-  /** KONG_REPAIR_LANE_V2. Null release branch = no new handoffs. */
+  /** KONG_REPAIR_LANE_V2. Null release branch = every write is refused before touching the journal or GitHub. */
   lane?: { releaseBranch: string | null; awaitingOwner?: (entry: RepairEntry) => Promise<boolean> };
 }) {
   const { owner, store, now, lane } = options;
@@ -92,9 +92,10 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       (entry.baseBranch ?? KONG_LEGACY_REPAIR_BRANCH) !== lane.releaseBranch) entry.status = "superseded_old_branch";
   };
   if (!owner.trim()) throw Error("REPAIR_OWNER_REQUIRED");
-  const mutate = (change: (journal: RepairJournal) => void) => store.transact(namespace(owner), async raw => {
+  const requireLane = () => { if (lane && !lane.releaseBranch) throw Error("KONG_RELEASE_BRANCH_REQUIRED"); };
+  const mutate = async (change: (journal: RepairJournal) => void) => { requireLane(); return store.transact(namespace(owner), async raw => {
     const journal = parseJournal(raw, owner); supersedeOldBranch(journal); change(journal); return JSON.stringify(parseJournal(JSON.stringify(journal), owner));
-  });
+  }); };
   async function receive(envelope: RepairEnvelope) {
     envelope = envelopeSchema.parse(envelope);
     if (envelope.idempotencyKey !== repairKey(envelope.payload) || envelope.taskId !== envelope.payload.sourceTaskId) throw Error("REPAIR_INVALID_ENVELOPE");
@@ -117,11 +118,11 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return parseJournal(raw, owner).entries.find(entry => entry.key === key)!;
   }
   async function dispatch(key: string) {
+    requireLane();
     const ownerKeys = new Set<string>();
     if (lane) {
       const entries = parseJournal(await store.read(namespace(owner)), owner).entries, candidate = entries.find(entry => entry.key === key);
       if (!candidate) throw Error("REPAIR_NOT_FOUND");
-      if (!lane.releaseBranch) return candidate;
       // What only Robert can move (approve, publish) must not stop other repairs. Unreadable = still holds its place.
       for (const entry of entries) if (entry.status === "awaiting_deployment" || (entry.status.startsWith("awaiting_") && entry.prNumber && await lane.awaitingOwner?.(structuredClone(entry)).catch(() => false))) ownerKeys.add(entry.key);
     }
@@ -166,6 +167,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return parseJournal(saved, owner).entries.find(entry => entry.key === key)!;
   }
   async function reconcileClosure(key: string) {
+    requireLane();
     let entry = parseJournal(await store.read(namespace(owner)), owner).entries.find(item => item.key === key);
     if (!entry || entry.status !== "verified" || entry.githubClosure?.state === "closed" || !options.prepareCloseHandoff) return entry;
     let publish: Awaited<ReturnType<NonNullable<typeof options.prepareCloseHandoff>>>;
@@ -192,6 +194,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return parseJournal(await store.read(namespace(owner)), owner).entries.find(item => item.key === key);
   }
   async function check(key: string, prNumber: number) {
+    requireLane();
     const entry = parseJournal(await store.read(namespace(owner)), owner).entries.find(entry => entry.key === key);
     if (!entry || !entry.issueUrl || entry.status === "superseded_old_branch" || !Number.isSafeInteger(prNumber) || prNumber < 1 || (entry.prNumber && entry.prNumber !== prNumber)) throw Error("REPAIR_CHECK_NOT_ELIGIBLE");
     const proof = await options.readProof(structuredClone(entry), prNumber), age = now() - proof.observedAt;
@@ -204,7 +207,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       if (current.status === "superseded_old_branch" || current.payloadHash !== entry.payloadHash || current.issueUrl !== entry.issueUrl || (current.prNumber && current.prNumber !== prNumber)) throw Error("REPAIR_STATE_CHANGED");
       // A changed head or unavailable evidence revokes readiness; no callback can
       // supply a SHA or create a verified state without a fresh trusted read.
-      current.prNumber = prNumber; current.status = verified ? "verified" : !independent ? "awaiting_independent_review" : !proof.checksPassed ? "awaiting_checker" : !proof.appQaPassed && !(lane && proof.merged) ? "awaiting_qareview" : "awaiting_deployment";
+      current.prNumber = prNumber; current.status = verified ? "verified" : !independent ? "awaiting_independent_review" : !proof.checksPassed ? "awaiting_checker" : !proof.appQaPassed && !(lane && proof.merged && proof.deployedSha !== proof.mergeSha) ? "awaiting_qareview" : "awaiting_deployment";
       const priorVerifiedAt = current.verifiedHeadSha === proof.headSha && current.verifiedDeploymentSha === proof.deployedSha && current.verifiedRegressionRunId === proof.regressionRunId ? current.verifiedAt : undefined;
       if (!verified || !priorVerifiedAt) delete current.githubClosure;
       delete current.verifiedAt; delete current.verifiedHeadSha; delete current.verifiedDeploymentSha; delete current.verifiedRegressionRunId;
@@ -214,6 +217,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return parseJournal(saved, owner).entries.find(item => item.key === key)!;
   }
   async function worker(request: WorkerEnvelope) {
+    requireLane();
     request = workerEnvelopeSchema.parse(request);
     const requestHash = hash(canonicalRepairJson(request));
     const before = parseJournal(await store.read(namespace(owner)), owner);
@@ -253,7 +257,8 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return journal.entries.find(entry => entry.key === receipt.key) || null;
   }
   async function sync(key?: string, sourceStillPresent = false) {
-    if (lane?.releaseBranch) await mutate(() => undefined);
+    requireLane();
+    if (lane) await mutate(() => undefined);
     const entries = parseJournal(await store.read(namespace(owner)), owner).entries.filter(entry => entry.issueUrl && entry.status !== "superseded_old_branch" && (!key || entry.key === key)).slice(-10);
     for (const entry of entries) {
       const observed = options.readGithubMaker ? await options.readGithubMaker(structuredClone(entry), sourceStillPresent) : undefined;

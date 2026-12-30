@@ -24,18 +24,23 @@ test("the factory shows the KONG team from the real route, hides it before the f
   const now = Date.now(), pass = (at, venues) => ({ at, sha: "a".repeat(40), skipped: [], checks: KONG_TECH_TARGETS.map(target => ({ target: target.id, ok: true, ms: target.baseMs, bytes: target.baseBytes || 1000, code: null, ...(target.id === "venues" ? venues : {}) })) });
   let state = applyKongTechPass(emptyKongTechState(), pass(now - 31 * 60_000, { ok: false, code: "HTTP_500" }));
   state = applyKongTechPass(state, pass(now - 60_000, { ok: false, code: "HTTP_500" }));
-  let raw = null, isOwner = true; const methods = [], app = express();
+  let raw = null, isOwner = true, enabled = false, broken = false, reads = 0; const methods = [], app = express();
   app.use((req, _res, next) => { methods.push(req.method); next(); });
   app.get("/", (_req, res) => res.type("html").send('<html lang="es"><body><div id="root"></div><script src="/panel.js"></script></body></html>'));
   app.get("/panel.js", async (_req, res) => res.type("js").send(await readFile(path.join(temp, "panel.js"))));
-  registerKongTechTeamRoutes(app, { read: async () => raw, owner: () => isOwner });
+  registerKongTechTeamRoutes(app, { read: async () => { reads++; if (broken) throw Error("database"); return raw; }, owner: () => isOwner, enabled: () => enabled });
   const server = app.listen(0, "127.0.0.1"); await new Promise(resolve => server.once("listening", resolve)); t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}/`;
   isOwner = false; assert.equal((await fetch(`${url}api/kong-tech-team`)).status, 403); isOwner = true;
 
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } }), errors = []; page.on("pageerror", error => errors.push(error.message));
-  await page.goto(url, { waitUntil: "networkidle" });
+  // Off: a broken database is not even read, nothing is shown and nobody polls.
+  broken = true; const off = await browser.newPage(); await off.clock.install(); await off.goto(url); await off.waitForTimeout(500);
+  const idle = methods.length; await off.clock.runFor(200_000); await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(methods.length, idle); assert.equal(reads, 0); assert.equal(await off.getByRole("alert").count(), 0); await off.close();
+  enabled = true; await page.goto(url, { waitUntil: "networkidle" }); assert.equal(await page.getByRole("alert").count(), 1, "on and unreadable is said");
+  broken = false; await page.reload({ waitUntil: "networkidle" });
   assert.equal(await page.getByTestId("kong-tech-team").count(), 0, "never ran = nothing on screen");
 
   raw = JSON.stringify(state); await page.reload({ waitUntil: "networkidle" });

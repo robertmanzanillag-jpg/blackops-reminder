@@ -4,6 +4,7 @@ import { KONG_LEGAL_CHECKS, type KongTechView } from "@shared/kong-tech-team";
 // Read-only. Data: GET /api/kong-tech-team, written by the watcher round of the cloud office. No AI, no actions:
 // Robert decides when KONG is published.
 const endpoint = "/api/kong-tech-team";
+const UNREADABLE = "KONG_TECH_UNAVAILABLE";
 const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString("es", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "sin registro";
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
 const megabytes = (bytes: number) => bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} MB` : `${Math.round(bytes / 1024)} KB`;
@@ -11,14 +12,18 @@ const SEVERITY = { critica: "Crítico", alta: "Alto", media: "Medio" } as const;
 const badge = (tone: "ok" | "bad" | "idle") => `shrink-0 rounded-full border px-2 py-0.5 text-xs ${tone === "ok" ? "border-emerald-400/30 bg-emerald-400/15 text-emerald-300" : tone === "bad" ? "border-rose-400/30 bg-rose-500/15 text-rose-300" : "border-slate-400/20 bg-slate-400/10 text-slate-300"}`;
 
 export function KongTechTeamSection() {
-  const query = useQuery<{ view: KongTechView | null }>({
-    queryKey: [endpoint], refetchInterval: 60_000, retry: false,
+  const query = useQuery<{ enabled: boolean; view: KongTechView | null }>({
+    // Polls only once the server says the team is on.
+    queryKey: [endpoint], refetchInterval: current => current.state.data?.enabled || current.state.error?.message === UNREADABLE ? 60_000 : false, retry: false,
     queryFn: async () => {
       const response = await fetch(endpoint, { credentials: "same-origin" });
-      if (!response.ok) throw new Error("No se pudo leer el equipo de KONG");
+      if (!response.ok) await response.text().catch(() => ""); // unread bodies keep the connection busy
+      if (!response.ok) throw new Error(response.status === 503 ? UNREADABLE : "UNAVAILABLE");
       return response.json();
     },
   });
+  // Without a positive "on" from the server, an error says nothing about KONG.
+  if (query.isError && !query.data?.enabled && query.error.message !== UNREADABLE) return null;
   if (query.isError) return <p role="alert" className="text-sm">No se pudo leer el equipo técnico de KONG. No sé cómo está KONG ahora.</p>;
   const view = query.data?.view;
   if (!view) return null;
@@ -39,7 +44,7 @@ export function KongTechTeamSection() {
       <h4 className="font-medium">Qué falla o va lento</h4>
       {view.open.length === 0 ? <p>{view.stale ? "Sin datos recientes." : "Nada abierto en lo que se revisa."}</p> : <ul className="space-y-2">{view.open.map(row => <li key={row.cause} className="rounded-lg border p-3">
         <span className={badge("bad")}>{SEVERITY[row.severity]}</span> <span>{row.text}</span>
-        <p className="text-xs text-muted-foreground">Desde {when(row.since)} · Reparación: {row.repair}{row.prNumber ? ` (#${row.prNumber})` : ""}</p>
+        <p className="text-xs text-muted-foreground">{row.seen}{row.confirmed ? "" : " En la última revisión no se volvió a ver; falta confirmarlo."} Reparación: {row.repair}{row.prNumber ? ` (#${row.prNumber})` : ""}</p>
       </li>)}</ul>}
     </div>
 

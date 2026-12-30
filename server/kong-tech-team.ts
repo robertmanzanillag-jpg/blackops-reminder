@@ -2,18 +2,17 @@
 // Watcher → incidents → existing KONG repair journal → owner report. It never publishes, merges,
 // calls a paid model or creates a GitHub issue: the existing repair flow decides all of that.
 import { createHash, randomUUID } from "node:crypto";
-import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, kongTechTarget, kongTechUrgent, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
+import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, keepKongTechMessages, kongTechTarget, kongTechUrgent, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
-const RETRY_MS = 60 * 60_000;
 export const kongTechNamespace = (owner: string) => JSON.stringify(["kong-tech-team-v1", owner]);
 type Env = Readonly<Record<string, string | undefined>>;
 type Bridge = Pick<ReturnType<typeof createKongRepairBridge>, "receive" | "view">;
 export interface KongTechGithub {
   /** What `head` has that `base` does not, summarized by merged pull request. */
-  changes(base: string, head: string): Promise<{ count: number; headSha: string; changes: KongTechChange[] }>;
+  changes(base: string, head: string): Promise<{ count: number; headSha: string; changes: KongTechChange[]; complete: boolean }>;
   branchHead(branch: string): Promise<string>;
 }
 export type KongTechDeps = {
@@ -37,6 +36,13 @@ export function kongTechRepairPayload(row: KongTechIncident): KongRepairPayload 
     evidence: { route: target.id === "js" ? "/_expo/static/js/web" : target.path.split("?")[0], httpMethod: "GET", ...(http ? { httpStatus: Number(http) } : {}),
       errorClass: row.kind === "lento" ? "SlowResponse" : row.kind === "pesado" ? "HeavyResponse" : "WatchFailure",
       message: `External check. First observation: ${row.evidence.slice(0, 1).map(item => `${item.at} code=${item.code || "OK"} ms=${item.ms} bytes=${item.bytes}`).join("")}. No source location is known.`, locations: [] } };
+}
+
+const FINISHED = ["verified", "superseded_unclaimed", "superseded_old_branch"];
+/** "Falta que publiques" only when the change is positively among what is merged and not published. */
+function publicationState(entry: { status: string; prNumber?: number }, pending: Set<number> | null): string {
+  if (entry.status !== "awaiting_deployment") return entry.status;
+  return !pending || !entry.prNumber ? "merged_unconfirmed" : pending.has(entry.prNumber) ? "awaiting_deployment" : "not_pending";
 }
 
 async function readFlow(deps: KongTechDeps, state: KongTechState, entries: Awaited<ReturnType<Bridge["view"]>>["entries"] | null, at: string): Promise<KongTechFlow> {
@@ -84,10 +90,11 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   state.ops = ops;
   const branch = kongReleaseBranch(deps.env), awaitingApproval = await deps.awaitingApproval?.().catch(() => null) ?? null;
   const ready: KongTechReady = { checkedAt: at, measured: false, reason: null, headSha: null, count: 0, changes: [], awaitingApproval, awaitingDeployment: [] };
+  let pending: Set<number> | null = null;
   if (!deps.github) ready.reason = "sin acceso de lectura al código de KONG";
   else if (!branch) ready.reason = "falta indicar qué rama se publica";
   else if (!state.sha) ready.reason = "KONG no dijo qué versión tiene publicada";
-  else try { const diff = await deps.github.changes(state.sha, branch); Object.assign(ready, { measured: true, headSha: diff.headSha, count: diff.count, changes: diff.changes.slice(0, KONG_TECH_BOUNDS.ready) }); }
+  else try { const diff = await deps.github.changes(state.sha, branch); Object.assign(ready, { measured: true, headSha: diff.headSha, count: diff.count, changes: diff.changes.slice(0, KONG_TECH_BOUNDS.ready) }); if (diff.complete) pending = new Set(diff.changes.flatMap(item => item.pr ? [item.pr] : [])); }
   catch { ready.reason = "GitHub no respondió"; }
   const published = new Map<string, KongTechChange[]>();
   for (const version of state.versions.filter(item => !item.changes).slice(-2)) if (deps.github)
@@ -99,27 +106,32 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   const links = new Map<string, NonNullable<KongTechIncident["repair"]>>();
   if (on(deps.env, "KONG_TECH_TEAM_REPAIRS_ENABLED") && bridge && entries) {
     const today = new Date(started).toISOString().slice(0, 10);
-    let used = entries.filter(entry => entry.payload.sourceTaskId.startsWith("vigilante:") && entry.receivedAt.slice(0, 10) === today).length;
+    const own = entries.filter(entry => entry.payload.sourceTaskId.startsWith("vigilante:"));
+    let used = own.filter(entry => entry.receivedAt.slice(0, 10) === today).length, total = own.length;
     for (const row of openKongTechIncidents(state)) {
       if (row.target === "site") { links.set(row.cause, { state: "owner_only", key: null, sentAt: null, prNumber: null }); continue; }
       const payload = kongTechRepairPayload(row), key = repairKey(payload);
-      if (entries.some(entry => entry.key === key)) continue;
+      // One open card per cause: a failure that comes and goes does not fill the journal shared with KONG's own errors.
+      if (own.some(entry => entry.key === key || (entry.payload.sourceTaskId === payload.sourceTaskId && !FINISHED.includes(entry.status)))) continue;
+      if (total >= KONG_TECH_BOUNDS.repairsTotal) { links.set(row.cause, { state: "journal_limit", key: null, sentAt: null, prNumber: null }); continue; }
       if (used >= KONG_TECH_BOUNDS.repairsPerDay) { links.set(row.cause, { state: "daily_limit", key: null, sentAt: null, prNumber: null }); continue; }
       const issued = deps.now();
       try {
         await bridge.receive({ schemaVersion: "1", eventType: "software_repair_request", eventId: randomUUID(), correlationId: `${payload.sourceTaskId}:${payload.generation}`, taskId: payload.sourceTaskId,
           issuedAt: new Date(issued).toISOString(), expiresAt: new Date(issued + 300_000).toISOString(), nonce: randomUUID(), idempotencyKey: key, payload });
-        used++; sent++;
+        used++; total++; sent++;
       } catch { /* not accepted: the incident stays "sin enviar" and is retried next round */ }
     }
     entries = await bridge.view().then(view => view.entries).catch(() => entries);
   }
   // Status is always read back from the journal, also for causes sent in earlier rounds.
   for (const row of state.incidents) {
-    const entry = entries?.find(item => item.payload.sourceTaskId === `vigilante:${row.cause}` && item.payload.generation === row.occurrences);
-    if (entry) links.set(row.cause, { state: entry.status, key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
+    const mine = (entries || []).filter(item => item.payload.sourceTaskId === `vigilante:${row.cause}`);
+    // An older card counts while it is unfinished; a finished one never explains a new episode.
+    const entry = mine.find(item => item.payload.generation === row.occurrences) || mine.filter(item => !FINISHED.includes(item.status)).at(-1);
+    if (entry) links.set(row.cause, { state: publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
   }
-  ready.awaitingDeployment = (entries || []).filter(entry => entry.status === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
+  ready.awaitingDeployment = (entries || []).filter(entry => publicationState(entry, pending) === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
   const flow = await readFlow(deps, state, entries, at);
   org.repairAt = (entries || []).map(entry => entry.verifiedAt || "").sort().at(-1) || null;
   state = await mutate(current => {
@@ -127,27 +139,36 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
     for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
     const today = kongTechDay(started);
-    current.reports = [...current.reports.filter(item => item.day !== today), buildKongTechReport(current, today, started)].slice(-KONG_TECH_BOUNDS.reports);
+    current.reports = [...current.reports.filter(item => item.day !== today), buildKongTechReport(current, started)].slice(-KONG_TECH_BOUNDS.reports);
   });
 
   // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
   let messages = 0;
   if (on(deps.env, "KONG_TECH_TEAM_MESSAGES_ENABLED") && deps.deliver) {
-    const day = kongTechReportDue(started), daily = day ? buildKongTechReport(state, day, started) : null;
-    const queue = [...kongTechUrgent(state).slice(0, 3).map(item => ({ ...item, kind: "urgente" as const })), ...(daily && !daily.quiet ? [{ key: `diario:${daily.day}`, text: daily.text, kind: "diario" as const }] : [])];
-    for (const item of queue) {
-      const claim = randomUUID(); let mine = false;
+    const deliver = deps.deliver;
+    const send = async (choose: (current: KongTechState) => { key: string; group: string; text: string; kind: KongTechState["messages"][number]["kind"] } | null) => {
+      const claim = randomUUID(); let item: ReturnType<typeof choose> = null;
       await mutate(current => {
-        const prior = current.messages.find(row => row.key === item.key);
-        mine = !prior || (prior.state === "unavailable" && deps.now() - Date.parse(prior.at) >= RETRY_MS);
-        if (mine) current.messages = [...current.messages.filter(row => row.key !== item.key), { key: item.key, kind: item.kind, state: "sending" as const, claim, at: new Date(deps.now()).toISOString() }].slice(-KONG_TECH_BOUNDS.messages);
+        item = choose(current); if (!item) return;
+        const { key, group, kind } = item;
+        current.messages = [...current.messages.filter(row => row.key !== key), { key, group, kind, state: "sending" as const, claim, at: new Date(deps.now()).toISOString() }];
+        current.messages = keepKongTechMessages(current, deps.now());
       });
-      if (!mine) continue;
+      const chosen = item as ReturnType<typeof choose>; if (!chosen) return false;
       let result: "sent" | "unavailable" | "unknown" = "unknown";
-      try { result = await deps.deliver(item.text, createHash("sha256").update(item.key).digest("hex").slice(0, 32)) ? "sent" : "unavailable"; } catch { /* unknown is never replayed */ }
+      try { result = await deliver(chosen.text, createHash("sha256").update(chosen.key).digest("hex").slice(0, 32)) ? "sent" : "unavailable"; } catch { /* unknown is never replayed */ }
       if (result === "sent") messages++;
       await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
-    }
+      return true;
+    };
+    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => nextKongTechNotice(current, kongTechUrgent(current), deps.now()))) break;
+    // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
+    const day = kongTechReportDue(started);
+    if (day) await send(current => {
+      const report = current.reports.find(item => item.day === day), prior = current.messages.find(row => row.key === `diario:${day}`);
+      if (!report || report.quiet || (prior && !(prior.state === "unavailable" && deps.now() - Date.parse(prior.at) >= 60 * 60_000))) return null;
+      return { key: `diario:${day}`, group: "diario", text: report.text, kind: "diario" };
+    });
   }
   return { state: "ran" as const, checks: pass.checks.length, failed: pass.checks.filter(check => !check.ok).length, skipped: pass.skipped.length, open: openKongTechIncidents(state).length,
     repairsSent: sent, messagesSent: messages, notMeasured: [...(ops.ok ? [] : ["ops"]), ...(ready.measured ? [] : ["ready"])], blockers: flow.blockers.map(item => item.code) };
@@ -168,13 +189,13 @@ export function createKongTechGithub(token: string, request: typeof fetch = fetc
   };
   return { branchHead, async changes(base, head) {
     const headSha = /^[a-f0-9]{40}$/.test(head) ? head : await branchHead(head);
-    if (headSha === base) return { count: 0, headSha, changes: [] };
+    if (headSha === base) return { count: 0, headSha, changes: [], complete: true };
     const diff = await get(`compare/${base}...${headSha}?per_page=100`), commits: Array<{ commit?: { message?: unknown } }> = Array.isArray(diff?.commits) ? diff.commits : [];
-    const rows = commits.map(row => { const lines = String(row.commit?.message ?? "").split("\n").map(line => line.trim()).filter(Boolean), pr = /^Merge pull request #(\d+) from /.exec(lines[0] || "")?.[1];
-      return { pr: pr ? Number(pr) : null, title: ((pr ? lines[1] : lines[0]) || "Cambio sin título").slice(0, 160) }; });
+    const rows = commits.map(row => { const lines = String(row.commit?.message ?? "").replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").split("\n").map(line => line.trim()).filter(Boolean), pr = /^Merge pull request #(\d{1,9}) from /.exec(lines[0] || "")?.[1], squash = /\(#(\d{1,9})\)$/.exec(lines[0] || "")?.[1];
+      return { pr: pr || squash ? Number(pr || squash) : null, title: ((pr ? lines[1] : lines[0]) || "Cambio sin título").slice(0, 160) }; });
     const merged = rows.filter(row => row.pr);
     // With merges, the count is of merged changes; otherwise GitHub's own count of commits.
-    return { headSha, count: merged.length || Number(diff?.ahead_by) || 0, changes: (merged.length ? merged : rows).reverse() };
+    return { headSha, count: merged.length || Number(diff?.ahead_by) || 0, changes: (merged.length ? merged : rows).reverse(), complete: Number(diff?.ahead_by) === commits.length };
   } };
 }
 
