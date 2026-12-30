@@ -81,6 +81,8 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   readGithubMaker?: (entry: RepairEntry, allowRefresh?: boolean) => Promise<{ claimed: boolean; ref: string; prNumber?: number; state?: "maker_failed" | "maker_unknown" | "held_stale_base" | "superseded_unclaimed" }>;
   readProof: (entry: RepairEntry, prNumber: number) => Promise<RepairProof>;
   readPaidState: () => Promise<"available" | "blocked_unknown_credit" | "unavailable">;
+  /** The pull request was discarded or its fix is published: nothing is left to wait for. Unreadable = it still holds its place. */
+  pullIsOver?: (entry: RepairEntry) => Promise<boolean>;
   /** KONG_REPAIR_LANE_V2. Null release branch = every write is refused before touching the journal or GitHub. */
   lane?: { releaseBranch: string | null; awaitingOwner?: (entry: RepairEntry) => Promise<boolean> };
 }) {
@@ -117,6 +119,9 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     });
     return parseJournal(raw, owner).entries.find(entry => entry.key === key)!;
   }
+  const startedToday = (entries: RepairEntry[]) => { const day = new Date(now()).toISOString().slice(0, 10); return entries.filter(item => item.handoffStartedAt?.slice(0, 10) === day).length; };
+  // A failed draft is never retried, so it has nothing to wait for. An uncertain attempt does keep its place.
+  const holdsPlace = (entry: RepairEntry) => entry.status === "dispatch_unknown" || (!!entry.issueUrl && !["verified", "superseded_unclaimed", "superseded_old_branch", "maker_failed"].includes(entry.status));
   async function dispatch(key: string) {
     requireLane();
     const ownerKeys = new Set<string>();
@@ -125,6 +130,11 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       if (!candidate) throw Error("REPAIR_NOT_FOUND");
       // What only Robert can move (approve, publish) must not stop other repairs. Unreadable = still holds its place.
       for (const entry of entries) if (entry.status === "awaiting_deployment" || (entry.status.startsWith("awaiting_") && entry.prNumber && await lane.awaitingOwner?.(structuredClone(entry)).catch(() => false))) ownerKeys.add(entry.key);
+    }
+    if (options.pullIsOver) {
+      const entries = parseJournal(await store.read(namespace(owner)), owner).entries, holding = entries.filter(entry => holdsPlace(entry) && !ownerKeys.has(entry.key));
+      if (holding.length >= 3 && startedToday(entries) < 3 && entries.some(entry => entry.key === key && ["queued", "blocked_handoff_capacity", "blocked_no_github"].includes(entry.status)))
+        for (const entry of holding) if (entry.prNumber && await options.pullIsOver(structuredClone(entry)).catch(() => false)) ownerKeys.add(entry.key);
     }
     let prepared: (() => Promise<{ repository: string; issueUrl: string; approvedBaseSha?: string; sourceDigest?: string; engineSourceCommit?: string }>) | undefined;
     if (options.prepareHandoff) {
@@ -143,10 +153,8 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       claimed = undefined; const entry = journal.entries.find(entry => entry.key === key);
       if (!entry) throw Error("REPAIR_NOT_FOUND");
       if (!["queued", "blocked_handoff_capacity", "blocked_no_github"].includes(entry.status)) return;
-      const outstanding = journal.entries.filter(item => item.status === "dispatch_unknown" || (item.issueUrl && !["verified", "superseded_unclaimed", "superseded_old_branch"].includes(item.status) && !ownerKeys.has(item.key))).length;
-      const day = new Date(now()).toISOString().slice(0, 10);
-      const startedToday = journal.entries.filter(item => item.handoffStartedAt?.slice(0, 10) === day).length;
-      if (outstanding >= 3 || startedToday >= 3) { entry.status = "blocked_handoff_capacity"; return; }
+      const outstanding = journal.entries.filter(item => holdsPlace(item) && (item.status === "dispatch_unknown" || !ownerKeys.has(item.key))).length;
+      if (outstanding >= 3 || startedToday(journal.entries) >= 3) { entry.status = "blocked_handoff_capacity"; return; }
       const evidence = entry.payload.evidence;
       const operationalCodes = new Set(["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ECONNABORTED", "UPSTREAM_QUOTA_EXCEEDED", "QUOTA_EXCEEDED", "RATE_LIMITED", "INVALID_API_KEY", "MISSING_API_KEY", "AUTHENTICATION_FAILED", "STARTUP_PENDING", "SERVICE_UNAVAILABLE", "42P01", "42703", "55P03"]);
       if (evidence && (operationalCodes.has(evidence.errorCode || "") || (evidence.route === "/api/ready" && evidence.httpStatus === 503 && evidence.errorClass === "Error" && !evidence.errorCode))) { entry.status = "blocked_operational_condition"; return; }

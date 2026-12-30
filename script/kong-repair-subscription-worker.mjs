@@ -352,7 +352,7 @@ export function validatedEvidence(evidence) {
   if(evidence.route!==undefined&&(typeof evidence.route!=='string'||!evidence.route.startsWith('/')||evidence.route.length>200||evidence.route.includes('?')||evidence.route.includes('#')))throw code('INSUFFICIENT_ERROR_EVIDENCE');
   if(evidence.httpMethod!==undefined&&!['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].includes(evidence.httpMethod))throw code('INSUFFICIENT_ERROR_EVIDENCE');
   if(evidence.httpStatus!==undefined&&(!Number.isInteger(evidence.httpStatus)||evidence.httpStatus<100||evidence.httpStatus>599))throw code('INSUFFICIENT_ERROR_EVIDENCE');
-  if(evidence.errorCode!==undefined&&(typeof evidence.errorCode!=='string'||!/^[A-Z][A-Z0-9_]{1,39}$/.test(evidence.errorCode)))throw code('INSUFFICIENT_ERROR_EVIDENCE');
+  if(evidence.errorCode!==undefined&&(typeof evidence.errorCode!=='string'||!/^(?:[A-Z][A-Z0-9_]{1,39}|[0-9]{2}[A-Z0-9]{3})$/.test(evidence.errorCode)))throw code('INSUFFICIENT_ERROR_EVIDENCE');
   for(const l of evidence.locations)if(!l||Object.keys(l).some(k=>!['filePath','lineNumber','columnNumber'].includes(k))||!allowedFile(l.filePath)||! /^(server|client|shared)\/.+\.[cm]?[jt]sx?$/.test(l.filePath)||!Number.isSafeInteger(l.lineNumber)||l.lineNumber<1||l.lineNumber>100000||(l.columnNumber!==undefined&&(!Number.isSafeInteger(l.columnNumber)||l.columnNumber<1||l.columnNumber>100000)))throw code('INSUFFICIENT_ERROR_EVIDENCE');
   return evidence;
 }

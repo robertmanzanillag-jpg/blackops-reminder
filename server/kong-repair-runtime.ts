@@ -5,6 +5,7 @@ import { getCouncilStore } from "./agent-council-store";
 import { getSystemUserId } from "./user-context";
 import { kongReleaseBranch, kongRepairBranch, kongRepairLaneV2 } from "./kong-release-lane";
 import { z } from "zod";
+import { repairPullIsOver } from "./kong-repair-places";
 import { fenceUnclaimedRepair } from "./kong-repair-refresh";
 import { trustedProductionQaSources, parentCheckerReceipt, effectiveCommitStatusesPass, freshMakerHealth, MAKER_HEALTH_MAX_AGE_MS } from "./kong-repair-proof";
 import { createSharedOpenAiCreditLedger, type SharedCreditState } from "./shared-openai-credit-ledger";
@@ -198,10 +199,19 @@ async function awaitingOwner(entry: RepairEntry) {
   const decision = await readKongReleaseDecision(entry.key);
   return !!decision?.reviewed && decision.prNumber === entry.prNumber && decision.baseSha === entry.approvedBaseSha && (!entry.maker?.headSha || decision.headSha === entry.maker.headSha);
 }
+async function pullIsOver(entry: RepairEntry) {
+  const { getGitHubClient } = await import("./github-client"), github = await getGitHubClient(), [owner, repo] = KONG_REPAIR_REPOSITORY.split("/");
+  return repairPullIsOver(entry, {
+    pull: async number => { const { data } = await github.pulls.get({ owner, repo, pull_number: number }); return { state: data.state, merged: !!data.merged, mergeSha: data.merge_commit_sha, repository: data.base.repo?.full_name, body: data.body }; },
+    running: async () => { const response = await fetch("https://kongnightlife.com/api/ready", { redirect: "error", signal: AbortSignal.timeout(10000), headers: { "Cache-Control": "no-cache" } }), ready = response.ok ? await response.json() : null;
+      return ready?.status === "ready" && /^[a-f0-9]{40}$/.test(ready.sourceSha) ? ready.sourceSha : null; },
+    includes: async (running, commit) => ["ahead", "identical"].includes((await github.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${commit}...${running}`, per_page: 1 })).data.status),
+  });
+}
 let bridge: ReturnType<typeof createKongRepairBridge> | undefined;
 export async function getKongRepairBridge() {
   if (process.env.KONG_REPAIR_BRIDGE_ENABLED !== "true") return undefined;
-  return bridge ||= createKongRepairBridge({ owner: getSystemUserId(), store: await getCouncilStore(), now: Date.now, createHandoff, prepareHandoff, prepareCloseHandoff, readProof, readGithubMaker, readPaidState: paidState,
+  return bridge ||= createKongRepairBridge({ owner: getSystemUserId(), store: await getCouncilStore(), now: Date.now, createHandoff, prepareHandoff, prepareCloseHandoff, readProof, readGithubMaker, pullIsOver, readPaidState: paidState,
     ...(kongRepairLaneV2() ? { lane: { releaseBranch: kongReleaseBranch(), awaitingOwner } } : {}) });
 }
 
