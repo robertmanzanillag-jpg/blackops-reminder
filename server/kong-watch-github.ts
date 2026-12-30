@@ -1,11 +1,14 @@
 // GET-only reader of the private KONG repository for the second watch. Built only when KONG_TECH_WATCH_V2 is on.
 import { isSecurityChange, isUndo, type KongChangeFiles, type KongPending, type KongPull } from "@shared/kong-watch-release";
+import type { KongCheckRun } from "@shared/kong-publish-report";
 import { KONG_REPAIR_REPOSITORY } from "./kong-repair-bridge";
 
 export interface KongWatchGithub {
   /** What `to` (a branch or a commit) has after `running`. */
   pending(running: string, to: string): Promise<KongPending>;
   pull(number: number): Promise<KongPull>;
+  /** Name and tests of a merged pull request, for the nightly report. */
+  checks?(number: number): Promise<{ title: string; base: string; merged: boolean; runs: KongCheckRun[]; total: number }>;
   /** The files that differ between `parent` and `merged`, with their content id in the four commits. */
   files(commits: { parent: string; merged: string; running: string; head: string }): Promise<KongChangeFiles>;
 }
@@ -66,6 +69,13 @@ export function createKongWatchGithub(token: string, request: typeof fetch = fet
       if (pull?.number !== number || typeof pull.title !== "string" || typeof pull.base?.ref !== "string") throw Error("GITHUB_READ_INVALID");
       // The title itself goes no further than this line.
       return { base: pull.base.ref, mergedAt: typeof pull.merged_at === "string" ? pull.merged_at : null, security: isSecurityChange(pull.title, labels) };
+    },
+    async checks(number) {
+      const pull = await get(`pulls/${number}`), head = pull?.head?.sha;
+      if (pull?.number !== number || typeof pull.title !== "string" || typeof pull.base?.ref !== "string" || !SHA.test(head)) throw Error("GITHUB_READ_INVALID");
+      const found = await get(`commits/${head}/check-runs?filter=latest&per_page=100`);
+      if (!Array.isArray(found?.check_runs) || !Number.isSafeInteger(found.total_count) || found.check_runs.some((run: { head_sha?: unknown }) => run.head_sha !== head)) throw Error("GITHUB_READ_INVALID");
+      return { title: pull.title, base: pull.base.ref, merged: !!pull.merged_at, total: found.total_count, runs: found.check_runs.map((run: KongCheckRun) => ({ name: String(run.name), status: String(run.status), conclusion: run.conclusion ?? null })) };
     },
     async files({ parent, merged, running, head }) {
       const out = { parent: new Map<string, string>(), merged: new Map<string, string>(), running: new Map<string, string>(), head: new Map<string, string>() }, empty: Folder = new Map(); let read = 0;

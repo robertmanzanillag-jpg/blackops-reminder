@@ -238,7 +238,7 @@ export function kongTechNotMeasured(state: KongTechState): string[] {
 }
 
 /** Always about the day of `now`: a past day is only told by the report stored during that day. */
-export function buildKongTechReport(state: KongTechState, now: number, timeZone = KONG_TECH_TIME_ZONE) {
+export function buildKongTechReport(state: KongTechState, now: number, timeZone = KONG_TECH_TIME_ZONE, nightly = false) {
   const day = kongTechDay(now, timeZone), on = (value: string) => kongTechDay(value, timeZone) === day, totals = Object.values(state.days.find(item => item.day === day)?.targets || {});
   const checks = totals.reduce((sum, item) => sum + item.checks, 0), fails = totals.reduce((sum, item) => sum + item.fails, 0);
   const open = openKongTechIncidents(state), closed = state.incidents.flatMap(row => row.episodes.filter(item => on(item.closedAt)).map(item => ({ row, item })));
@@ -254,32 +254,37 @@ export function buildKongTechReport(state: KongTechState, now: number, timeZone 
     ...(closed.length ? ["Recuperado hoy:", ...closed.slice(0, 8).map(({ row, item }) => `- ${kongTechTarget(row.target)?.label || row.target} (${row.kind}). ${item.learning.fix}.`)] : []),
     versions.length ? `KONG se publicó ${plural(versions.length, "vez", "veces")}:` : "No se detectó ninguna publicación nueva de KONG.",
     ...versions.slice(-5).map(item => `- Versión ${item.sha.slice(0, 7)}: ${item.changes?.length ? changeText(item.changes) : "detalle no medido"}`),
-    ready?.measured ? ready.count ? `Listo y sin publicar: ${plural(ready.count, "cambio", "cambios")}. ${changeText(ready.changes)}. Tú decides cuándo publicar.` : "No hay cambios pendientes de publicar." : "Cambios listos sin publicar: no medido.",
+    // The nightly report says this first and with the tests of each change (shared/kong-publish-report.ts).
+    nightly ? null : ready?.measured ? ready.count ? `Listo y sin publicar: ${plural(ready.count, "cambio", "cambios")}. ${changeText(ready.changes)}. Tú decides cuándo publicar.` : "No hay cambios pendientes de publicar." : "Cambios listos sin publicar: no medido.",
     ready?.awaitingApproval ? `Esperan tu aprobación: ${ready.awaitingApproval}.` : null,
     state.ops?.bugs ? `Errores abiertos que registra KONG: ${state.ops.bugs.open}${state.ops.bugs.open ? ` (${plural(state.ops.bugs.affectedUsers, "usuario afectado", "usuarios afectados")} en total, puede repetirse alguno)` : ""}.` : "Errores que registra KONG: no medido.",
-    state.flow ? state.flow.canRepair ? "Reparación automática: disponible." : `Reparación automática: frenada. ${state.flow.blockers[0]?.text || ""}` : "Reparación automática: no medido.",
+    state.flow ? state.flow.canRepair ? "Reparación automática: disponible." : nightly ? "Reparación automática: frenada (el motivo está en la oficina)." : `Reparación automática: frenada. ${state.flow.blockers[0]?.text || ""}` : "Reparación automática: no medido.",
   ].filter((line): line is string => line !== null);
   return { day, quiet, builtAt: new Date(now).toISOString(), text: lines.join("\n").slice(0, 3800) };
 }
 
-/** The day whose report is due now (from 21:00 local; until 09:00 the previous day can still go out). */
+/** The day whose report is due now (from 22:00 local; until 09:00 the previous day can still go out). */
 export function kongTechReportDue(now: number, timeZone = KONG_TECH_TIME_ZONE): string | null {
   const hour = localHour(now, timeZone);
-  return hour >= 21 ? kongTechDay(now, timeZone) : hour < 9 ? kongTechDay(Date.parse(`${kongTechDay(now, timeZone)}T12:00:00Z`) - 86_400_000, "UTC") : null;
+  return hour >= 22 ? kongTechDay(now, timeZone) : hour < 9 ? kongTechDay(Date.parse(`${kongTechDay(now, timeZone)}T12:00:00Z`) - 86_400_000, "UTC") : null;
 }
+
+/** The nightly report is really arriving: what is not an emergency can wait for it. */
+export const kongNightlyReportArrives = (state: KongTechState, now: number) => state.messages.some(row => row.kind === "diario" && row.state === "sent" && now - Date.parse(row.at) < 2 * 86_400_000);
 
 /** `key` is said once; `group` shares a cooldown, so a cause that comes and goes cannot repeat itself. */
 /** `now` skips the cooldown of its group (a private door that was not open before). */
 export type KongTechNotice = { key: string; group: string; text: string; now?: boolean };
 /** Urgent: KONG broken for everybody, or something only Robert can publish while users are affected. Only failures seen in the latest check. */
-export function kongTechUrgent(state: KongTechState): KongTechNotice[] {
-  const open = openKongTechIncidents(state).filter(row => stillSeen(state, row)), hurting = open.filter(row => row.severity !== "media");
+/** `onlyCritical`: the rest waits for the nightly report. */
+export function kongTechUrgent(state: KongTechState, onlyCritical = false): KongTechNotice[] {
+  const open = openKongTechIncidents(state).filter(row => stillSeen(state, row) && (!onlyCritical || row.severity === "critica")), hurting = open.filter(row => row.severity !== "media");
   const out = open.filter(row => row.severity === "critica").map(row => ({ key: `critico:${row.cause}:${row.occurrences}`, group: `critico:${row.cause}`,
     text: `KONG · URGENTE\n${describeKongTechIncident(row)}\n${seenText(row)}\nReparación: ${kongTechRepairText(row.repair?.state)}.` }));
   const fixed = open.filter(row => row.repair?.state === "awaiting_deployment");
   for (const row of fixed) out.push({ key: `publicar:${row.cause}:${row.occurrences}`, group: `publicar:${row.cause}`,
     text: `KONG · Hay que publicar\n${describeKongTechIncident(row)}\nEl arreglo${row.repair?.prNumber ? ` (#${row.repair.prNumber})` : ""} ya pasó sus revisiones. Falta que tú publiques KONG.` });
-  if (hurting.length && !fixed.length && state.ready?.measured && state.ready.count) out.push({ key: `pendiente:${hurting[0].cause}:${hurting[0].occurrences}`, group: "pendiente",
+  if (!onlyCritical && hurting.length && !fixed.length && state.ready?.measured && state.ready.count) out.push({ key: `pendiente:${hurting[0].cause}:${hurting[0].occurrences}`, group: "pendiente",
     text: `KONG · Hay cambios sin publicar y algo está fallando\n${describeKongTechIncident(hurting[0])}\nSin publicar: ${plural(state.ready.count, "cambio", "cambios")}. ${changeText(state.ready.changes)}.\nNo está demostrado que esos cambios lo arreglen. Tú decides si publicar.` });
   return out;
 }

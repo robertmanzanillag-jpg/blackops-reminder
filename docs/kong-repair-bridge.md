@@ -163,6 +163,10 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   outside, so it never knows a file and line; those entries end as `blocked_insufficient_evidence` by design.
 - `KONG_TECH_TEAM_MESSAGES_ENABLED`: urgent messages and one daily report through the owner channel of the release review.
   Limits: once per episode, six hours per cause, three urgent a day, then one summary.
+  With the second watch on, everything that is not an emergency waits for the nightly report (from 22:00 Miami, every
+  night). Its first line says ready, nothing new or not yet and why (`shared/kong-publish-report.ts`): publishing takes the
+  whole branch, so it is "ready" only when every pending change has three tests ended in success. A reviewed repair is told
+  there too; `kong-repair-release.ts` sends its own message only while no nightly report has arrived in two days.
 - `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
 
 Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).

@@ -36,6 +36,7 @@ export function proveKongChange({ parent, merged, running, head }: KongChangeFil
 }
 
 const missingRow = z.object({ pr: number, mergedAt: z.string().nullable(), security: z.boolean().nullable(), before: z.boolean().nullable(), proof: z.enum(["falta", "sin probar"]), tries: z.number().default(0), reads: z.number().default(0) }).strict();
+export const KONG_LIST_INCOMPLETE = "la lista de cambios está incompleta";
 export const KONG_RELEASE_DETAILS = 60;
 export const kongReleaseStateSchema = z.object({ checkedAt: z.string(), sha: z.string(), publishedAt: z.string().nullable(), measured: z.boolean(), reason: z.string().max(200).nullable(),
   missing: z.array(missingRow).max(KONG_RELEASE_DETAILS), inside: z.array(number).max(200), more: z.number(), direct: z.number() }).strict();
@@ -70,7 +71,7 @@ export function readKongRelease(input: { runningSha: string | null; startedAt: s
   const proven = rows.filter(row => row.proof === "falta"), left = proven.filter(row => row.before === true), secure = left.filter(row => row.security), waiting = proven.filter(row => row.security && row.before !== true);
   const normal = left.filter(row => row.security === false), sure = pending.complete && !more && rows.every(row => row.security !== null && row.proof === "falta");
   const verdict = (found: boolean) => found ? "bad" as const : sure ? "ok" as const : "unknown" as const;
-  const reason = !pending.complete || more ? "la lista de cambios está incompleta" : rows.some(row => row.proof !== "falta" || row.security === null) ? "hay cambios que no pude comprobar" : null;
+  const reason = !pending.complete || more ? KONG_LIST_INCOMPLETE : rows.some(row => row.proof !== "falta" || row.security === null) ? "hay cambios que no pude comprobar" : null;
   return { state: { ...base, measured: true, reason, missing: rows, inside: [...inside].slice(-200), more, direct: pending.direct }, signals: [
     { id: "publicacion:seguridad", confirm: 1, verdict: verdict(secure.length > 0), severity: "critica", text: `La versión publicada de KONG no trae ${secure.length === 1 ? "un arreglo de seguridad" : `${secure.length} arreglos de seguridad`} que ya ${secure.length === 1 ? "estaba fusionado" : "estaban fusionados"}: ${list(secure)}. Hay que volver a publicar.` },
     { id: "publicacion:fuera", confirm: 1, verdict: verdict(normal.length > 0), severity: "alta", text: `Se publicó KONG sin ${normal.length === 1 ? "un cambio que ya estaba fusionado" : `${normal.length} cambios que ya estaban fusionados`}: ${list(normal)}.` },

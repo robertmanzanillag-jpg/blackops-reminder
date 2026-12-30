@@ -191,6 +191,13 @@ async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver
   return recordKongRelease(store,ownerId,entry.key,decision,files,deliver);
 }
 
+export async function nightlyReportArrives(store:Pick<RepairStore,"read">,owner:string,now:number):Promise<boolean> {
+  try {
+    const [{kongTechNamespace},{parseKongTechState,kongNightlyReportArrives}]=await Promise.all([import("./kong-tech-team"),import("@shared/kong-tech-team")]);
+    return kongNightlyReportArrives(parseKongTechState(await store.read(kongTechNamespace(owner))),now);
+  } catch {return false;}
+}
+
 // Invoked only by the explicit cloud job. GET/status/verification code paths
 // never enqueue alerts or alter a PR, a repository, or a deployment.
 export async function runKongReleaseWorker() {
@@ -204,7 +211,8 @@ export async function runKongReleaseWorker() {
   const bridge=await getKongRepairBridge();
   if (!bridge) throw Error("KONG_RELEASE_BRIDGE_REQUIRED");
   const store=await getCouncilStore();
-  const deliver:Delivery|undefined=process.env.KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED==="true"
+  // One summary a night: a reviewed repair waits for it. Only while that report is not arriving is it said on its own.
+  const deliver:Delivery|undefined=process.env.KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED==="true" && !await nightlyReportArrives(store,owner,Date.now())
     ? (message,tag)=>ownerDelivery(owner,message,tag):undefined;
   const candidates=(await bridge.view()).entries.filter(entry=>entry.prNumber && entry.issueUrl && entry.approvedBaseSha &&
     /^kong-repair:[a-f0-9]{64}$/.test(entry.key) && entry.status.startsWith("awaiting_"));

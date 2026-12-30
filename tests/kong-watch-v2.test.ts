@@ -354,7 +354,7 @@ test("5b. an alert that is no longer measured is dated, and stops counting the n
   for (let index = 0; index < 4; index++) { f.advance(60 * MIN); await f.run(); }
   const today = kongWatchReport(f.state(), f.now()); assert.equal(today.news, true); assert.match(today.lines.join("\n"), /visto por última vez a las 10:30; después no se pudo medir/); assert.equal(kongWatchNotices(f.state(), [], f.now()).length, 0);
   const tomorrow = kongWatchReport(f.state(), f.now() + 24 * 60 * MIN); assert.equal(tomorrow.news, false); assert.doesNotMatch(tomorrow.lines.join("\n"), /falla por dentro/);
-  for (let index = 0; index < 9; index++) { f.advance(24 * 60 * MIN); await f.run(); } assert.equal(f.first().reports.at(-1)!.quiet, true);
+  for (let index = 0; index < 9; index++) { f.advance(24 * 60 * MIN); await f.run(); } assert.match(f.first().reports.at(-1)!.text, /No hay fallos abiertos/); assert.doesNotMatch(f.first().reports.at(-1)!.text, /Avisos de hoy/);
 });
 
 test("5b. one good measurement is said as such, not as silence", async () => {
@@ -411,7 +411,7 @@ test("phone screens: a gap is told exactly once when the channel comes back afte
   for (const stale of [false, true]) {
     let channel = stale; const sent: string[] = [], f = round({ env: messages, deps: { deliver: async text => { if (!channel) return false; sent.push(text); return true; } } }), key = kongScreensNamespace("o");
     const look = () => f.store.rows.set(key, JSON.stringify({ version: 1, runs: [{ at: iso(f.now()), ms: 1000, results: [screen(["ADDRESS_NOT_BUILT"], "venues")] }] })); look();
-    // 10:00 Miami. The report is due from 21:00; the channel is back at 01:00, or the phone runs stopped at 10:00.
+    // 10:00 Miami. The report is due from 22:00; the channel is back at 01:00, or the phone runs stopped at 10:00.
     for (let index = 0; index < 5 * 48; index++) { if (index === 30) channel = true; if (!stale) look(); await f.run(); f.advance(30 * MIN); }
     assert.equal(sent.filter(text => /todavía no tiene: locales/.test(text)).length, 1, `stale=${stale}`); assert.equal(f.state().gaps[0].told, true);
   }
@@ -420,8 +420,8 @@ test("phone screens: a gap is told exactly once when the channel comes back afte
 test("phone screens: a gap is told the next day when this watch failed in the round of the report", async () => {
   const f = round({ env: messages }), key = kongScreensNamespace("o"), read = f.store.read; let broken = false;
   f.store.read = async name => { if (broken && name === kongWatchNamespace("o")) throw Error("down"); return read(name); };
-  // 10:00 Miami; round 22 is the one of 21:00.
-  for (let index = 0; index < 3 * 48; index++) { broken = index === 22; f.store.rows.set(key, JSON.stringify({ version: 1, runs: [{ at: iso(f.now()), ms: 1000, results: [screen(["ADDRESS_NOT_BUILT"], "venues")] }] })); await f.run(); f.advance(30 * MIN); }
+  // 10:00 Miami; round 24 is the one of 22:00.
+  for (let index = 0; index < 3 * 48; index++) { broken = index === 24; f.store.rows.set(key, JSON.stringify({ version: 1, runs: [{ at: iso(f.now()), ms: 1000, results: [screen(["ADDRESS_NOT_BUILT"], "venues")] }] })); await f.run(); f.advance(30 * MIN); }
   assert.match(f.sent[0], /La segunda vigilancia falló/); assert.equal(f.sent.filter(text => /todavía no tiene: locales/.test(text)).length, 1); assert.match(f.sent[1], /todavía no tiene: locales/);
 });
 

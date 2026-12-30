@@ -4,6 +4,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, keepKongTechMessages, kongTechTarget, kongTechUrgent, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
+import { kongPublishLines, type KongPublishCheck } from "@shared/kong-publish-report";
+import { readKongPublishChecks } from "./kong-publish-checks";
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
@@ -30,6 +32,8 @@ export type KongTechDeps = {
   readAcademy?: () => Promise<KongTechOrg["academy"]>; lastReview?: () => Promise<string | null>;
   github?: KongTechGithub; bridge?: () => Promise<Bridge | undefined>;
   pull?: () => Promise<{ sourceConnected: boolean; errorCode: string; sourceTotal: number }>;
+  /** Has the release review approved this repair? Only then is it the owner's turn. */
+  repairReviewed?: (key: string, prNumber: number) => Promise<boolean>;
   awaitingApproval?: () => Promise<number>;
   /** Second watch only: absent while its flag is off. */
   watchGithub?: KongWatchGithub;
@@ -49,12 +53,13 @@ export function kongTechRepairPayload(row: KongTechIncident): KongRepairPayload 
       message: `External check. First observation: ${row.evidence.slice(0, 1).map(item => `${item.at} code=${item.code || "OK"} ms=${item.ms} bytes=${item.bytes}`).join("")}. No source location is known.`, locations: [] } };
 }
 
-/** The first watch keeps its text; the second one adds its own lines and always has room for them. */
-function addKongWatch(report: ReturnType<typeof buildKongTechReport>, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number) {
-  if (ran === "off") return report;
-  const { lines, news } = ran === "ran" ? kongWatchReport(watched, now) : { lines: ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."], news: true };
-  const extra = lines.join("\n").slice(0, 2000);
-  return { ...report, quiet: report.quiet && !news, text: `${report.text.slice(0, 3798 - extra.length)}\n\n${extra}` };
+/** The first watch alone keeps its text. With the second one: can KONG be published, then the day, always within the limit. */
+function buildReport(state: KongTechState, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number, publish: { checks: ReadonlyMap<number, KongPublishCheck> | null; approvals: number[] }) {
+  if (ran === "off") return buildKongTechReport(state, now);
+  const report = buildKongTechReport(state, now, undefined, true), first = kongPublishLines({ release: watched.release, failed: ran === "failed", now, ...publish }).join("\n").slice(0, 1700);
+  const extra = (ran === "ran" ? kongWatchReport(watched, now, false).lines : ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."]).join("\n").slice(0, 1700);
+  // He asked for one summary every night, also when there is nothing new.
+  return { ...report, quiet: false, text: `${first}\n\n${report.text.slice(0, 3796 - first.length - extra.length).trimEnd()}\n\n${extra}` };
 }
 
 const FINISHED = ["verified", "superseded_unclaimed", "superseded_old_branch"];
@@ -169,6 +174,10 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     if (entry) links.set(row.cause, { state: publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
   }
   ready.awaitingDeployment = (entries || []).filter(entry => publicationState(entry, pending) === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
+  // Tests are read once the report is due, only for what the second watch found pending, and never again after it went out.
+  const tonight = kongTechDay(started), reporting = watchV2 !== "off" && kongTechReportDue(started) === tonight && !state.messages.some(row => row.key === `diario:${tonight}` && row.state !== "unavailable");
+  const checks = reporting && watched.release?.measured ? await readKongPublishChecks(deps.watchGithub, watched.release.missing.map(row => row.pr), branch, deps.now) : null, approvals: number[] = [];
+  if (watchV2 !== "off" && deps.repairReviewed) for (const entry of (entries || []).filter(item => item.prNumber && item.status.startsWith("awaiting_") && item.status !== "awaiting_deployment").slice(-10)) if (await deps.repairReviewed(entry.key, entry.prNumber!).catch(() => false)) approvals.push(entry.prNumber!);
   const flow = await readFlow(deps, state, entries, at);
   org.repairAt = (entries || []).map(entry => entry.verifiedAt || "").sort().at(-1) || null;
   state = await mutate(current => {
@@ -178,7 +187,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     const today = kongTechDay(started);
     // With the second watch on, a report that went out stays as it was sent: what it said is what counts as told.
     if (watchV2 !== "off" && current.reports.some(item => item.day === today) && current.messages.some(row => row.key === `diario:${today}` && row.state !== "unavailable")) return;
-    current.reports = [...current.reports.filter(item => item.day !== today), addKongWatch(buildKongTechReport(current, started), watchV2, watched, started)].slice(-KONG_TECH_BOUNDS.reports);
+    current.reports = [...current.reports.filter(item => item.day !== today), buildReport(current, watchV2, watched, started, { checks, approvals })].slice(-KONG_TECH_BOUNDS.reports);
   });
 
   // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
@@ -201,7 +210,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
       return true;
     };
     for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => watchV2 === "off" ? nextKongTechNotice(current, kongTechUrgent(current), deps.now())
-      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...kongTechUrgent(current)], deps.now(), kongWatchCriticalLines(watched)))) break;
+      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...kongTechUrgent(current, true)], deps.now(), kongWatchCriticalLines(watched)))) break;
     // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
     const day = kongTechReportDue(started);
     if (day) await send(current => {
@@ -251,6 +260,7 @@ export async function configuredKongTechTeam(env: NodeJS.ProcessEnv = process.en
     bridge: async () => (await import("./kong-repair-runtime")).getKongRepairBridge(),
     pull: async () => (await import("./kong-repair-pull")).readRepairPullStatus(store, owner, Date.now()),
     awaitingApproval: async () => { const raw = await store.read(JSON.stringify(["kong-mirror-reports-v1", owner])); return raw ? (JSON.parse(raw).entries as Array<{ status?: string }>).filter(entry => entry.status === "carded").length : 0; },
+    repairReviewed: async (key, prNumber) => { const decision = await (await import("./kong-repair-release")).readKongReleaseDecision(key); return !!decision?.reviewed && decision.prNumber === prNumber; },
     lastReview: async () => { const raw = await store.read(JSON.stringify(["kong-mirror-reports-v1", owner])); return raw ? (JSON.parse(raw).entries as Array<{ receivedAt: string }>).map(entry => entry.receivedAt).sort().at(-1) ?? null : null; },
     readAcademy: async () => {
       const raw = await store.read(owner); if (!raw) return null;
