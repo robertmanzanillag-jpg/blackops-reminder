@@ -37,7 +37,7 @@ export const kongTechLimitBytes = (target: Target) => target.baseBytes ? Math.ro
 
 export type KongTechCheck = { target: string; ok: boolean; ms: number; bytes: number; code: string | null };
 /** `skipped`: targets not requested in this pass (KONG was not answering or time ran out). Never counted as failures. */
-export type KongTechPass = { at: number; checks: KongTechCheck[]; skipped: string[]; sha: string | null };
+export type KongTechPass = { at: number; checks: KongTechCheck[]; skipped: string[]; sha: string | null; bootAt?: string | null };
 
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/);
 const iso = z.string().datetime();
@@ -55,11 +55,10 @@ const incident = z.object({ cause: z.string().max(80), target: z.string(), kind:
 export type KongTechIncident = z.infer<typeof incident>;
 const readySchema = z.object({ checkedAt: iso, measured: z.boolean(), reason: z.string().max(200).nullable(), headSha: z.string().nullable(), count: z.number(), changes: z.array(change).max(KONG_TECH_BOUNDS.ready),
   awaitingApproval: z.number().nullable(), awaitingDeployment: z.array(z.string()).max(20) }).strict();
+/** Never written: the real `techHealth` belongs to the second watch (shared/kong-watch-health.ts). Kept so stored states stay readable. */
 const techHealthSchema = z.object({ generatedAt: iso, windowMinutes: z.number().nonnegative(), requests: z.number().nonnegative().optional(), serverErrors: z.number().nonnegative().optional(),
   clientErrors: z.number().nonnegative().optional(), p95Ms: z.number().nonnegative().nullable().optional(),
   slowRoutes: z.array(z.object({ route: z.string().max(200), p95Ms: z.number().nonnegative(), count: z.number().nonnegative().optional() }).strip()).max(10).optional() }).strip();
-/** Optional future field `techHealth` of KONG's operations snapshot. Absent or unreadable = "no medido". */
-export const kongTechHealthSchema = techHealthSchema;
 const opsSchema = z.object({ checkedAt: iso, ok: z.boolean(), errorCode: z.string().max(60).nullable(), bugs: z.object({ open: z.number(), affectedUsers: z.number(), top: z.array(z.string().max(200)).max(5) }).strict().nullable(),
   techHealth: techHealthSchema.nullable() }).strict();
 export type KongTechOps = z.infer<typeof opsSchema>;

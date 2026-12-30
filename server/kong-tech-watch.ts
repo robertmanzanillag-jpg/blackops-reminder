@@ -27,13 +27,14 @@ async function readBody(response: Response): Promise<{ text: string; bytes: numb
 }
 const json = (text: string): unknown => { try { return JSON.parse(text); } catch { return bad("NOT_JSON"); } };
 /** 200 is not enough: a broken server can answer 200 with the empty page shell. */
-export function checkKongData(id: string, text: string): string | null {
+export function checkKongData(id: string, text: string, now = Date.now()): { sha: string | null; bootAt: string | null } | null {
   const data = json(text);
   if (id === "ready") {
     if (!data || typeof data !== "object" || Array.isArray(data)) return bad("BAD_SHAPE");
-    const { status, sourceSha } = data as { status?: unknown; sourceSha?: unknown };
+    const { status, sourceSha, uptimeSeconds } = data as { status?: unknown; sourceSha?: unknown; uptimeSeconds?: unknown };
     if (status !== "ready") return bad("NOT_READY");
-    return typeof sourceSha === "string" && /^[a-f0-9]{40}$/.test(sourceSha) ? sourceSha : null;
+    return { sha: typeof sourceSha === "string" && /^[a-f0-9]{40}$/.test(sourceSha) ? sourceSha : null,
+      bootAt: typeof uptimeSeconds === "number" && uptimeSeconds >= 0 && uptimeSeconds < 1e9 ? new Date(now - uptimeSeconds * 1000).toISOString() : null };
   }
   if (!Array.isArray(data)) return bad("BAD_SHAPE");
   if (!data.length) return bad("EMPTY");
@@ -45,7 +46,7 @@ export function checkKongData(id: string, text: string): string | null {
 export async function runKongTechWatch(options: { fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; timeoutMs?: number } = {}): Promise<KongTechPass> {
   const request = options.fetch ?? fetch, now = options.now ?? Date.now, sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const started = now(), checks: KongTechCheck[] = [], skipped: string[] = [];
-  let sha: string | null = null, js: string[] | null = null, homeRead = false, silent = 0;
+  let sha: string | null = null, bootAt: string | null = null, js: string[] | null = null, homeRead = false, silent = 0;
   for (const target of KONG_TECH_TARGETS) {
     // KONG not answering at all: stop asking. The rest is "not measured", never "failed".
     if (silent >= SILENT_LIMIT || now() - started > PASS_MS || (target.id === "js" && !homeRead)) { skipped.push(target.id); continue; }
@@ -68,7 +69,7 @@ export async function runKongTechWatch(options: { fetch?: typeof fetch; now?: ()
         await response.body?.cancel().catch(() => undefined);
       } else {
         const body = await readBody(response); bytes = body.bytes;
-        if (target.path.startsWith("/api/")) { const value = checkKongData(target.id, body.text); if (target.id === "ready") sha = value; }
+        if (target.path.startsWith("/api/")) { const value = checkKongData(target.id, body.text, now()); if (target.id === "ready") { sha = value?.sha ?? null; bootAt = value?.bootAt ?? null; } }
         else {
           const found = kongAppScripts(body.text);
           if (target.id === "home") { homeRead = true; js = found; }
@@ -85,5 +86,5 @@ export async function runKongTechWatch(options: { fetch?: typeof fetch; now?: ()
     }
     checks.push({ target: target.id, ok: code === null, ms: Math.max(0, now() - at), bytes, code });
   }
-  return { at: started, checks, skipped, sha };
+  return { at: started, checks, skipped, sha, bootAt };
 }

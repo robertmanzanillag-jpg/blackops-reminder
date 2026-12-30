@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { whatsappReaderEvidenceSchema, whatsappOfficeView, withWhatsAppOfficeAgent, type WhatsAppReaderEvidence } from "../shared/whatsapp-office-agent";
-import { kongTechHealthSchema } from "../shared/kong-tech-team";
+import { kongTechHealthSchema } from "../shared/kong-watch-health";
 import { OFFICE_KONG_SUPERVISED_CATEGORIES, isOfficeKongSupervisedCategory, officeKongDiscoveryCountsSchema, officeKongEventLoadSchema, type OfficeKongDiscoveryCounts } from "../shared/office-kong-supervisor";
 
 // This is the existing authenticated KONG read contract, not a dispatch route.
@@ -69,7 +69,7 @@ const briefSchema = z.object({
 }).strict();
 const count = z.number().int().nonnegative().nullable();
 const operationsSchema = z.object({
-  // Future optional summary of the app's own technical health; absent or unreadable = not measured.
+  // KONG's own technical health; absent or unreadable = not measured.
   techHealth: kongTechHealthSchema.optional().catch(undefined),
   // Future optional result per legal check; today KONG only names the failed ones.
   legalChecks: z.array(z.object({ checkType: z.string().max(60), passed: z.boolean(), ranAt: timestamp }).strip()).max(50).optional().catch(undefined),
