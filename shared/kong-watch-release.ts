@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { KongWatchSignal } from "./kong-watch-alerts";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/), number = z.number().int().positive().max(999_999_999);
-export const kongReleaseSchema = z.object({ sha, startedAt: z.string().datetime({ offset: true }), mergedPullRequests: z.array(number).max(5000) }).strip();
+/** KONG leaves out what its build did not record. Without `sha` the block cannot be tied to the running version and is ignored. */
+export const kongReleaseSchema = z.object({ sha: sha.optional(), startedAt: z.string().datetime({ offset: true }), mergedPullRequests: z.array(number).max(5000).default([]) }).strip();
 export type KongRelease = z.infer<typeof kongReleaseSchema>;
 /** `security: null` = its title and labels could not be read. */
 export type KongPull = { base: string; mergedAt: string | null; security: boolean };

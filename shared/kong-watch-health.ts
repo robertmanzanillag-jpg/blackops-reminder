@@ -46,15 +46,15 @@ export function readKongHealth(raw: KongTechHealth | null, previous: KongHealthS
   const newLabels = base ? urgent.filter(label => !base.labels.includes(label)) : [];
   const verdict = (known: boolean, bad: boolean, canClear = true) => !known ? "unknown" as const : bad ? "bad" as const : canClear ? "ok" as const : "unknown" as const;
   const worst = raw.topRoutes.filter(row => row.errors5xx >= 5).sort((a, b) => b.errors5xx - a.errors5xx).slice(0, 3).map(row => kongRouteName(row.route));
-  // Between 60 and 70 minutes the window is already dropping requests: a low difference proves nothing.
-  const wholeWindow = settled || (uptime !== null && uptime <= HOUR);
+  // KONG keeps figures across restarts, so before minute 70 the hour is also losing old ones: a high difference
+  // proves new errors, a low one proves nothing and never closes an alert.
   const signals: KongWatchSignal[] = [
-    { id: "interno:errores", verdict: verdict(judge, newErrors >= 5 && rate >= 2, wholeWindow), severity: newErrors >= 50 && rate >= 20 ? "critica" : newErrors >= 20 || rate >= 10 ? "alta" : "media",
+    { id: "interno:errores", verdict: verdict(judge, newErrors >= 5 && rate >= 2, settled), severity: newErrors >= 50 && rate >= 20 ? "critica" : newErrors >= 20 || rate >= 10 ? "alta" : "media",
       text: `KONG falla por dentro: ${newErrors} de ${newRequests} peticiones dieron error (${percent(rate)}).${worst.length ? ` Donde más: ${worst.join(", ")}.` : ""}` },
     { id: "interno:lento", verdict: verdict(settled && measured && hour.p95Ms != null && requests >= 50, (hour.p95Ms ?? 0) > 3000), severity: "media", text: `KONG va lento por dentro: 1 de cada 20 peticiones tarda ${percent((hour.p95Ms ?? 0) / 1000).replace(" %", "")} s o más.` },
     { id: "interno:reinicios", verdict: verdict(raw.restartsLastHour != null && !warming && uptime !== null, (raw.restartsLastHour ?? 0) >= 4), severity: "alta", text: `El servidor de KONG arrancó ${raw.restartsLastHour ?? 0} veces en una hora. Puede ser por publicar varias veces seguidas o porque se está cayendo.` },
     { id: "interno:base", verdict: verdict(settled && raw.dbWaitingMax != null, (raw.dbWaitingMax ?? 0) >= 5), severity: "alta", text: `Hasta ${raw.dbWaitingMax ?? 0} peticiones esperaron turno para usar la base de datos.` },
-    { id: "interno:avisos", verdict: verdict(!!base, newLabels.length > 0), severity: "alta", text: `KONG avisa por dentro: ${newLabels.join("; ")}.` },
+    { id: "interno:avisos", verdict: verdict(!!base, newLabels.length > 0, settled), severity: "alta", text: `KONG avisa por dentro: ${newLabels.join("; ")}.` },
   ];
   return { signals, state: { checkedAt: raw.generatedAt, measured, minutes: hour.minutesMeasured ?? null, requests: hour.requests ?? null, errors: hour.errors5xx ?? null, ratePct: hour.errorRatePct ?? null, p95Ms: hour.p95Ms ?? null,
     routes: raw.topRoutes.slice(0, 5).map(row => ({ route: kongRouteName(row.route), errors5xx: row.errors5xx, requests: row.requests, p95Ms: row.p95Ms ?? null })), labels: urgent, restarts: raw.restartsLastHour ?? null, dbWaiting: raw.dbWaitingMax ?? null, warming, start } };

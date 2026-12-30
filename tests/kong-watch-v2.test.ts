@@ -5,7 +5,7 @@ import { kongTechHealthSchema, readKongHealth, type KongHealthState, type KongTe
 import { kongDailyNumbersSchema, readKongNumbers, type KongNumber } from "../shared/kong-watch-numbers";
 import { KONG_DOORS, readKongDoors } from "../shared/kong-watch-security";
 import { probeKongDoors } from "../server/kong-watch-security";
-import { isSecurityChange, readKongRelease, type KongPull } from "../shared/kong-watch-release";
+import { isSecurityChange, kongReleaseSchema, readKongRelease, type KongPull } from "../shared/kong-watch-release";
 import { emptyKongTechState, KONG_TECH_TARGETS, parseKongTechState, type KongTechCheck } from "../shared/kong-tech-team";
 import { createKongTechGithub, kongTechNamespace, runKongTechTeam, type KongTechDeps } from "../server/kong-tech-team";
 import { kongWatchNamespace, latestKongStart } from "../server/kong-watch-v2";
@@ -221,4 +221,19 @@ test("5. an outdated base says what it lacks and what to do", async () => {
   assert.match((await flow({}, [1, 2, 3], [])).text, /Cambios ya publicados que le faltan: 3\..*Falta indicar la rama que se publica \(KONG_RELEASE_BRANCH\) y activar KONG_REPAIR_LANE_V2/);
   const lane = { KONG_REPAIR_LANE_V2: "true", KONG_RELEASE_BRANCH: "live" }, waiting = await flow(lane, [], [7, 8]); assert.equal(waiting.code, "UNPUBLISHED_CHANGES"); assert.match(waiting.text, /Cambios de KONG sin publicar: 2 \(#7, #8\).*Falta que publiques/);
   const wrong = await flow(lane, [4], [7]); assert.equal(wrong.code, "BASE_OUTDATED"); assert.match(wrong.text, /corregir KONG_RELEASE_BRANCH/);
+});
+
+test("the shapes KONG really sends are read (office-health.ts on KONG's side)", () => {
+  const view = kongTechHealthSchema.parse({ generatedAt: iso(T0), status: "not_enough_data", lastHour: { measured: false, minutesMeasured: 0, requests: null, errors5xx: null, errorRatePct: null, p95Ms: null }, topRoutes: [], alerts: [], restartsLastHour: 1, dbWaitingMax: null });
+  assert.equal(readKongHealth(view, null, iso(T0 - 86_400_000), T0).state!.measured, false);
+  const count = (paidOrders: number | null) => ({ signUps: 3, activeUsers: null, eventViews: 50, buyTaps: 5, paidOrders, guestlistEntries: 4 });
+  const daily = kongDailyNumbersSchema.parse({ day: "2026-12-29", timeZone: "America/New_York", generatedAt: iso(T0), yesterday: count(0), last7Days: count(2), previous7Days: count(null) })!;
+  assert.deepEqual([daily.paidOrders, daily.activeUsers.last7Days], [{ yesterday: 0, last7Days: 2, previous7Days: null }, null]);
+  assert.deepEqual(kongReleaseSchema.parse({ sha: SHA, startedAt: BOOT }).mergedPullRequests, []); assert.equal(kongReleaseSchema.parse({ startedAt: BOOT, mergedPullRequests: [64] }).sha, undefined);
+  assert.deepEqual(bad(compare([[64, { security: true }]], { release: kongReleaseSchema.parse({ startedAt: BOOT, mergedPullRequests: [64] }) }).signals), ["publicacion:seguridad"], "a list without its version proves nothing");
+});
+
+test("1. an open alert is not closed by the thin figures that follow a restart", () => {
+  const boot = iso(T0), at = T0 + 12 * MIN, start = readKongHealth(health(at), null, boot, at).state, later = readKongHealth(health(at + 30 * MIN), start, boot, at + 30 * MIN).signals;
+  assert.equal(later.find(row => row.id === "interno:errores")!.verdict, "unknown"); assert.equal(later.find(row => row.id === "interno:avisos")!.verdict, "unknown");
 });
