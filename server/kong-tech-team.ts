@@ -8,6 +8,8 @@ import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type Ko
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
 import { isSecurityChange, type KongPending, type KongPull, type KongRelease } from "@shared/kong-watch-release";
+import { emptyKongWatchState, type KongWatchState } from "@shared/kong-watch-alerts";
+import { kongWatchCriticalLines, kongWatchNotices, kongWatchReport } from "@shared/kong-watch-view";
 import { kongWasPublished, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
@@ -44,6 +46,14 @@ export function kongTechRepairPayload(row: KongTechIncident): KongRepairPayload 
       message: `External check. First observation: ${row.evidence.slice(0, 1).map(item => `${item.at} code=${item.code || "OK"} ms=${item.ms} bytes=${item.bytes}`).join("")}. No source location is known.`, locations: [] } };
 }
 
+/** The first watch keeps its text; the second one adds its own lines and always has room for them. */
+function addKongWatch(report: ReturnType<typeof buildKongTechReport>, ran: "off" | "ran" | "failed", watched: KongWatchState) {
+  if (ran === "off") return report;
+  const { lines, news } = ran === "ran" ? kongWatchReport(watched) : { lines: ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."], news: true };
+  const extra = lines.join("\n").slice(0, 2000);
+  return { ...report, quiet: report.quiet && !news, text: `${report.text.slice(0, 3798 - extra.length)}\n\n${extra}` };
+}
+
 const FINISHED = ["verified", "superseded_unclaimed", "superseded_old_branch"];
 /** "Falta que publiques" only when the change is positively among what is merged and not published. */
 function publicationState(entry: { status: string; prNumber?: number }, pending: Set<number> | null): string {
@@ -59,8 +69,14 @@ async function readFlow(deps: KongTechDeps, state: KongTechState, entries: Await
   if (!branch) add("RELEASE_BRANCH_REQUIRED", "Falta indicar qué rama de KONG se publica; el reparador se detiene para no trabajar sobre código viejo.");
   else if (!base || !state.sha) add("BASE_NOT_MEASURED", "No pude comprobar sobre qué versión del código trabaja el reparador.");
   else if (base !== state.sha) {
-    if (kongRepairLaneV2(deps.env)) add("UNPUBLISHED_CHANGES", "Hay cambios de KONG fusionados y sin publicar; un arreglo nuevo saldría encima de ellos y espera a que publiques.");
-    else add("BASE_OUTDATED", "El reparador trabaja sobre una copia antigua del código de KONG, distinta de la publicada; ningún arreglo suyo podría publicarse.");
+    const numbers = (rows: KongTechChange[]) => rows.flatMap(row => row.pr ? [`#${row.pr}`] : []), some = (all: string[]) => all.length ? ` (${all.slice(0, 5).join(", ")}${all.length > 5 ? ` y ${all.length - 5} más` : ""})` : "";
+    // What the running version has and the repairer's copy does not. Empty = the copy is ahead, not behind.
+    const behind = await deps.github?.changes(base, state.sha).catch(() => null) ?? null;
+    if (kongRepairLaneV2(deps.env)) {
+      const ahead = await deps.github?.changes(state.sha, base).catch(() => null) ?? null;
+      if (behind?.count) add("BASE_OUTDATED", `La rama configurada como publicada no es la que está en marcha. Cambios publicados que le faltan: ${behind.count}${some(numbers(behind.changes))}. Falta corregir KONG_RELEASE_BRANCH.`);
+      else add("UNPUBLISHED_CHANGES", `Cambios de KONG sin publicar: ${ahead?.count ?? "no medido"}${some(numbers(ahead?.changes ?? []))}. Un arreglo nuevo saldría encima de ellos. Falta que publiques KONG.`);
+    } else add("BASE_OUTDATED", `El reparador trabaja sobre una copia antigua de KONG${behind?.count ? `. Cambios ya publicados que le faltan: ${behind.count}` : ""}. Ningún arreglo suyo podría publicarse. Falta ${kongReleaseBranch(deps.env) ? "" : "indicar la rama que se publica (KONG_RELEASE_BRANCH) y "}activar KONG_REPAIR_LANE_V2.`);
   }
   if (!entries) add("JOURNAL_NOT_READ", "No pude leer el registro de reparaciones.");
   const pull = await deps.pull?.().catch(() => null) ?? null;
@@ -111,8 +127,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     try { published.set(version.sha, (await deps.github.changes(version.previous, version.sha)).changes.slice(0, KONG_TECH_BOUNDS.ready)); } catch { /* stays "no medido" */ }
 
   // Second watch, behind its own flag. Its failure never stops the first one.
-  let watchV2: "off" | "ran" | "failed" = "off";
-  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, release, pending: unpublished, pendingReason: ready.reason, branch, readPull: deps.github?.pull }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  let watchV2: "off" | "ran" | "failed" = "off", watched: KongWatchState = emptyKongWatchState();
+  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, release, pending: unpublished, pendingReason: ready.reason, branch, readPull: deps.github?.pull }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
@@ -153,7 +169,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
     for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
     const today = kongTechDay(started);
-    current.reports = [...current.reports.filter(item => item.day !== today), buildKongTechReport(current, started)].slice(-KONG_TECH_BOUNDS.reports);
+    current.reports = [...current.reports.filter(item => item.day !== today), addKongWatch(buildKongTechReport(current, started), watchV2, watched)].slice(-KONG_TECH_BOUNDS.reports);
   });
 
   // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
@@ -175,7 +191,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
       await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
       return true;
     };
-    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => nextKongTechNotice(current, kongTechUrgent(current), deps.now()))) break;
+    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => nextKongTechNotice(current, [...kongWatchNotices(watched), ...kongTechUrgent(current)], deps.now(), kongWatchCriticalLines(watched)))) break;
     // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
     const day = kongTechReportDue(started);
     if (day) await send(current => {

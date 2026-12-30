@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { KONG_LEGAL_CHECKS, type KongTechView } from "@shared/kong-tech-team";
+import type { KongWatchView } from "@shared/kong-watch-view";
+import { KongWatchSection } from "@/components/kong-watch-section";
 
 // Read-only. Data: GET /api/kong-tech-team, written by the watcher round of the cloud office. No AI, no actions:
 // Robert decides when KONG is published.
@@ -12,7 +14,7 @@ const SEVERITY = { critica: "Crítico", alta: "Alto", media: "Medio" } as const;
 const badge = (tone: "ok" | "bad" | "idle") => `shrink-0 rounded-full border px-2 py-0.5 text-xs ${tone === "ok" ? "border-emerald-400/30 bg-emerald-400/15 text-emerald-300" : tone === "bad" ? "border-rose-400/30 bg-rose-500/15 text-rose-300" : "border-slate-400/20 bg-slate-400/10 text-slate-300"}`;
 
 export function KongTechTeamSection() {
-  const query = useQuery<{ enabled: boolean; view: KongTechView | null }>({
+  const query = useQuery<{ enabled: boolean; view: KongTechView | null; watch?: KongWatchView | "unreadable" | null }>({
     // Polls only once the server says the team is on.
     queryKey: [endpoint], refetchInterval: current => current.state.data?.enabled || current.state.error?.message === UNREADABLE ? 60_000 : false, retry: false,
     queryFn: async () => {
@@ -25,7 +27,7 @@ export function KongTechTeamSection() {
   // Without a positive "on" from the server, an error says nothing about KONG.
   if (query.isError && !query.data?.enabled && query.error.message !== UNREADABLE) return null;
   if (query.isError) return <p role="alert" className="text-sm">No se pudo leer el equipo técnico de KONG. No sé cómo está KONG ahora.</p>;
-  const view = query.data?.view;
+  const view = query.data?.view, watch = query.data?.watch;
   if (!view) return null;
   return <section aria-labelledby="kong-tech-team" className="space-y-3 rounded-lg border p-4 text-sm" data-testid="kong-tech-team">
     <div>
@@ -47,6 +49,8 @@ export function KongTechTeamSection() {
         <p className="text-xs text-muted-foreground">{row.seen}{row.confirmed ? "" : " En la última revisión no se volvió a ver; falta confirmarlo."} Reparación: {row.repair}{row.prNumber ? ` (#${row.prNumber})` : ""}</p>
       </li>)}</ul>}
     </div>
+
+    {watch === "unreadable" ? <p role="alert">No se pudo leer la segunda vigilancia (errores internos, números, seguridad y publicación).</p> : watch && <KongWatchSection view={watch} />}
 
     <details><summary className="cursor-pointer font-medium">Velocidad de cada parte</summary>
       <table className="mt-2 w-full text-left text-xs"><thead><tr><th>Parte</th><th>Última</th><th>Lo peor de hoy</th><th>Tendencia</th></tr></thead>

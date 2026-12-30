@@ -286,8 +286,9 @@ export function kongTechUrgent(state: KongTechState): KongTechNotice[] {
 type Message = KongTechState["messages"][number];
 /** Same cause the watcher uses when nothing in KONG answers. */
 export const KONG_TECH_OUTAGE_GROUP = "critico:site:caido";
+const OWN_PLACE = [KONG_TECH_OUTAGE_GROUP, "seguridad:abierta"];
 /** At most `urgentPerDay` urgent messages a day, then ONE summary, then silence until tomorrow. */
-export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice[], now: number): (KongTechNotice & { kind: "urgente" | "resumen" }) | null {
+export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice[], now: number, extra: string[] = []): (KongTechNotice & { kind: "urgente" | "resumen" }) | null {
   const retry = (row: Message) => row.state === "unavailable" && now - Date.parse(row.at) >= 60 * 60_000, day = kongTechDay(now);
   const pending = notices.filter(item => {
     const same = state.messages.find(row => row.key === item.key);
@@ -297,14 +298,15 @@ export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice
   if (!pending.length) return null;
   // A message with no available channel was not delivered; anything else counts, also an unconfirmed one.
   // A full outage is always announced: it has its own place outside the daily maximum, once per episode.
-  const outage = pending.find(item => item.group === KONG_TECH_OUTAGE_GROUP);
+  // So is a private door left open (shared/kong-watch-view.ts).
+  const outage = pending.find(item => OWN_PLACE.includes(item.group));
   if (outage) return { ...outage, kind: "urgente" };
-  const used = state.messages.filter(row => row.kind === "urgente" && row.group !== KONG_TECH_OUTAGE_GROUP && row.state !== "unavailable" && kongTechDay(row.at) === day).length;
+  const used = state.messages.filter(row => row.kind === "urgente" && !OWN_PLACE.includes(row.group) && row.state !== "unavailable" && kongTechDay(row.at) === day).length;
   if (used < KONG_TECH_BOUNDS.urgentPerDay) return { ...pending[0], kind: "urgente" };
   const key = `resumen:${day}`, same = state.messages.find(row => row.key === key);
   if (same && !retry(same)) return null;
-  const open = openKongTechIncidents(state).filter(row => stillSeen(state, row));
-  return { key, group: "resumen", kind: "resumen", text: `KONG · Resumen: llegué al máximo de ${KONG_TECH_BOUNDS.urgentPerDay} avisos urgentes por hoy\n${open.length ? `En la última revisión siguen fallando:\n${open.slice(0, 5).map(row => `- ${describeKongTechIncident(row)}`).join("\n")}` : "En la última revisión no se vio ninguno de esos fallos."}\nHoy no mando más avisos urgentes, salvo que KONG se caiga entero. El detalle está en la oficina.` };
+  const open = [...extra, ...openKongTechIncidents(state).filter(row => stillSeen(state, row)).map(describeKongTechIncident)];
+  return { key, group: "resumen", kind: "resumen", text: `KONG · Resumen: llegué al máximo de ${KONG_TECH_BOUNDS.urgentPerDay} avisos urgentes por hoy\n${open.length ? `En la última revisión siguen fallando:\n${open.slice(0, 5).map(text => `- ${text}`).join("\n")}` : "En la última revisión no se vio ninguno de esos fallos."}\nHoy no mando más avisos urgentes, salvo que KONG se caiga entero o quede abierto algo privado. El detalle está en la oficina.` };
 }
 /** Bounded, but a message about an incident that is still open is never forgotten (it would be sent again). */
 export function keepKongTechMessages(state: KongTechState, now: number): Message[] {

@@ -44,8 +44,8 @@ export async function runKongWatchV2(round: KongWatchRound): Promise<KongWatchSt
   const pulls = new Map<number, KongPull>(), running = round.sha ?? before.sha;
   if (running && round.pending && round.readPull) for (const number of missingKongPulls(running, round.release, round.pending).slice(-KONG_RELEASE_DETAILS)) try { pulls.set(number, await round.readPull(number)); } catch { /* its title was not read: said as unknown, never as "no es de seguridad" */ }
   const release = readKongRelease({ runningSha: running, bootAt, release: round.release, pending: round.pending, reason: round.pendingReason, branch: round.branch, pulls, previous: before.release, now: round.now }); signals.push(...release.signals);
-  return kongWatchStateSchema.parse(JSON.parse(await round.store.transact(namespace, async raw => {
+  return parseKongWatchState(await round.store.transact(namespace, async raw => {
     const state = parseKongWatchState(raw);
     return JSON.stringify(kongWatchStateSchema.parse({ ...state, at: new Date(round.now).toISOString(), sha: round.sha ?? state.sha, bootAt, health: health.state, numbers: numbers.state, security: security.state, release: release.state, alerts: applyKongWatchSignals(state.alerts, signals, round.now) }));
-  })));
+  }));
 }

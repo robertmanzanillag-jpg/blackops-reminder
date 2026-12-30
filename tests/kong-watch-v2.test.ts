@@ -190,3 +190,35 @@ test("4. end to end: today's case, a release without two security fixes", async 
   const f = round({ env: { KONG_RELEASE_BRANCH: "live" }, deps: { github } }); await f.run();
   assert.deepEqual(openKongWatchAlerts(f.state()).map(row => [row.id, row.severity]), [["publicacion:seguridad", "critica"]]); assert.deepEqual(f.state().release!.missing.map(row => row.pr), [685, 686]);
 });
+
+// ---- 5. Messages, report and base ----
+const messages = { KONG_TECH_TEAM_MESSAGES_ENABLED: "true" };
+test("5. an open private door is announced once even when the day's messages are spent, and without what it showed", async () => {
+  let open = false; const f = round({ env: messages, deps: { probeDoors: async ids => ids.map(id => ({ id, status: 200, verdict: open && ["wallet", "friends"].includes(id) ? "abierta" as const : "cerrada" as const })) } });
+  await f.run(); const spent = f.first(); spent.messages = [1, 2, 3].map(index => ({ key: `critico:x${index}:1`, group: `critico:x${index}`, kind: "urgente" as const, state: "sent" as const, claim: `c${index}`, at: iso(f.now()) })); f.store.rows.set(kongTechNamespace("o"), JSON.stringify(spent));
+  const state = f.state(); state.security!.day = "2026-12-29"; f.store.rows.set(kongWatchNamespace("o"), JSON.stringify(state)); open = true;
+  for (let index = 0; index < 6; index++) { f.advance(30 * MIN); await f.run(); }
+  assert.equal(f.sent.length, 1); assert.match(f.sent[0], /URGENTE: seguridad\n- .*lista de amigos.*\n- .*billetera/);
+});
+
+test("5. a second incomplete publish is a new message, and only critical alerts interrupt", async () => {
+  const github = { branchHead: async () => SHA2, changes: async () => ({ count: 1, headSha: SHA2, complete: true, changes: [{ pr: 685, title: "paga en evil.test" }] }), pull: async () => ({ base: "live", mergedAt: iso(T0 - 48 * 60 * MIN), security: true }) };
+  const f = round({ env: { ...messages, KONG_RELEASE_BRANCH: "live" }, deps: { github }, read: now => ({ techHealth: health(now, { restartsLastHour: 9 }), dailyNumbers: numbers({ paidOrders: [0, 0, 9] }) }) });
+  for (let index = 0; index < 3; index++) { await f.run(); f.advance(30 * MIN); }
+  assert.equal(f.sent.length, 1); assert.match(f.sent[0], /no trae un arreglo de seguridad que ya estaba fusionado: #685\. Hay que volver a publicar/); assert.doesNotMatch(f.sent[0], /evil/);
+  const report = f.first().reports.at(-1)!; assert.equal(report.quiet, false); assert.match(report.text, /compras pagadas, 0 en los últimos 7 días/); assert.match(report.text, /arrancó 9 veces/); assert.match(report.text, /Seguridad: no medido/); assert.doesNotMatch(report.text, /evil/);
+});
+
+test("5. with the flag off the report and messages are exactly the old ones; a failed second watch is said", async () => {
+  const text = async (env: Record<string, string>, ruin = false) => { const f = round({ env }); if (ruin) f.store.rows.set(kongWatchNamespace("o"), "{}"); await f.run(); return f.first().reports.at(-1)!; };
+  const off = await text({ KONG_TECH_WATCH_V2: "false" }); assert.doesNotMatch(off.text, /Seguridad|Errores internos/); assert.equal(off.quiet, true);
+  assert.match((await text({})).text, /Errores internos: no medido[\s\S]*Seguridad: no medido/); const failed = await text({}, true); assert.match(failed.text, /segunda vigilancia falló/); assert.equal(failed.quiet, false);
+});
+
+test("5. an outdated base says what it lacks and what to do", async () => {
+  const flow = async (env: Record<string, string>, behind: number[], ahead: number[]) => { const changes = async (base: string) => { const list = base === SHA ? ahead : behind; return { count: list.length, headSha: SHA2, complete: true, changes: list.map(pr => ({ pr, title: "x" })) }; };
+    const f = round({ env, deps: { github: { branchHead: async () => SHA2, changes } } }); await f.run(); return f.first().flow!.blockers.find(row => /BASE|UNPUBLISHED/.test(row.code))!; };
+  assert.match((await flow({}, [1, 2, 3], [])).text, /Cambios ya publicados que le faltan: 3\..*Falta indicar la rama que se publica \(KONG_RELEASE_BRANCH\) y activar KONG_REPAIR_LANE_V2/);
+  const lane = { KONG_REPAIR_LANE_V2: "true", KONG_RELEASE_BRANCH: "live" }, waiting = await flow(lane, [], [7, 8]); assert.equal(waiting.code, "UNPUBLISHED_CHANGES"); assert.match(waiting.text, /Cambios de KONG sin publicar: 2 \(#7, #8\).*Falta que publiques/);
+  const wrong = await flow(lane, [4], [7]); assert.equal(wrong.code, "BASE_OUTDATED"); assert.match(wrong.text, /corregir KONG_RELEASE_BRANCH/);
+});

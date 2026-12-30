@@ -156,5 +156,23 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   Limits: once per episode, six hours per cause, three urgent a day, then one summary.
 - `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
 
-Optional root fields of KONG's operations snapshot, absent today: `techHealth` (generatedAt, windowMinutes, requests,
-serverErrors, clientErrors, p95Ms, slowRoutes) and `legalChecks` (checkType, passed, ranAt).
+Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).
+
+### Second watch (`KONG_TECH_WATCH_V2`, off by default, needs `KONG_TECH_TEAM_ENABLED`)
+
+Set it as a repository variable (watcher) and in the BlackOps web (panel). State: namespace `kong-tech-watch-v2`, apart
+from the first watch, so turning it off or going back a version leaves the first one readable. Its failure never stops
+the first watch. It reads optional root fields of the operations snapshot; absent or malformed = "no medido":
+
+- `techHealth` { generatedAt, status, lastHour { measured, minutesMeasured, requests, errors5xx, errorRatePct, p95Ms },
+  topRoutes [{ route, errors5xx, requests, p95Ms }], alerts [{ key, severity, text }], restartsLastHour, dbWaitingMax }.
+  The first 10 minutes of a start are never judged. Until minute 70 the hour still contains them, so only errors and
+  alerts that appear after minute 10 count. `text` is ignored; keys become fixed words; severity `urgent` or `high` counts.
+- `dailyNumbers`: signUps, activeUsers, eventViews, buyTaps, paidOrders, guestlistEntries, each with yesterday,
+  last7Days and previous7Days. Zero in 7 days is an alert only after a week of 5 or more. Contradictions are "medición rota".
+- `release` { sha, startedAt, mergedPullRequests }: used only for the version that is running. What is missing comes
+  from GitHub (`KONG_RELEASE_BRANCH` against the running commit) and needs `KONG_FACTORY_GITHUB_TOKEN`.
+
+Private doors and server files are asked once a day and after a publish, GET and without a session; bodies are never
+kept. A publish or restart is noticed by one light question every office run (15 min) and checked at once.
+Critical alerts send a message; the rest go in the panel and the daily report.
