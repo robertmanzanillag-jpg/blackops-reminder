@@ -5,6 +5,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, keepKongTechMessages, kongTechTarget, kongTechUrgent, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
+import type { KongTechHealth } from "@shared/kong-watch-health";
+import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
+import type { KongPending, KongRelease } from "@shared/kong-watch-release";
+import { emptyKongWatchState, type KongWatchState } from "@shared/kong-watch-alerts";
+import { kongWatchCriticalLines, kongWatchNotices, kongWatchReport } from "@shared/kong-watch-view";
+import { createKongWatchGithub, type KongWatchGithub } from "./kong-watch-github";
+import { configuredKongDoors, probeKongDoors } from "./kong-watch-security";
+import { kongWasPublished, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
 export const kongTechNamespace = (owner: string) => JSON.stringify(["kong-tech-team-v1", owner]);
@@ -17,12 +25,15 @@ export interface KongTechGithub {
 }
 export type KongTechDeps = {
   owner: string; store: RepairStore; env: Env; now: () => number; watch: () => Promise<KongTechPass>;
-  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechOps["techHealth"]; briefAt?: string | null;
+  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; dailyNumbers?: KongDailyNumbers; release?: KongRelease | null; briefAt?: string | null;
     agents?: Parameters<typeof readKongLegalChecks>[0]; legalChecks?: Parameters<typeof readKongLegalChecks>[2] }>;
   readAcademy?: () => Promise<KongTechOrg["academy"]>; lastReview?: () => Promise<string | null>;
   github?: KongTechGithub; bridge?: () => Promise<Bridge | undefined>;
   pull?: () => Promise<{ sourceConnected: boolean; errorCode: string; sourceTotal: number }>;
   awaitingApproval?: () => Promise<number>;
+  /** Second watch only: absent while its flag is off. */
+  watchGithub?: KongWatchGithub;
+  probeDoors?: KongWatchRound["probeDoors"]; probeReady?: Parameters<typeof kongWasPublished>[0]["probe"]; sleep?: (ms: number) => Promise<void>;
   deliver?: (message: string, tag: string) => Promise<boolean>;
 };
 const on = (env: Env, key: string) => env[key] === "true";
@@ -36,6 +47,14 @@ export function kongTechRepairPayload(row: KongTechIncident): KongRepairPayload 
     evidence: { route: target.id === "js" ? "/_expo/static/js/web" : target.path.split("?")[0], httpMethod: "GET", ...(http ? { httpStatus: Number(http) } : {}),
       errorClass: row.kind === "lento" ? "SlowResponse" : row.kind === "pesado" ? "HeavyResponse" : "WatchFailure",
       message: `External check. First observation: ${row.evidence.slice(0, 1).map(item => `${item.at} code=${item.code || "OK"} ms=${item.ms} bytes=${item.bytes}`).join("")}. No source location is known.`, locations: [] } };
+}
+
+/** The first watch keeps its text; the second one adds its own lines and always has room for them. */
+function addKongWatch(report: ReturnType<typeof buildKongTechReport>, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number) {
+  if (ran === "off") return report;
+  const { lines, news } = ran === "ran" ? kongWatchReport(watched, now) : { lines: ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."], news: true };
+  const extra = lines.join("\n").slice(0, 2000);
+  return { ...report, quiet: report.quiet && !news, text: `${report.text.slice(0, 3798 - extra.length)}\n\n${extra}` };
 }
 
 const FINISHED = ["verified", "superseded_unclaimed", "superseded_old_branch"];
@@ -53,8 +72,18 @@ async function readFlow(deps: KongTechDeps, state: KongTechState, entries: Await
   if (!branch) add("RELEASE_BRANCH_REQUIRED", "Falta indicar qué rama de KONG se publica; el reparador se detiene para no trabajar sobre código viejo.");
   else if (!base || !state.sha) add("BASE_NOT_MEASURED", "No pude comprobar sobre qué versión del código trabaja el reparador.");
   else if (base !== state.sha) {
-    if (kongRepairLaneV2(deps.env)) add("UNPUBLISHED_CHANGES", "Hay cambios de KONG fusionados y sin publicar; un arreglo nuevo saldría encima de ellos y espera a que publiques.");
-    else add("BASE_OUTDATED", "El reparador trabaja sobre una copia antigua del código de KONG, distinta de la publicada; ningún arreglo suyo podría publicarse.");
+    if (!deps.watchGithub) {
+      if (kongRepairLaneV2(deps.env)) add("UNPUBLISHED_CHANGES", "Hay cambios de KONG fusionados y sin publicar; un arreglo nuevo saldría encima de ellos y espera a que publiques.");
+      else add("BASE_OUTDATED", "El reparador trabaja sobre una copia antigua del código de KONG, distinta de la publicada; ningún arreglo suyo podría publicarse.");
+    } else {
+      const between = (from: string, to: string) => deps.watchGithub!.pending(from, to).catch(() => null), numbers = (rows: Array<{ pr: number }>) => rows.length ? ` (${rows.slice(0, 5).map(row => `#${row.pr}`).join(", ")}${rows.length > 5 ? ` y ${rows.length - 5} más` : ""})` : "";
+      const total = (row: KongPending) => `${row.complete ? "" : "al menos "}${row.changes.length + row.direct}${numbers(row.changes)}`;
+      // What the running version has and the repairer's copy does not. Nothing = the copy is ahead, not behind.
+      const behind = await between(base, state.sha), lacks = !!behind && behind.changes.length + behind.direct > 0;
+      if (!kongRepairLaneV2(deps.env)) add("BASE_OUTDATED", `El reparador trabaja sobre una copia antigua de KONG${lacks ? `. Cambios ya publicados que le faltan: ${total(behind!)}` : ""}. Ningún arreglo suyo podría publicarse. Falta ${kongReleaseBranch(deps.env) ? "" : "indicar la rama que se publica (KONG_RELEASE_BRANCH) y "}activar KONG_REPAIR_LANE_V2.`);
+      else if (lacks) add("BASE_OUTDATED", `La rama configurada como publicada no es la que está en marcha. Cambios publicados que le faltan: ${total(behind!)}. Falta corregir KONG_RELEASE_BRANCH.`);
+      else { const ahead = await between(state.sha, base); add("UNPUBLISHED_CHANGES", `Cambios de KONG sin publicar: ${ahead ? total(ahead) : "no medido"}. Un arreglo nuevo saldría encima de ellos. Falta que publiques KONG.`); }
+    }
   }
   if (!entries) add("JOURNAL_NOT_READ", "No pude leer el registro de reparaciones.");
   const pull = await deps.pull?.().catch(() => null) ?? null;
@@ -73,7 +102,9 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     parseKongTechState(await deps.store.transact(namespace, async raw => { const state = parseKongTechState(raw); return JSON.stringify(kongTechStateSchema.parse(change(state) || state)); }));
   let due = false;
   await mutate(state => { due = !state.lastCheckAt || started - Date.parse(state.lastCheckAt) >= KONG_TECH_INTERVAL_MS; if (due) state.lastCheckAt = new Date(started).toISOString(); });
-  if (!due) return { state: "not_due" as const };
+  // Between rounds, a publish is checked at once instead of waiting for its turn.
+  const justPublished = !due && !!deps.probeReady && kongWatchV2(deps.env) && await kongWasPublished({ owner: deps.owner, store: deps.store, probe: deps.probeReady, sleep: deps.sleep });
+  if (!due) { if (!justPublished) return { state: "not_due" as const }; await mutate(state => { state.lastCheckAt = new Date(started).toISOString(); }); }
 
   const pass = await deps.watch(), at = new Date(pass.at).toISOString();
   let state = await mutate(current => applyKongTechPass(current, pass));
@@ -81,10 +112,12 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   // Read-only context. Each source fails on its own and is then reported as not measured.
   let ops: KongTechOps = { checkedAt: at, ok: false, errorCode: "NOT_CONFIGURED", bugs: null, techHealth: null };
   let org: KongTechOrg = { checkedAt: at, kongRead: false, briefAt: null, legal: readKongLegalChecks([], started), legalAt: null, areas: {}, repairAt: null, reviewAt: await deps.lastReview?.().catch(() => null) ?? null, academy: await deps.readAcademy?.().catch(() => null) ?? null };
+  let health: KongTechHealth | null = null, numbers: KongDailyNumbers = null, release: KongRelease | null = null;
   if (deps.readOps) try {
     const read = await deps.readOps(), agents = read.agents || [], stamp = (value: string | null | undefined) => value ? new Date(value).toISOString() : null;
+    health = read.techHealth; numbers = read.dailyNumbers ?? null; release = read.release ?? null;
     org = { ...org, kongRead: true, briefAt: stamp(read.briefAt), legal: readKongLegalChecks(agents, started, read.legalChecks), legalAt: stamp(agents.find(agent => agent.id === "legal_audit")?.lastRunAt), areas: readKongAreas(agents) };
-    ops = { checkedAt: at, ok: true, errorCode: null, techHealth: read.techHealth, bugs: read.bugs && { open: read.bugs.length, affectedUsers: read.bugs.reduce((sum, bug) => sum + bug.affectedUsers, 0),
+    ops = { checkedAt: at, ok: true, errorCode: null, techHealth: null, bugs: read.bugs && { open: read.bugs.length, affectedUsers: read.bugs.reduce((sum, bug) => sum + bug.affectedUsers, 0),
       top: [...read.bugs].sort((a, b) => b.affectedUsers - a.affectedUsers || b.occurrences - a.occurrences).slice(0, 5).map(bug => bug.summary.slice(0, 200)) } };
   } catch (error) { ops = { ...ops, errorCode: failure(error) }; }
   state.ops = ops;
@@ -99,6 +132,10 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   const published = new Map<string, KongTechChange[]>();
   for (const version of state.versions.filter(item => !item.changes).slice(-2)) if (deps.github)
     try { published.set(version.sha, (await deps.github.changes(version.previous, version.sha)).changes.slice(0, KONG_TECH_BOUNDS.ready)); } catch { /* stays "no medido" */ }
+
+  // Second watch, behind its own flag. Its failure never stops the first one.
+  let watchV2: "off" | "ran" | "failed" = "off", watched: KongWatchState = emptyKongWatchState();
+  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => row.key.slice(7)), release, branch, github: deps.watchGithub }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
@@ -139,7 +176,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
     for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
     const today = kongTechDay(started);
-    current.reports = [...current.reports.filter(item => item.day !== today), buildKongTechReport(current, started)].slice(-KONG_TECH_BOUNDS.reports);
+    current.reports = [...current.reports.filter(item => item.day !== today), addKongWatch(buildKongTechReport(current, started), watchV2, watched, started)].slice(-KONG_TECH_BOUNDS.reports);
   });
 
   // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
@@ -161,7 +198,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
       await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
       return true;
     };
-    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => nextKongTechNotice(current, kongTechUrgent(current), deps.now()))) break;
+    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => watchV2 === "off" ? nextKongTechNotice(current, kongTechUrgent(current), deps.now())
+      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...kongTechUrgent(current)], deps.now(), kongWatchCriticalLines(watched)))) break;
     // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
     const day = kongTechReportDue(started);
     if (day) await send(current => {
@@ -171,7 +209,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     });
   }
   return { state: "ran" as const, checks: pass.checks.length, failed: pass.checks.filter(check => !check.ok).length, skipped: pass.skipped.length, open: openKongTechIncidents(state).length,
-    repairsSent: sent, messagesSent: messages, notMeasured: [...(ops.ok ? [] : ["ops"]), ...(ready.measured ? [] : ["ready"])], blockers: flow.blockers.map(item => item.code) };
+    repairsSent: sent, messagesSent: messages, watchV2, notMeasured: [...(ops.ok ? [] : ["ops"]), ...(ready.measured ? [] : ["ready"])], blockers: flow.blockers.map(item => item.code) };
 }
 
 /** GET-only client for the fixed private KONG repository. */
@@ -205,7 +243,9 @@ export async function configuredKongTechTeam(env: NodeJS.ProcessEnv = process.en
   const owner = getSystemUserId(), store = await getCouncilStore(), githubToken = env.KONG_FACTORY_GITHUB_TOKEN?.trim();
   return { owner, store, env, now: Date.now, watch: () => runKongTechWatch(),
     ...(env.KONG_OFFICE_READ_TOKEN ? { readOps: async () => (await import("./office-kong")).readOfficeKongTech() } : {}),
-    ...(githubToken ? { github: createKongTechGithub(githubToken) } : {}),
+    ...(githubToken ? { github: createKongTechGithub(githubToken), ...(kongWatchV2(env) ? { watchGithub: createKongWatchGithub(githubToken) } : {}) } : {}),
+    probeReady: async () => (await import("./kong-tech-watch")).readKongReady(),
+    probeDoors: doors => probeKongDoors(doors),
     bridge: async () => (await import("./kong-repair-runtime")).getKongRepairBridge(),
     pull: async () => (await import("./kong-repair-pull")).readRepairPullStatus(store, owner, Date.now()),
     awaitingApproval: async () => { const raw = await store.read(JSON.stringify(["kong-mirror-reports-v1", owner])); return raw ? (JSON.parse(raw).entries as Array<{ status?: string }>).filter(entry => entry.status === "carded").length : 0; },

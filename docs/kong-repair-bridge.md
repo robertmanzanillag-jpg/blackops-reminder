@@ -156,5 +156,36 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   Limits: once per episode, six hours per cause, three urgent a day, then one summary.
 - `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
 
-Optional root fields of KONG's operations snapshot, absent today: `techHealth` (generatedAt, windowMinutes, requests,
-serverErrors, clientErrors, p95Ms, slowRoutes) and `legalChecks` (checkType, passed, ranAt).
+Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).
+
+### Second watch (`KONG_TECH_WATCH_V2`, off by default, needs `KONG_TECH_TEAM_ENABLED`)
+
+Set it as a repository variable (watcher) and in the BlackOps web (panel). State: namespace `kong-tech-watch-v2`, apart
+from the first watch, so turning it off or going back a version leaves the first one readable. Its failure never stops
+the first watch. It reads optional root fields of the operations snapshot; absent or malformed = "no medido":
+
+- `techHealth` { generatedAt, status, lastHour { measured, minutesMeasured, requests, errors5xx, errorRatePct, p95Ms },
+  topRoutes [{ route, errors5xx, requests, p95Ms }], alerts [{ key, severity, text }], restartsLastHour, dbWaitingMax }.
+  The hour is judged only when all of it comes after minute 10 of the start, so from minute 70. Restarts are judged at
+  any age. More errors than requests = "no medido". `text` is ignored; keys become fixed words.
+- `dailyNumbers`: signUps, activeUsers, eventViews, buyTaps, paidOrders, guestlistEntries, each with yesterday,
+  last7Days and previous7Days, plus `day` (the last closed day in Miami). Any other day, or none, is "no medido".
+  Zero in 7 days is an alert only after a week of 5 or more. "Medición rota" needs 3 or more over 7 days against zero.
+- `release` { sha, startedAt, mergedPullRequests }: used only for the version that is running.
+
+What a publish left out comes from GitHub (`KONG_RELEASE_BRANCH`, `KONG_FACTORY_GITHUB_TOKEN`). A change is called
+missing only when the files prove it: none of it is running, a file is still as before, and the branch still carries it.
+Reverts, rebased or partial changes, incomplete lists and versions outside the branch are "no lo pude comprobar". "Ya
+estaba fusionado" also needs that this watch saw the version change, and a merge at least 15 minutes before the start.
+
+Doors are asked once a day and after a publish, GET and without a session; bodies are never kept. This repository is
+public: it only names well-known server files. KONG's private addresses come from the optional secret
+`KONG_WATCH_PRIVATE_DOORS`, a JSON list of up to 16 `{ "path": "/…", "label": "words for the owner", "file": true? }`.
+Absent or malformed = "no medido", never an error and never printed. At most three immediate messages a day, then one.
+ Open = data in sight; closed = KONG itself refuses; challenge pages, other hosts and anything else = "no medida".
+A publish or restart is noticed by one light question between rounds (15 min) and checked at once.
+
+Phone screens are read from the row of `script/kong-screens.ts` (`["kong-screens-v1", owner]`). Blank in the two latest
+runs that could look = critical. A screen KONG advertises and does not have yet is told in one daily report, once. Older than 7 hours or absent = "no medido".
+
+Critical alerts send a message; the rest go in the panel and the daily report.
