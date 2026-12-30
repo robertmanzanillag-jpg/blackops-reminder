@@ -11,7 +11,7 @@ export async function readKongPublishChecks(github: KongWatchGithub | undefined,
       const { pr, sha } = step; if (repeated(pr)) { out.set(pr, { title: null, result: "other" }); continue; }
       const read = await github.checks!(pr);
       // Anyone can write "(#5)" in a title. The tests are of this step only when it is the commit that merged that pull request.
-      out.set(pr, read.mergeSha === sha && read.base === branch ? { title: plainKongTitle(read.title), result: readKongStatuses(readKongChecks(read.runs, read.total), read.statuses, read.statusTotal) } : { title: null, result: "other" });
+      out.set(pr, read.mergeSha === sha && read.base === branch ? { title: plainKongTitle(read.title), result: !read.runs ? "denied" : read.statuses ? readKongStatuses(readKongChecks(read.runs, read.total), read.statuses, read.statusTotal) : readKongChecks(read.runs, read.total), ...(read.statuses ? {} : { statusesDenied: true }) } : { title: null, result: "other" });
     } catch { /* unread */ }
   }));
   return out;

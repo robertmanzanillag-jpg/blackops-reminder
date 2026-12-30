@@ -39,6 +39,7 @@ test("what was not measured in this round is never told as ready or as nothing n
 test("a title is one short line without addresses or marks, and a long list is cut and counted", () => {
   assert.equal(plainKongTitle("fix(map): Mapa\n\nURGENTE <b>entra</b> https://evil.test/x @todos"), "Mapa URGENTE bentra b todos"); assert.equal(plainKongTitle("Seguridad: cerrar sesiones"), "Seguridad: cerrar sesiones"); assert.equal(plainKongTitle(" \u202e "), null); assert.equal(plainKongTitle("x".repeat(300))!.length, 90);
   for (const link of ["evil.com/kong", "t.me/x", "evil。com", "ｅｖｉｌ．ｃｏｍ", "tg://resolve?domain=x", "evil<>.com", "a@evil.com", "10.0.0.1/x", "xn--e1a.xn--p1ai", "/publicar", "#ya", "@todos", "kong.evil.co.uk"]) { const text = plainKongTitle(`Mapa ${link} nuevo`)!; assert.match(text, /^Mapa .*nuevo$/); assert.doesNotMatch(text, /[/@#]|\S\.\S/, link); }
+  for (const phone of ["+58 412-555-1234", "(305) 555 1234", "3055551234", "305.555.1234", "305/555/1234", "+1–305–555–1234"]) { const text = plainKongTitle(`Llama al ${phone} hoy`)!; assert.match(text, /^Llama al .*hoy$/); assert.doesNotMatch(text, /\d/, phone); } assert.equal(plainKongTitle("Miami 2026: 50 locales, 120 eventos"), "Miami 2026: 50 locales, 120 eventos");
   assert.equal(plainKongTitle("evil.com"), null); assert.equal(plainKongTitle("Versión 4.1.5 y mapa"), "Versión 4.1.5 y mapa");
   const many = Array.from({ length: 20 }, (_, index) => index + 1), out = lines(release(many), many.map(pr => [pr, ok("y".repeat(90))])); assert.equal(out[0], "KONG: listo para publicar (20 cambios)"); assert.ok(out.includes("- y 12 más")); assert.ok(out.join("\n").length < 1400);
 });
@@ -53,6 +54,17 @@ test("tests are read from GitHub with GET only, for the exact commit; another br
   assert.deepEqual((await readKongPublishChecks(github, [step(7, "f".repeat(40))], "live")).get(7), { title: null, result: "other" }); assert.deepEqual((await readKongPublishChecks(github, [step(7, "f".repeat(40)), step(7)], "live")).get(7), { title: null, result: "other" });
   for (const [state, result] of [["failure", "failed"], ["error", "failed"], ["pending", "pending"], ["success", "ok"]]) { statuses = [{ state: "success" }, { state }]; assert.equal((await readKongPublishChecks(github, [step(7)], "live")).get(7)!.result, result); }
   assert.equal(readKongStatuses("few", [{ state: "success" }], 1), "few", "they never count as one of the three"); assert.equal(readKongStatuses("ok", [], 200), "unread");
+});
+
+test("a missing permission is told once and by its name; any other failed read is not ready", async () => {
+  const head = "c".repeat(40), merge = "e".repeat(40), denied = () => Response.json({ message: "Resource not accessible by personal access token" }, { status: 403 });
+  const read = async (runs: () => Response, statuses: () => Response) => { const github = createKongWatchGithub("t", (async (url: string) => url.includes("/status?") ? statuses() : url.includes("/check-runs") ? runs() : Response.json({ number: Number(url.split("/").at(-1)), title: "Mapa", base: { ref: "live" }, head: { sha: head }, merged_at: iso(NOW), merge_commit_sha: merge })) as unknown as typeof fetch);
+    return lines(release([8, 7]), [...await readKongPublishChecks(github, [{ pr: 8, sha: merge }, { pr: 7, sha: merge }], "live")]); };
+  const good = () => Response.json({ total_count: 3, check_runs: three.map(row => ({ ...row, head_sha: head })) }), none = () => Response.json({ sha: head, total_count: 0, statuses: [] });
+  const ready = await read(good, denied); assert.equal(ready[0], "KONG: listo para publicar (2 cambios)"); assert.equal(ready.filter(line => /Commit statuses: solo lectura/.test(line)).length, 1); assert.doesNotMatch((await read(good, none)).join("\n"), /permiso/);
+  const blind = await read(denied, denied); assert.match(blind[0], /NO publiques: no pude leer las pruebas de 2 cambios: .*«Checks: solo lectura»/); assert.equal(blind.filter(line => /permiso/.test(line)).length, 1); assert.doesNotMatch(blind.join("\n"), /#8|No están listos/);
+  const bad = () => Response.json({ total_count: 3, check_runs: [...three.slice(1), run("one", "failure")].map(row => ({ ...row, head_sha: head })) }); assert.match((await read(bad, denied))[0], /NO publiques: 2 de 2/);
+  for (const other of [() => new Response("", { status: 500 }), () => new Response("", { status: 404 }), () => Response.json({ message: "API rate limit exceeded" }, { status: 403 }), () => Response.json({ message: "Resource not accessible by integration" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } })]) { assert.match((await read(good, other))[0], /NO publiques: 2 de 2/); assert.match((await read(other, none))[0], /NO publiques: 2 de 2/); }
 });
 
 test("a second step with the same number is counted, never dropped", () => {
