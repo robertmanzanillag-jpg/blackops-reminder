@@ -5,7 +5,7 @@ import { apiRequest } from "@/lib/queryClient";
 
 const ENDPOINT = "/api/kong-repairs";
 const REFRESH_INTERVAL_MS = 60_000;
-const SOURCE_MAX_AGE_MS = 30 * 60_000;
+const SOURCE_MAX_AGE_MS = 45 * 60_000;
 const MAKER_MAX_AGE_MS = 45 * 60_000;
 
 type RepairResponse = {

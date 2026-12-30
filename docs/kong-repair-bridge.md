@@ -84,7 +84,7 @@ Only after PRs, independent review and QA:
   explicit `KONG_REPAIR_WORKER_IDS`.
 
 Owner status separates configuration, actual private GitHub preflight, durable
-source-read timestamps (fresh within two polling intervals), actual maker
+source-read timestamps (fresh within three polling intervals: one lost read is not a lost connection), actual maker
 heartbeat (fresh within 30 minutes), checking and deployed verification. A
 recent idle poll means an idle connected worker, not missing execution.
 Independent checking may use the immutable receipt produced by a separate fresh
@@ -142,6 +142,15 @@ V2 writes a new status and a `baseBranch` field that older code rejects as `REPA
 
 **Rollback.** Turn `KONG_REPAIR_LANE_V2` off and keep this code. Reverting the code after V2 has written once makes
 the journal unreadable to the older version and stops all KONG repairs. Never edit the journal to work around it.
+
+## Places and reading
+
+- Three open repairs at most. A failed draft, a discarded pull request and a fix KONG already runs free their place; the
+  claim and the record stay and nothing is replayed. An uncertain attempt keeps its place. Three handoffs a day, as before.
+- KONG is read by `script/kong-tech-team.ts` in the cloud office job every 15 minutes, and by the web's timer while it is
+  awake. One reader at a time (`["kong-repair-pull-turn-v1", owner]`, five minutes at most).
+- That job reads and queues. To hand off from there too it needs `GITHUB_TOKEN`, `KONG_REPAIR_HANDOFF_ENABLED`,
+  `KONG_REPAIR_CHECKER_ENGINE_COMMIT` and `KONG_CLOUD_WORKER_ENABLED` in its environment; otherwise the web does it.
 
 ## KONG technical team
 
