@@ -7,7 +7,8 @@ import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongT
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
-import { kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
+import { isSecurityChange, type KongPending, type KongPull, type KongRelease } from "@shared/kong-watch-release";
+import { kongWasPublished, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
 export const kongTechNamespace = (owner: string) => JSON.stringify(["kong-tech-team-v1", owner]);
@@ -17,16 +18,17 @@ export interface KongTechGithub {
   /** What `head` has that `base` does not, summarized by merged pull request. */
   changes(base: string, head: string): Promise<{ count: number; headSha: string; changes: KongTechChange[]; complete: boolean }>;
   branchHead(branch: string): Promise<string>;
+  pull?(number: number): Promise<KongPull>;
 }
 export type KongTechDeps = {
   owner: string; store: RepairStore; env: Env; now: () => number; watch: () => Promise<KongTechPass>;
-  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; dailyNumbers?: KongDailyNumbers; briefAt?: string | null;
+  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; dailyNumbers?: KongDailyNumbers; release?: KongRelease | null; briefAt?: string | null;
     agents?: Parameters<typeof readKongLegalChecks>[0]; legalChecks?: Parameters<typeof readKongLegalChecks>[2] }>;
   readAcademy?: () => Promise<KongTechOrg["academy"]>; lastReview?: () => Promise<string | null>;
   github?: KongTechGithub; bridge?: () => Promise<Bridge | undefined>;
   pull?: () => Promise<{ sourceConnected: boolean; errorCode: string; sourceTotal: number }>;
   awaitingApproval?: () => Promise<number>;
-  probeDoors?: KongWatchRound["probeDoors"];
+  probeDoors?: KongWatchRound["probeDoors"]; probeReady?: Parameters<typeof kongWasPublished>[0]["probe"]; sleep?: (ms: number) => Promise<void>;
   deliver?: (message: string, tag: string) => Promise<boolean>;
 };
 const on = (env: Env, key: string) => env[key] === "true";
@@ -77,7 +79,9 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     parseKongTechState(await deps.store.transact(namespace, async raw => { const state = parseKongTechState(raw); return JSON.stringify(kongTechStateSchema.parse(change(state) || state)); }));
   let due = false;
   await mutate(state => { due = !state.lastCheckAt || started - Date.parse(state.lastCheckAt) >= KONG_TECH_INTERVAL_MS; if (due) state.lastCheckAt = new Date(started).toISOString(); });
-  if (!due) return { state: "not_due" as const };
+  // Between rounds, a publish is checked at once instead of waiting for its turn.
+  const justPublished = !!deps.probeReady && kongWatchV2(deps.env) && await kongWasPublished({ owner: deps.owner, store: deps.store, probe: deps.probeReady, sleep: deps.sleep });
+  if (!due) { if (!justPublished) return { state: "not_due" as const }; await mutate(state => { state.lastCheckAt = new Date(started).toISOString(); }); }
 
   const pass = await deps.watch(), at = new Date(pass.at).toISOString();
   let state = await mutate(current => applyKongTechPass(current, pass));
@@ -85,10 +89,10 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   // Read-only context. Each source fails on its own and is then reported as not measured.
   let ops: KongTechOps = { checkedAt: at, ok: false, errorCode: "NOT_CONFIGURED", bugs: null, techHealth: null };
   let org: KongTechOrg = { checkedAt: at, kongRead: false, briefAt: null, legal: readKongLegalChecks([], started), legalAt: null, areas: {}, repairAt: null, reviewAt: await deps.lastReview?.().catch(() => null) ?? null, academy: await deps.readAcademy?.().catch(() => null) ?? null };
-  let health: KongTechHealth | null = null, numbers: KongDailyNumbers = null;
+  let health: KongTechHealth | null = null, numbers: KongDailyNumbers = null, release: KongRelease | null = null;
   if (deps.readOps) try {
     const read = await deps.readOps(), agents = read.agents || [], stamp = (value: string | null | undefined) => value ? new Date(value).toISOString() : null;
-    health = read.techHealth; numbers = read.dailyNumbers ?? null;
+    health = read.techHealth; numbers = read.dailyNumbers ?? null; release = read.release ?? null;
     org = { ...org, kongRead: true, briefAt: stamp(read.briefAt), legal: readKongLegalChecks(agents, started, read.legalChecks), legalAt: stamp(agents.find(agent => agent.id === "legal_audit")?.lastRunAt), areas: readKongAreas(agents) };
     ops = { checkedAt: at, ok: true, errorCode: null, techHealth: null, bugs: read.bugs && { open: read.bugs.length, affectedUsers: read.bugs.reduce((sum, bug) => sum + bug.affectedUsers, 0),
       top: [...read.bugs].sort((a, b) => b.affectedUsers - a.affectedUsers || b.occurrences - a.occurrences).slice(0, 5).map(bug => bug.summary.slice(0, 200)) } };
@@ -96,11 +100,11 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   state.ops = ops;
   const branch = kongReleaseBranch(deps.env), awaitingApproval = await deps.awaitingApproval?.().catch(() => null) ?? null;
   const ready: KongTechReady = { checkedAt: at, measured: false, reason: null, headSha: null, count: 0, changes: [], awaitingApproval, awaitingDeployment: [] };
-  let pending: Set<number> | null = null;
+  let pending: Set<number> | null = null, unpublished: KongPending | null = null;
   if (!deps.github) ready.reason = "sin acceso de lectura al código de KONG";
   else if (!branch) ready.reason = "falta indicar qué rama se publica";
   else if (!state.sha) ready.reason = "KONG no dijo qué versión tiene publicada";
-  else try { const diff = await deps.github.changes(state.sha, branch); Object.assign(ready, { measured: true, headSha: diff.headSha, count: diff.count, changes: diff.changes.slice(0, KONG_TECH_BOUNDS.ready) }); if (diff.complete) pending = new Set(diff.changes.flatMap(item => item.pr ? [item.pr] : [])); }
+  else try { const diff = await deps.github.changes(state.sha, branch); Object.assign(ready, { measured: true, headSha: diff.headSha, count: diff.count, changes: diff.changes.slice(0, KONG_TECH_BOUNDS.ready) }); unpublished = { numbers: diff.changes.flatMap(item => item.pr ? [item.pr] : []), complete: diff.complete }; if (diff.complete) pending = new Set(diff.changes.flatMap(item => item.pr ? [item.pr] : [])); }
   catch { ready.reason = "GitHub no respondió"; }
   const published = new Map<string, KongTechChange[]>();
   for (const version of state.versions.filter(item => !item.changes).slice(-2)) if (deps.github)
@@ -108,7 +112,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
 
   // Second watch, behind its own flag. Its failure never stops the first one.
   let watchV2: "off" | "ran" | "failed" = "off";
-  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, release, pending: unpublished, pendingReason: ready.reason, branch, readPull: deps.github?.pull }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
@@ -200,12 +204,21 @@ export function createKongTechGithub(token: string, request: typeof fetch = fetc
   return { branchHead, async changes(base, head) {
     const headSha = /^[a-f0-9]{40}$/.test(head) ? head : await branchHead(head);
     if (headSha === base) return { count: 0, headSha, changes: [], complete: true };
-    const diff = await get(`compare/${base}...${headSha}?per_page=100`), commits: Array<{ commit?: { message?: unknown } }> = Array.isArray(diff?.commits) ? diff.commits : [];
+    const commits: Array<{ commit?: { message?: unknown } }> = []; let ahead = 0;
+    for (let page = 1; page <= 5; page++) {
+      const diff = await get(`compare/${base}...${headSha}?per_page=100&page=${page}`), rows = Array.isArray(diff?.commits) ? diff.commits : [];
+      ahead = Number(diff?.ahead_by) || 0; commits.push(...rows); if (rows.length < 100 || commits.length >= ahead) break;
+    }
     const rows = commits.map(row => { const lines = String(row.commit?.message ?? "").replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").split("\n").map(line => line.trim()).filter(Boolean), pr = /^Merge pull request #(\d{1,9}) from /.exec(lines[0] || "")?.[1], squash = /\(#(\d{1,9})\)$/.exec(lines[0] || "")?.[1];
       return { pr: pr || squash ? Number(pr || squash) : null, title: ((pr ? lines[1] : lines[0]) || "Cambio sin título").slice(0, 160) }; });
     const merged = rows.filter(row => row.pr);
     // With merges, the count is of merged changes; otherwise GitHub's own count of commits.
-    return { headSha, count: merged.length || Number(diff?.ahead_by) || 0, changes: (merged.length ? merged : rows).reverse(), complete: Number(diff?.ahead_by) === commits.length };
+    return { headSha, count: merged.length || ahead, changes: (merged.length ? merged : rows).reverse(), complete: ahead === commits.length };
+  }, async pull(number) {
+    const pull = await get(`pulls/${number}`), labels = Array.isArray(pull?.labels) ? pull.labels.map((label: { name?: unknown }) => String(label?.name ?? "")) : [];
+    if (pull?.number !== number || typeof pull.title !== "string" || typeof pull.base?.ref !== "string") throw Error("GITHUB_READ_INVALID");
+    // The title itself goes no further than this line.
+    return { base: pull.base.ref, mergedAt: typeof pull.merged_at === "string" ? pull.merged_at : null, security: isSecurityChange([pull.title, ...labels]) };
   } };
 }
 
@@ -216,6 +229,7 @@ export async function configuredKongTechTeam(env: NodeJS.ProcessEnv = process.en
   return { owner, store, env, now: Date.now, watch: () => runKongTechWatch(),
     ...(env.KONG_OFFICE_READ_TOKEN ? { readOps: async () => (await import("./office-kong")).readOfficeKongTech() } : {}),
     ...(githubToken ? { github: createKongTechGithub(githubToken) } : {}),
+    probeReady: async () => (await import("./kong-tech-watch")).readKongReady(),
     probeDoors: async ids => (await import("./kong-watch-security")).probeKongDoors(ids),
     bridge: async () => (await import("./kong-repair-runtime")).getKongRepairBridge(),
     pull: async () => (await import("./kong-repair-pull")).readRepairPullStatus(store, owner, Date.now()),

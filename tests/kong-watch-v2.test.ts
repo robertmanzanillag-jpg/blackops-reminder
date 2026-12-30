@@ -5,8 +5,9 @@ import { kongTechHealthSchema, readKongHealth, type KongHealthState, type KongTe
 import { kongDailyNumbersSchema, readKongNumbers, type KongNumber } from "../shared/kong-watch-numbers";
 import { KONG_DOORS, readKongDoors } from "../shared/kong-watch-security";
 import { probeKongDoors } from "../server/kong-watch-security";
+import { isSecurityChange, readKongRelease, type KongPull } from "../shared/kong-watch-release";
 import { emptyKongTechState, KONG_TECH_TARGETS, parseKongTechState, type KongTechCheck } from "../shared/kong-tech-team";
-import { kongTechNamespace, runKongTechTeam, type KongTechDeps } from "../server/kong-tech-team";
+import { createKongTechGithub, kongTechNamespace, runKongTechTeam, type KongTechDeps } from "../server/kong-tech-team";
 import { kongWatchNamespace, latestKongStart } from "../server/kong-watch-v2";
 
 const T0 = Date.parse("2026-12-30T15:00:00Z"), MIN = 60_000, SHA = "a".repeat(40), SHA2 = "b".repeat(40);
@@ -143,4 +144,49 @@ test("3. everything once a day and after a publish; in between only what is not 
   assert.deepEqual(openKongWatchAlerts(f.state()).map(row => [row.id, row.severity]), [["seguridad:wallet", "critica"]]);
   open = false; f.advance(30 * MIN); await f.run(); assert.equal(asked.at(-1), 1); assert.equal(openKongWatchAlerts(f.state()).length, 0);
   f.advance(14 * 60 * MIN); await f.run(); assert.equal(asked.at(-1), 13, "next day");
+});
+
+// ---- 4. After every publish ----
+const BOOT = iso(T0 - 60 * MIN), before = iso(T0 - 120 * MIN), after = iso(T0 - 5 * MIN);
+const compare = (pending: Array<[number, Partial<KongPull>]>, over: Partial<Parameters<typeof readKongRelease>[0]> = {}) => readKongRelease({ runningSha: SHA, bootAt: BOOT, release: null, pending: { numbers: pending.map(row => row[0]), complete: true }, reason: null, branch: "live",
+  pulls: new Map(pending.map(([pr, pull]) => [pr, { base: "live", mergedAt: before, security: false, ...pull }])), previous: null, now: T0, ...over });
+
+test("4. a security fix merged before the publish and left out is critical; merged later it is only waiting", () => {
+  const out = compare([[685, { security: true }], [686, { security: true }], [690, {}], [691, { mergedAt: after }], [700, { base: "other" }]]);
+  assert.deepEqual(bad(out.signals), ["publicacion:seguridad", "publicacion:fuera"]); assert.equal(out.signals[0].severity, "critica");
+  assert.match(out.signals[0].text, /no trae 2 arreglos de seguridad.*#685, #686\. Hay que volver a publicar/); assert.match(out.signals[1].text, /#690\.$/); assert.doesNotMatch(JSON.stringify(out), /700/);
+  assert.deepEqual(bad(compare([[1, { security: true, mergedAt: after }]]).signals), ["publicacion:espera"]);
+  assert.ok(compare([]).signals.every(row => row.verdict === "ok"));
+});
+
+test("4. what KONG says it carries is respected only for the same version, and doubt never closes an alert", () => {
+  const release = { sha: SHA, startedAt: BOOT, mergedPullRequests: [685] };
+  assert.deepEqual(bad(compare([[685, { security: true }]], { release }).signals), []); assert.deepEqual(bad(compare([[685, { security: true }]], { release: { ...release, sha: SHA2 } }).signals), ["publicacion:seguridad"]);
+  assert.ok(compare([[5, {}]], { pulls: new Map() }).signals.every(row => row.verdict === "unknown"), "titles not read"); assert.ok(compare([], { pending: { numbers: [], complete: false } }).signals.every(row => row.verdict === "unknown"));
+  const none = compare([], { pending: null, reason: "falta indicar qué rama se publica" }); assert.deepEqual([none.signals.length, none.state!.measured], [0, false]);
+  const restarted = compare([[8, { mergedAt: after }]], { previous: compare([]).state, bootAt: iso(T0) }); assert.deepEqual(bad(restarted.signals), [], "a restart is not a publish");
+});
+
+test("4. the word is found in titles and labels, and titles go nowhere", async () => {
+  assert.ok(isSecurityChange(["Seguridad: cerrar códigos"])); assert.ok(isSecurityChange(["x", "security"])); assert.equal(isSecurityChange(["Inseguridades", "insecurity"]), false);
+  const github = createKongTechGithub("t", (async (url: string) => Response.json(url.includes("/pulls/") ? { number: 9, title: "Seguridad evil.test", labels: [], base: { ref: "live" }, merged_at: before }
+    : { ahead_by: 101, commits: url.endsWith("page=1") ? Array(100).fill({ commit: { message: "wip" } }) : [{ commit: { message: "Merge pull request #9 from a/b\n\nx" } }] })) as unknown as typeof fetch);
+  assert.deepEqual(await github.pull!(9), { base: "live", mergedAt: before, security: true });
+  const diff = await github.changes(SHA, SHA2); assert.deepEqual([diff.complete, diff.count, diff.changes[0].pr], [true, 1, 9], "beyond the first hundred commits");
+});
+
+test("4. a publish between rounds is waited for and checked at once; nothing new keeps the half hour", async () => {
+  let sha = SHA, boot = T0 - 86_400_000, answers: boolean[] = [], probes = 0; const waits: number[] = [];
+  const f = round({ sha: () => sha, boot: () => boot, deps: { sleep: async ms => { waits.push(ms); }, probeReady: async () => { probes++; const ready = answers.shift() ?? true; return { ready, sha: ready ? sha : null, bootAt: ready ? iso(boot) : null }; } } });
+  assert.equal((await f.run()).state, "ran"); f.advance(15 * MIN); assert.equal((await f.run()).state, "not_due"); assert.equal(probes, 1, "the first round has nothing to compare with");
+  sha = SHA2; boot = f.now(); answers = [false, false]; f.advance(MIN); assert.equal((await f.run()).state, "ran"); assert.deepEqual(waits, [15_000, 15_000]);
+  f.advance(15 * MIN); assert.equal((await f.run()).state, "not_due"); boot = f.now(); f.advance(MIN); assert.equal((await f.run()).state, "ran", "a restart counts too");
+  answers = [false, false, false, false]; f.advance(5 * MIN); assert.equal((await f.run()).state, "not_due", "never ready: the ordinary round will say it");
+  const off = round({ env: { KONG_TECH_WATCH_V2: "false" }, deps: { probeReady: async () => { throw Error("must not ask"); } } }); await off.run(); off.advance(MIN); assert.equal((await off.run()).state, "not_due");
+});
+
+test("4. end to end: today's case, a release without two security fixes", async () => {
+  const github = { branchHead: async () => SHA2, changes: async () => ({ count: 2, headSha: SHA2, complete: true, changes: [{ pr: 685, title: "Seguridad" }, { pr: 686, title: "Seguridad" }] }), pull: async () => ({ base: "live", mergedAt: iso(T0 - 48 * 60 * MIN), security: true }) };
+  const f = round({ env: { KONG_RELEASE_BRANCH: "live" }, deps: { github } }); await f.run();
+  assert.deepEqual(openKongWatchAlerts(f.state()).map(row => [row.id, row.severity]), [["publicacion:seguridad", "critica"]]); assert.deepEqual(f.state().release!.missing.map(row => row.pr), [685, 686]);
 });

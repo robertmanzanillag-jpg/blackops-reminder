@@ -43,6 +43,15 @@ export function checkKongData(id: string, text: string, now = Date.now()): { sha
   return null;
 }
 
+/** One light question between rounds: is KONG ready, and which version and start is it? */
+export async function readKongReady(options: { fetch?: typeof fetch; now?: () => number } = {}): Promise<{ ready: boolean; sha: string | null; bootAt: string | null }> {
+  try {
+    const response = await (options.fetch ?? fetch)(`${KONG_TECH_ORIGIN}/api/ready`, { method: "GET", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { Accept: "application/json" } });
+    const { text } = await readBody(response); if (response.status !== 200) return { ready: false, sha: null, bootAt: null };
+    return { ready: true, ...checkKongData("ready", text, (options.now ?? Date.now)())! };
+  } catch { return { ready: false, sha: null, bootAt: null }; }
+}
+
 export async function runKongTechWatch(options: { fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; timeoutMs?: number } = {}): Promise<KongTechPass> {
   const request = options.fetch ?? fetch, now = options.now ?? Date.now, sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const started = now(), checks: KongTechCheck[] = [], skipped: string[] = [];

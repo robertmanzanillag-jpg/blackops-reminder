@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { kongHealthStateSchema } from "./kong-watch-health";
 import { kongNumbersStateSchema } from "./kong-watch-numbers";
+import { kongReleaseStateSchema } from "./kong-watch-release";
 import { kongSecurityStateSchema } from "./kong-watch-security";
 
 export const KONG_WATCH_MAX_GAP_MS = 90 * 60_000;
@@ -15,9 +16,9 @@ const alertSchema = z.object({ id: z.string().max(80), severity: z.enum(["critic
   firstBadAt: iso.nullable(), openedAt: iso.nullable(), closedAt: iso.nullable(), seenAt: iso, episode: z.number() }).strict();
 export type KongWatchAlert = z.infer<typeof alertSchema>;
 export const kongWatchStateSchema = z.object({ version: z.literal(1), at: iso.nullable(), sha: z.string().nullable(), bootAt: iso.nullable(), alerts: z.array(alertSchema).max(60),
-  health: kongHealthStateSchema.nullable(), numbers: kongNumbersStateSchema.nullable(), security: kongSecurityStateSchema.nullable() }).strict();
+  health: kongHealthStateSchema.nullable(), numbers: kongNumbersStateSchema.nullable(), security: kongSecurityStateSchema.nullable(), release: kongReleaseStateSchema.nullable() }).strict();
 export type KongWatchState = z.infer<typeof kongWatchStateSchema>;
-export const emptyKongWatchState = (): KongWatchState => ({ version: 1, at: null, sha: null, bootAt: null, alerts: [], health: null, numbers: null, security: null });
+export const emptyKongWatchState = (): KongWatchState => ({ version: 1, at: null, sha: null, bootAt: null, alerts: [], health: null, numbers: null, security: null, release: null });
 export const parseKongWatchState = (raw: string | null) => raw ? kongWatchStateSchema.parse(JSON.parse(raw)) : emptyKongWatchState();
 
 export function applyKongWatchSignals(alerts: readonly KongWatchAlert[], signals: readonly KongWatchSignal[], now: number): KongWatchAlert[] {
