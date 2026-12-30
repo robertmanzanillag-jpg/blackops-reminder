@@ -14,11 +14,11 @@ const P95_WINDOW = 20;
 export type KongTechKind = "caido" | "contenido" | "lento" | "pesado";
 export type KongTechSeverity = "critica" | "alta" | "media";
 type Target = { id: string; path: string; label: string; affects: string; severity: KongTechSeverity; baseMs: number; baseBytes?: number };
-/** Fixed allowlist. Baselines measured on 2026-12-30 (ms to the last byte; bytes uncompressed). */
+/** Fixed allowlist. Baselines measured on 2026-12-30 (ms to the last byte; bytes uncompressed). `js` = every piece added up. */
 export const KONG_TECH_TARGETS: readonly Target[] = [
   { id: "ready", path: "/api/ready", label: "Servidor de KONG", affects: "todos los usuarios", severity: "critica", baseMs: 370 },
   { id: "home", path: "/", label: "Portada", affects: "todos los que abren KONG", severity: "critica", baseMs: 250 },
-  { id: "js", path: "(archivo principal de la app)", label: "Archivo principal de la app", affects: "todos: sin él la pantalla queda en blanco", severity: "critica", baseMs: 300, baseBytes: 11_220_470 },
+  { id: "js", path: "(archivos de la app)", label: "Archivos de la app", affects: "todos: sin ellos la pantalla queda en blanco", severity: "critica", baseMs: 300, baseBytes: 6_246_512 },
   { id: "events-page", path: "/events", label: "Página de eventos", affects: "quienes buscan eventos", severity: "alta", baseMs: 250 },
   { id: "map-page", path: "/map", label: "Página del mapa", affects: "quienes usan el mapa", severity: "alta", baseMs: 250 },
   { id: "venues-page", path: "/venues", label: "Página de locales", affects: "quienes buscan locales", severity: "alta", baseMs: 250 },
@@ -37,7 +37,7 @@ export const kongTechLimitBytes = (target: Target) => target.baseBytes ? Math.ro
 
 export type KongTechCheck = { target: string; ok: boolean; ms: number; bytes: number; code: string | null };
 /** `skipped`: targets not requested in this pass (KONG was not answering or time ran out). Never counted as failures. */
-export type KongTechPass = { at: number; checks: KongTechCheck[]; skipped: string[]; sha: string | null };
+export type KongTechPass = { at: number; checks: KongTechCheck[]; skipped: string[]; sha: string | null; bootAt?: string | null };
 
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/);
 const iso = z.string().datetime();
@@ -55,11 +55,10 @@ const incident = z.object({ cause: z.string().max(80), target: z.string(), kind:
 export type KongTechIncident = z.infer<typeof incident>;
 const readySchema = z.object({ checkedAt: iso, measured: z.boolean(), reason: z.string().max(200).nullable(), headSha: z.string().nullable(), count: z.number(), changes: z.array(change).max(KONG_TECH_BOUNDS.ready),
   awaitingApproval: z.number().nullable(), awaitingDeployment: z.array(z.string()).max(20) }).strict();
+/** Never written: the real `techHealth` belongs to the second watch (shared/kong-watch-health.ts). Kept so stored states stay readable. */
 const techHealthSchema = z.object({ generatedAt: iso, windowMinutes: z.number().nonnegative(), requests: z.number().nonnegative().optional(), serverErrors: z.number().nonnegative().optional(),
   clientErrors: z.number().nonnegative().optional(), p95Ms: z.number().nonnegative().nullable().optional(),
   slowRoutes: z.array(z.object({ route: z.string().max(200), p95Ms: z.number().nonnegative(), count: z.number().nonnegative().optional() }).strip()).max(10).optional() }).strip();
-/** Optional future field `techHealth` of KONG's operations snapshot. Absent or unreadable = "no medido". */
-export const kongTechHealthSchema = techHealthSchema;
 const opsSchema = z.object({ checkedAt: iso, ok: z.boolean(), errorCode: z.string().max(60).nullable(), bugs: z.object({ open: z.number(), affectedUsers: z.number(), top: z.array(z.string().max(200)).max(5) }).strict().nullable(),
   techHealth: techHealthSchema.nullable() }).strict();
 export type KongTechOps = z.infer<typeof opsSchema>;
@@ -197,7 +196,7 @@ export const openKongTechIncidents = (state: KongTechState) => state.incidents.f
 const seconds = (ms: number) => `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0).replace(".", ",")} s`;
 const size = (bytes: number) => bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} MB` : `${Math.round(bytes / 1024)} KB`;
 const CODE: Record<string, string> = { TIMEOUT: "no respondió a tiempo", CONNECTION: "no se pudo conectar", NOT_JSON: "respondió algo que no son datos", BAD_SHAPE: "los datos llegaron con otra forma", EMPTY: "la lista llegó vacía",
-  NOT_READY: "el servidor dice que no está listo", TOO_LARGE: "la respuesta es demasiado grande", SHELL_BROKEN: "la página no trae la app", JS_MISSING: "falta el archivo principal de la app" };
+  NOT_READY: "el servidor dice que no está listo", TOO_LARGE: "la respuesta es demasiado grande", SHELL_BROKEN: "la página no trae la app", JS_MISSING: "falta uno de los archivos de la app" };
 export const kongTechCodeText = (value: string | null) => !value ? "respondió" : CODE[value] || (value.startsWith("HTTP_") ? `respondió con error ${value.slice(5)}` : "falló sin causa identificada");
 export function describeKongTechIncident(row: KongTechIncident): string {
   const target = kongTechTarget(row.target), last = row.evidence.at(-1), again = row.occurrences > 1 ? ` Es la ${row.occurrences}.ª vez.` : "";
@@ -270,7 +269,8 @@ export function kongTechReportDue(now: number, timeZone = KONG_TECH_TIME_ZONE): 
 }
 
 /** `key` is said once; `group` shares a cooldown, so a cause that comes and goes cannot repeat itself. */
-export type KongTechNotice = { key: string; group: string; text: string };
+/** `now` skips the cooldown of its group (a private door that was not open before). */
+export type KongTechNotice = { key: string; group: string; text: string; now?: boolean };
 /** Urgent: KONG broken for everybody, or something only Robert can publish while users are affected. Only failures seen in the latest check. */
 export function kongTechUrgent(state: KongTechState): KongTechNotice[] {
   const open = openKongTechIncidents(state).filter(row => stillSeen(state, row)), hurting = open.filter(row => row.severity !== "media");
@@ -287,25 +287,27 @@ export function kongTechUrgent(state: KongTechState): KongTechNotice[] {
 type Message = KongTechState["messages"][number];
 /** Same cause the watcher uses when nothing in KONG answers. */
 export const KONG_TECH_OUTAGE_GROUP = "critico:site:caido";
+const OWN_PLACE = [KONG_TECH_OUTAGE_GROUP, "seguridad:abierta"];
 /** At most `urgentPerDay` urgent messages a day, then ONE summary, then silence until tomorrow. */
-export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice[], now: number): (KongTechNotice & { kind: "urgente" | "resumen" }) | null {
+export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice[], now: number, extra?: string[]): (KongTechNotice & { kind: "urgente" | "resumen" }) | null {
   const retry = (row: Message) => row.state === "unavailable" && now - Date.parse(row.at) >= 60 * 60_000, day = kongTechDay(now);
   const pending = notices.filter(item => {
     const same = state.messages.find(row => row.key === item.key);
     if (same) return retry(same);
-    return !state.messages.some(row => row.group === item.group && row.state !== "unavailable" && now - Date.parse(row.at) < KONG_TECH_COOLDOWN_MS);
+    return item.now || !state.messages.some(row => row.group === item.group && row.state !== "unavailable" && now - Date.parse(row.at) < KONG_TECH_COOLDOWN_MS);
   });
   if (!pending.length) return null;
   // A message with no available channel was not delivered; anything else counts, also an unconfirmed one.
   // A full outage is always announced: it has its own place outside the daily maximum, once per episode.
-  const outage = pending.find(item => item.group === KONG_TECH_OUTAGE_GROUP);
+  // So is a private door left open (shared/kong-watch-view.ts).
+  const outage = pending.find(item => OWN_PLACE.includes(item.group));
   if (outage) return { ...outage, kind: "urgente" };
-  const used = state.messages.filter(row => row.kind === "urgente" && row.group !== KONG_TECH_OUTAGE_GROUP && row.state !== "unavailable" && kongTechDay(row.at) === day).length;
+  const used = state.messages.filter(row => row.kind === "urgente" && !OWN_PLACE.includes(row.group) && row.state !== "unavailable" && kongTechDay(row.at) === day).length;
   if (used < KONG_TECH_BOUNDS.urgentPerDay) return { ...pending[0], kind: "urgente" };
   const key = `resumen:${day}`, same = state.messages.find(row => row.key === key);
   if (same && !retry(same)) return null;
-  const open = openKongTechIncidents(state).filter(row => stillSeen(state, row));
-  return { key, group: "resumen", kind: "resumen", text: `KONG · Resumen: llegué al máximo de ${KONG_TECH_BOUNDS.urgentPerDay} avisos urgentes por hoy\n${open.length ? `En la última revisión siguen fallando:\n${open.slice(0, 5).map(row => `- ${describeKongTechIncident(row)}`).join("\n")}` : "En la última revisión no se vio ninguno de esos fallos."}\nHoy no mando más avisos urgentes, salvo que KONG se caiga entero. El detalle está en la oficina.` };
+  const open = [...(extra ?? []), ...openKongTechIncidents(state).filter(row => stillSeen(state, row)).map(describeKongTechIncident)];
+  return { key, group: "resumen", kind: "resumen", text: `KONG · Resumen: llegué al máximo de ${KONG_TECH_BOUNDS.urgentPerDay} avisos urgentes por hoy\n${open.length ? `En la última revisión siguen fallando:\n${open.slice(0, 5).map(text => `- ${text}`).join("\n")}` : "En la última revisión no se vio ninguno de esos fallos."}\nHoy no mando más avisos urgentes, salvo que KONG se caiga entero${extra ? " o quede abierto algo privado" : ""}. El detalle está en la oficina.` };
 }
 /** Bounded, but a message about an incident that is still open is never forgotten (it would be sent again). */
 export function keepKongTechMessages(state: KongTechState, now: number): Message[] {
