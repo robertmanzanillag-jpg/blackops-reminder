@@ -7,7 +7,7 @@ import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongT
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
-import { kongWatchV2, runKongWatchV2 } from "./kong-watch-v2";
+import { kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
 export const kongTechNamespace = (owner: string) => JSON.stringify(["kong-tech-team-v1", owner]);
@@ -26,6 +26,7 @@ export type KongTechDeps = {
   github?: KongTechGithub; bridge?: () => Promise<Bridge | undefined>;
   pull?: () => Promise<{ sourceConnected: boolean; errorCode: string; sourceTotal: number }>;
   awaitingApproval?: () => Promise<number>;
+  probeDoors?: KongWatchRound["probeDoors"];
   deliver?: (message: string, tag: string) => Promise<boolean>;
 };
 const on = (env: Env, key: string) => env[key] === "true";
@@ -107,7 +108,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
 
   // Second watch, behind its own flag. Its failure never stops the first one.
   let watchV2: "off" | "ran" | "failed" = "off";
-  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
@@ -215,6 +216,7 @@ export async function configuredKongTechTeam(env: NodeJS.ProcessEnv = process.en
   return { owner, store, env, now: Date.now, watch: () => runKongTechWatch(),
     ...(env.KONG_OFFICE_READ_TOKEN ? { readOps: async () => (await import("./office-kong")).readOfficeKongTech() } : {}),
     ...(githubToken ? { github: createKongTechGithub(githubToken) } : {}),
+    probeDoors: async ids => (await import("./kong-watch-security")).probeKongDoors(ids),
     bridge: async () => (await import("./kong-repair-runtime")).getKongRepairBridge(),
     pull: async () => (await import("./kong-repair-pull")).readRepairPullStatus(store, owner, Date.now()),
     awaitingApproval: async () => { const raw = await store.read(JSON.stringify(["kong-mirror-reports-v1", owner])); return raw ? (JSON.parse(raw).entries as Array<{ status?: string }>).filter(entry => entry.status === "carded").length : 0; },

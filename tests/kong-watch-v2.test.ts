@@ -3,6 +3,8 @@ import test from "node:test";
 import { applyKongWatchSignals, openKongWatchAlerts, parseKongWatchState, type KongWatchState } from "../shared/kong-watch-alerts";
 import { kongTechHealthSchema, readKongHealth, type KongHealthState, type KongTechHealth } from "../shared/kong-watch-health";
 import { kongDailyNumbersSchema, readKongNumbers, type KongNumber } from "../shared/kong-watch-numbers";
+import { KONG_DOORS, readKongDoors } from "../shared/kong-watch-security";
+import { probeKongDoors } from "../server/kong-watch-security";
 import { emptyKongTechState, KONG_TECH_TARGETS, parseKongTechState, type KongTechCheck } from "../shared/kong-tech-team";
 import { kongTechNamespace, runKongTechTeam, type KongTechDeps } from "../server/kong-tech-team";
 import { kongWatchNamespace, latestKongStart } from "../server/kong-watch-v2";
@@ -106,4 +108,39 @@ test("2. a number that stays at zero opens after two rounds and closes when it m
   let sales: [number, number, number] = [0, 0, 9]; const f = round({ read: () => ({ dailyNumbers: numbers({ paidOrders: sales }) }) });
   await f.run(); f.advance(30 * MIN); await f.run(); assert.deepEqual(openKongWatchAlerts(f.state()).map(row => row.id), ["cero:paidOrders"]);
   sales = [1, 1, 9]; f.advance(30 * MIN); await f.run(); f.advance(30 * MIN); await f.run(); assert.equal(openKongWatchAlerts(f.state()).length, 0);
+});
+
+// ---- 3. Security pass ----
+const page = `<html><div id="root"></div></html>`, SECRET = "ana@example.test";
+const kong = (open: Record<string, () => Response> = {}) => { const calls: RequestInit[] = []; return { calls, fetch: (async (url: string, init: RequestInit) => {
+  calls.push(init); const path = url.replace("https://kongnightlife.com", ""); if (open[path]) return open[path]();
+  return path.startsWith("/api/") ? Response.json({ error: "no" }, { status: 401 }) : new Response(page, { headers: { "content-type": "text/html" } }); }) as unknown as typeof fetch }; };
+const probe = (site: { fetch: typeof fetch }, ids = KONG_DOORS.map(door => door.id)) => probeKongDoors(ids, { fetch: site.fetch, sleep: async () => undefined });
+
+test("3. closed doors and the empty app page are fine; each is asked once with GET and no session", async () => {
+  const site = kong(), results = await probe(site); assert.equal(results.length, 13); assert.ok(results.every(row => row.verdict === "cerrada")); assert.equal(site.calls.length, 13);
+  for (const init of site.calls) { assert.equal(init.method, "GET"); assert.equal(init.credentials, "omit"); assert.doesNotMatch(JSON.stringify(init.headers), /cookie|authorization/i); }
+});
+
+test("3. data without a session is critical, is looked at twice and never stored", async () => {
+  const open = { "/api/admin/users": () => Response.json([{ email: SECRET }]), "/.env": () => new Response(`KEY=${SECRET}`), "/.git/HEAD": () => new Response("ref: refs/heads/main"), "/exports/": () => new Response(`<html>Index of ${SECRET}</html>`, { headers: { "content-type": "text/html" } }) };
+  const site = kong(open), results = await probe(site), judged = readKongDoors(null, results, "2026-12-30", T0);
+  assert.deepEqual(results.filter(row => row.verdict === "abierta").map(row => row.id), ["admin-users", "env-file", "git-file", "exports"]); assert.equal(site.calls.length, 17);
+  assert.doesNotMatch(JSON.stringify([results, judged]), new RegExp(SECRET)); assert.ok(judged.signals.filter(row => row.verdict === "bad").every(row => row.severity === "critica"));
+  let first = true; const flicker = kong({ "/api/wallet": () => { const now = first; first = false; return now ? Response.json({ balance: 5 }) : Response.json({}, { status: 401 }); } });
+  assert.equal((await probe(flicker, ["wallet"]))[0].verdict, "cerrada");
+});
+
+test("3. an empty 200 is doubtful, and errors, limits and silence are 'no medida', never 'cerrada'", async () => {
+  const of = async (response: () => Response) => (await probe(kong({ "/api/wallet": response }), ["wallet"]))[0].verdict;
+  assert.equal(await of(() => Response.json([])), "dudosa"); assert.equal(await of(() => Response.json({ items: [], total: null })), "dudosa"); assert.equal(await of(() => Response.json({ balance: 0 })), "abierta");
+  for (const status of [429, 500, 503]) assert.equal(await of(() => new Response("x", { status })), "no medida"); assert.equal(await of(() => { throw Error("down"); }), "no medida");
+});
+
+test("3. everything once a day and after a publish; in between only what is not closed", async () => {
+  const asked: number[] = []; let open = false, sha = SHA; const f = round({ sha: () => sha, deps: { probeDoors: async ids => { asked.push(ids.length); return ids.map(id => ({ id, status: open && id === "wallet" ? 200 : 401, verdict: open && id === "wallet" ? "abierta" as const : "cerrada" as const })); } } });
+  await f.run(); f.advance(30 * MIN); await f.run(); sha = SHA2; open = true; f.advance(30 * MIN); await f.run(); assert.deepEqual(asked, [13, 0, 13]);
+  assert.deepEqual(openKongWatchAlerts(f.state()).map(row => [row.id, row.severity]), [["seguridad:wallet", "critica"]]);
+  open = false; f.advance(30 * MIN); await f.run(); assert.equal(asked.at(-1), 1); assert.equal(openKongWatchAlerts(f.state()).length, 0);
+  f.advance(14 * 60 * MIN); await f.run(); assert.equal(asked.at(-1), 13, "next day");
 });
