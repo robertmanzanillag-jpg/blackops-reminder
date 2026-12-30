@@ -8,7 +8,13 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath,pathToFileURL } from 'node:url';
 
 export const REPOSITORY = 'robertmanzanillag-jpg/kong-nightlife';
-export const BASE_BRANCH = 'codex/kong-production-recovery-20261117';
+/** Same rule as server/kong-release-lane.ts (this file is installed alone). Null = lane V2 without a valid branch: stop. */
+export function repairBaseBranch(env = process.env) {
+  if (env.KONG_REPAIR_LANE_V2 !== 'true') return 'codex/kong-production-recovery-20261117';
+  const value = env.KONG_RELEASE_BRANCH?.trim() || '';
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(value) && !/\.\.|\/\/|\/\.|[/.]$|\.lock(?:\/|$)/.test(value) ? value : null;
+}
+export const BASE_BRANCH = repairBaseBranch();
 export const ENDPOINT = 'https://robertwebsites.com/api/integrations/kong/software-repairs/worker';
 const SHA = /^[a-f0-9]{40}$/;
 const ID = /^[A-Za-z0-9_.:-]{1,200}$/;
@@ -322,7 +328,7 @@ export async function executeMaker(claim, stage, { runtimeRoot, codex = DEFAULT_
 }
 
 /** Original, never-edited owner-authored issue body is the GitHub-only admission boundary. */
-export function sourceFromIssue(issue, trustedActor = 'robertmanzanillag-jpg') {
+export function sourceFromIssue(issue, trustedActor = 'robertmanzanillag-jpg', baseBranch = BASE_BRANCH) {
   if (!issue || issue.author?.login !== trustedActor || issue.lastEditedAt !== null || issue.state !== 'OPEN' || !Number.isSafeInteger(issue.number)
     || issue.url !== `https://github.com/${REPOSITORY}/issues/${issue.number}` || typeof issue.body !== 'string') throw code('UNTRUSTED_ISSUE');
   const encoded = [...issue.body.matchAll(/<!-- kong-repair-source:([A-Za-z0-9+/=]+) -->/g)];
@@ -330,9 +336,10 @@ export function sourceFromIssue(issue, trustedActor = 'robertmanzanillag-jpg') {
   if (encoded.length !== 1 || digests.length !== 1 || encoded[0][1].length > 16000) throw code('UNTRUSTED_SOURCE');
   let source; const raw = Buffer.from(encoded[0][1], 'base64').toString('utf8');
   try { source = JSON.parse(raw); } catch { throw code('UNTRUSTED_SOURCE'); }
+  if (typeof source?.baseBranch === 'string' && source.baseBranch !== baseBranch) throw code('UNTRUSTED_OLD_BRANCH');
   const fields = ['version','company','repository','repairKey','sourceTaskId','errorId','fingerprint','generation','summary','reportedAt','baseBranch','baseSha','regressionScenario','engineSourceCommit','evidence'];
   if (Object.keys(source).sort().join('|') !== fields.sort().join('|') || canonicalJson(source) !== raw || hash(raw) !== digests[0][1]
-    || source.version !== 1 || source.company !== 'kong' || source.repository !== REPOSITORY || source.baseBranch !== BASE_BRANCH || !SHA.test(source.baseSha)
+    || source.version !== 1 || source.company !== 'kong' || source.repository !== REPOSITORY || source.baseBranch !== baseBranch || !SHA.test(source.baseSha)
     || !/^kong-repair:[a-f0-9]{64}$/.test(source.repairKey) || !ID.test(source.sourceTaskId) || !ID.test(source.errorId) || !/^[a-f0-9]{64}$/.test(source.fingerprint)
     || !Number.isSafeInteger(source.generation) || source.generation < 1 || typeof source.summary !== 'string' || !source.summary.trim() || source.summary.length > 500||FORBIDDEN_CONTENT.test(source.summary) || !Number.isFinite(Date.parse(source.reportedAt))||!['api_ready_contract','unsupported'].includes(source.regressionScenario)||!SHA.test(source.engineSourceCommit)) throw code('UNTRUSTED_SOURCE');
   const expectedKey = `kong-repair:${hash(canonicalJson([source.repository,source.company,source.sourceTaskId,source.errorId,source.fingerprint,source.generation]))}`;
@@ -448,6 +455,7 @@ export async function consumeGitHubOnce({root,list=githubSources,claim=githubCla
 
 async function main() {
   const args = process.argv.slice(2); if (args.length !== 1 || !['--readiness', '--once'].includes(args[0])) throw code('USE_READINESS_OR_ONCE');
+  if (!BASE_BRANCH) throw code('KONG_RELEASE_BRANCH_REQUIRED');
   const root = path.join(os.homedir(), '.local/share/blackops/kong-repair-runtime');
   const authStarted=performance.now();
   const auth = await runProcess(DEFAULT_CODEX, ['login', 'status'], { cwd: os.tmpdir(), env: cleanEnvironment(), timeoutMs: 15_000 });

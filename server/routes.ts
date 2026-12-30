@@ -71,6 +71,7 @@ import { registerSoftwareFactoryRoutes } from "./software-factory-routes";
 import { registerRepairInboxRoutes } from "./repair-inbox-routes";
 import { registerSoftwareFactoryAgentsRoutes } from "./software-factory-agents-routes";
 import { registerKongRepairRoutes } from "./kong-repair-routes";
+import { registerKongTechTeamRoutes } from "./kong-tech-team-routes";
 import { registerKongMirrorRoutes, readKongMirrorSummarySpend } from "./kong-mirror-routes";
 import { getFactoryOfficeAdmission } from "./software-factory-office-connection";
 import { getAuthenticatedCurrentUserId } from "./user-context";
@@ -325,6 +326,7 @@ export async function registerRoutes(
   app.use(ceoDomainRouteGuard);
   registerOfficeRoutes(app);
   registerKongRepairRoutes(app);
+  registerKongTechTeamRoutes(app);
   registerKongMirrorRoutes(app);
   registerOfficeBusinessRoutes(app);
   registerSoftwareFactoryAgentsRoutes(app);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CLAUDE_CODE_FOOTER, redactForGithub, type MirrorStore } from "./kong-mirror-lab";
 import type { KongAgentHandoff } from "./kong-agent-handoff";
+import { kongReleaseBranch, kongRepairLaneV2 } from "./kong-release-lane";
 
 /**
  * "Equipo de mejoras KONG": deterministic scouts ($0, no AI) that read the KONG evidence BlackOps already
@@ -15,7 +16,8 @@ export const KONG_MIRROR_WORKFLOW = "kong-mirror-lab.yml";
 export const SCOUT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const DEFAULT_MIRROR_RUN_MINUTES = 45;
 
-export const kongProductionBranch = (env: NodeJS.ProcessEnv = process.env) =>
+/** Empty only in lane V2 without a valid KONG_RELEASE_BRANCH: the scouts then open nothing. */
+export const kongProductionBranch = (env: NodeJS.ProcessEnv = process.env) => kongRepairLaneV2(env) ? kongReleaseBranch(env) ?? "" :
   /^[A-Za-z0-9._\/-]{1,200}$/.test(env.KONG_PRODUCTION_BRANCH || "") ? env.KONG_PRODUCTION_BRANCH! : "claude/genre-fixes-570";
 export const scoutsEnabled = (env: NodeJS.ProcessEnv = process.env) => env.KONG_IMPROVEMENT_SCOUTS_ENABLED === "true";
 
@@ -202,6 +204,7 @@ export function createKongImprovementScouts(options: { owner: string; store: Mir
   async function run(input: { force?: boolean } = {}) {
     const ledger = parse(await options.store.read(namespace));
     if (!input.force && ledger.lastRunAt && options.now() - Date.parse(ledger.lastRunAt) < SCOUT_INTERVAL_MS) return { ran: false as const, reason: "cadence" };
+    if (!kongProductionBranch(env)) return { ran: false as const, reason: "release_branch_required" };
     let proposals: KongImprovementProposal[] = [], error: string | null = null;
     try { proposals = deriveKongImprovementProposals(await options.readInputs()); } catch { error = "No se pudo leer la evidencia de KONG"; }
     const budget = await mirrorBudget();

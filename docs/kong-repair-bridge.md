@@ -120,3 +120,41 @@ scheduled worker and bounded auth/GitHub/cache delays. The worker publishes at a
 UI use the same maker expiry and recalculate cached age; CEO source evidence
 still expires after 30 minutes. These windows describe dated observed evidence,
 not proof that every intervening attempt or model run succeeded.
+
+## Repair lane V2: one published branch
+
+`KONG_REPAIR_LANE_V2=true` replaces the hard-coded base branch with `KONG_RELEASE_BRANCH` in the handoff, both
+makers, the release review and the improvement scouts (`server/kong-release-lane.ts`). There is no default: a
+missing or invalid branch stops new work. Off = previous behavior.
+
+- Cards handed off on another branch become `superseded_old_branch`. Claims are kept and nothing is replayed.
+- A repair waiting only for the owner (release review passed, or merged and not published) no longer holds one of
+  the three places. The limit of three handoffs a day is unchanged.
+- `no_eligible_work` reports `repairIssues` and `skipped` (fixed reasons and counts; the logs are public).
+- Set both values in the repository variables, in the BlackOps web and in KONG, which needs its own matching change.
+  The web must also have `KONG_CLOUD_WORKER_ENABLED=true`, or its issues are addressed to the local subscription
+  worker and the cloud maker skips them (`NOT_FOR_CLOUD_MAKER`). Re-pin `KONG_REPAIR_CHECKER_ENGINE_COMMIT` on both
+  sides to a commit that contains this lane.
+
+**Order.** Every reader of the repair journal needs this code BEFORE V2 is enabled anywhere: the BlackOps web
+(Replit), `kong-cloud-repairs.yml` (main) and the office worker (`OFFICE_SOURCE_REF`), plus KONG's matching change.
+V2 writes a new status and a `baseBranch` field that older code rejects as `REPAIR_JOURNAL_INVALID`.
+
+**Rollback.** Turn `KONG_REPAIR_LANE_V2` off and keep this code. Reverting the code after V2 has written once makes
+the journal unreadable to the older version and stops all KONG repairs. Never edit the journal to work around it.
+
+## KONG technical team
+
+`script/kong-tech-team.ts` runs inside `office-worker-cloud.yml`, at most once every 30 minutes, without AI. State:
+council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the software factory panel.
+
+- `KONG_TECH_TEAM_ENABLED`: watcher, history, incidents, report. Set it as a repository variable (watcher) and in the
+  BlackOps web (panel; without it the panel neither shows nor polls).
+- `KONG_TECH_TEAM_REPAIRS_ENABLED`: open incidents enter this repair journal (two a day). The watcher sees KONG from
+  outside, so it never knows a file and line; those entries end as `blocked_insufficient_evidence` by design.
+- `KONG_TECH_TEAM_MESSAGES_ENABLED`: urgent messages and one daily report through the owner channel of the release review.
+  Limits: once per episode, six hours per cause, three urgent a day, then one summary.
+- `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
+
+Optional root fields of KONG's operations snapshot, absent today: `techHealth` (generatedAt, windowMinutes, requests,
+serverErrors, clientErrors, p95Ms, slowRoutes) and `legalChecks` (checkType, passed, ranAt).

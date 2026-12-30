@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createKongRepairBridge, canonicalRepairJson, KONG_REPAIR_REPOSITORY, type RepairEntry, type RepairProof } from "./kong-repair-bridge";
 import { getCouncilStore } from "./agent-council-store";
 import { getSystemUserId } from "./user-context";
+import { kongReleaseBranch, kongRepairBranch, kongRepairLaneV2 } from "./kong-release-lane";
 import { z } from "zod";
 import { fenceUnclaimedRepair } from "./kong-repair-refresh";
 import { trustedProductionQaSources, parentCheckerReceipt, effectiveCommitStatusesPass, freshMakerHealth, MAKER_HEALTH_MAX_AGE_MS } from "./kong-repair-proof";
@@ -32,7 +33,7 @@ async function prepareHandoff(entry: RepairEntry) {
   // authority for credentials, provider spending, scope expansion or deployment.
   const engineSourceCommit = process.env.KONG_REPAIR_CHECKER_ENGINE_COMMIT || "";
   if (!/^[a-f0-9]{40}$/.test(engineSourceCommit)) throw Error("REPAIR_ENGINE_NOT_CONFIGURED");
-  const baseBranch = "codex/kong-production-recovery-20261117";
+  const baseBranch = kongRepairBranch();
   const base = await github.git.getRef({ owner, repo, ref: `heads/${baseBranch}` });
   if (!/^[a-f0-9]{40}$/.test(base.data.object.sha)) throw Error("REPAIR_BASE_INVALID");
   const engine = (await github.repos.getContent({ owner, repo: "blackops-reminder", path: "script/kong-repair-subscription-worker.mjs", ref: engineSourceCommit })).data;
@@ -63,7 +64,7 @@ export async function readProof(entry: RepairEntry, prNumber: number): Promise<R
   const github = await getGitHubClient(), [owner, repo] = KONG_REPAIR_REPOSITORY.split("/");
   const pr = (await github.pulls.get({ owner, repo, pull_number: prNumber })).data;
   const issueNumber = Number(entry.issueUrl!.split("/").at(-1));
-  if (pr.base.repo?.full_name !== KONG_REPAIR_REPOSITORY || pr.base.ref !== "codex/kong-production-recovery-20261117" ||
+  if (pr.base.repo?.full_name !== KONG_REPAIR_REPOSITORY || pr.base.ref !== kongRepairBranch() ||
     !pr.body?.includes(`KONG repair key: ${entry.key}`) || !new RegExp(`(?:fixes|closes|resolves)\\s+#${issueNumber}(?:\\D|$)`, "i").test(pr.body)) throw Error("REPAIR_PR_SOURCE_MISMATCH");
   const [reviews, comments, checks, statuses] = await Promise.all([
     github.paginate(github.pulls.listReviews, { owner, repo, pull_number: prNumber, per_page: 100 }),
@@ -128,7 +129,7 @@ async function readGithubMaker(entry: RepairEntry, allowRefresh = false) {
   try { claimed = (await github.git.getRef({ owner, repo, ref })).data.object.sha === entry.approvedBaseSha; }
   catch (error) { if (!(error && typeof error === "object" && "status" in error && error.status === 404)) throw error; }
   if (!claimed && allowRefresh) {
-    const nextBase = (await github.git.getRef({ owner, repo, ref: "heads/codex/kong-production-recovery-20261117" })).data.object.sha;
+    const nextBase = (await github.git.getRef({ owner, repo, ref: `heads/${kongRepairBranch()}` })).data.object.sha;
     const nextEngine = process.env.KONG_REPAIR_CHECKER_ENGINE_COMMIT || "";
     const fenced = await fenceUnclaimedRepair(entry, { baseSha: nextBase, engineSourceCommit: nextEngine }, {
       readRef: async full => { try { return { sha: (await github.git.getRef({ owner, repo, ref: full.slice(5) })).data.object.sha }; } catch (error) { if (error && typeof error === "object" && "status" in error && error.status === 404) return null; throw error; } },
@@ -191,10 +192,17 @@ async function prepareCloseHandoff(entry: RepairEntry) {
     return { closed: after.state === "closed", beforeState: issue.state as "open" | "closed", proofCommentUrl };
   };
 }
+/** Reviewed, tested and waiting for Robert: the release review recorded it for this exact pull request. */
+async function awaitingOwner(entry: RepairEntry) {
+  const { readKongReleaseDecision } = await import("./kong-repair-release");
+  const decision = await readKongReleaseDecision(entry.key);
+  return !!decision?.reviewed && decision.prNumber === entry.prNumber && decision.baseSha === entry.approvedBaseSha && (!entry.maker?.headSha || decision.headSha === entry.maker.headSha);
+}
 let bridge: ReturnType<typeof createKongRepairBridge> | undefined;
 export async function getKongRepairBridge() {
   if (process.env.KONG_REPAIR_BRIDGE_ENABLED !== "true") return undefined;
-  return bridge ||= createKongRepairBridge({ owner: getSystemUserId(), store: await getCouncilStore(), now: Date.now, createHandoff, prepareHandoff, prepareCloseHandoff, readProof, readGithubMaker, readPaidState: paidState });
+  return bridge ||= createKongRepairBridge({ owner: getSystemUserId(), store: await getCouncilStore(), now: Date.now, createHandoff, prepareHandoff, prepareCloseHandoff, readProof, readGithubMaker, readPaidState: paidState,
+    ...(kongRepairLaneV2() ? { lane: { releaseBranch: kongReleaseBranch(), awaitingOwner } } : {}) });
 }
 
 let makerHealthCache: { key: string; at: number; value: Record<string, unknown> } | undefined;
@@ -234,7 +242,7 @@ export async function readKongRepairGithubReadiness() {
   if (githubReadinessCache?.enginePin === pin && now - githubReadinessCache.at < 300000) return githubReadinessCache.value;
   try {
     const { getGitHubClient } = await import("./github-client"), github = await getGitHubClient(), [owner, repo] = KONG_REPAIR_REPOSITORY.split("/");
-    const [repository, branch] = await Promise.all([github.repos.get({ owner, repo }), github.git.getRef({ owner, repo, ref: "heads/codex/kong-production-recovery-20261117" })]);
+    const [repository, branch] = await Promise.all([github.repos.get({ owner, repo }), github.git.getRef({ owner, repo, ref: `heads/${kongRepairBranch()}` })]);
     let engineReadable = false;
     if (/^[a-f0-9]{40}$/.test(pin)) {
       const engine = (await github.repos.getContent({ owner, repo: "blackops-reminder", path: "script/kong-repair-subscription-worker.mjs", ref: pin })).data;
