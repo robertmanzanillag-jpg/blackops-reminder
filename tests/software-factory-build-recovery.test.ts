@@ -111,7 +111,7 @@ test('real PostgreSQL recovery serializes duplicate admissions and rejects forge
    if(change==='cost')await pool.query("UPDATE agent_council_state SET state=jsonb_set(state,'{reservations,0,actualMicroUsd}','1')");
    if(change==='unknown'||change==='reserved'){const changed=structuredClone(credit) as any;changed.reservations.push({key:'other',consumer:'office',requestSha256:'c'.repeat(64),reservedMicroUsd:1,createdAt:stamp,status:change,...(change==='unknown'?{unknownEvidenceId:'unconfirmed'}:{})});await pool.query('UPDATE agent_council_state SET state=$1',[JSON.stringify(changed)]);}
    if(change==='unpaused')await pool.query('UPDATE software_factory_controls SET paused=false');
-   if(change==='cap')await pool.query('UPDATE software_factory_budget SET fixed_cents=9970');
+   if(change==='cap')await pool.query('UPDATE software_factory_budget SET fixed_cents=9970,spent_cents=spent_cents+15000');
    await assert.rejects(enqueueFailedBuildRecovery(options));assert.equal((await pool.query('SELECT count(*)::int n FROM software_factory_build_recoveries')).rows[0].n,0);assert.equal((await pool.query('SELECT reserved_cents FROM software_factory_budget')).rows[0].reserved_cents,0);
   }
  }finally{await pool?.end();if(started)await exec(path.join(bin,'pg_ctl'),['-D',data,'-m','immediate','-w','stop'],{env,timeout:15000});await repo.close();await rm(dir,{recursive:true,force:true});}
