@@ -89,6 +89,9 @@ jobs:
           KONG_RELEASE_OWNER_BINDING: ${{ vars.KONG_RELEASE_OWNER_BINDING }}
           KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED: 'true'
           KONG_CLOUD_REPAIR_KEY: ${{ inputs.repair_key }}
+          # V2: every repair is built on the branch that is really published. Without a valid branch it stops.
+          KONG_REPAIR_LANE_V2: ${{ vars.KONG_REPAIR_LANE_V2 || 'false' }}
+          KONG_RELEASE_BRANCH: ${{ vars.KONG_RELEASE_BRANCH }}
           KONG_REPAIR_CHECKER_ENGINE_COMMIT: ${{ vars.KONG_REPAIR_CHECKER_ENGINE_COMMIT }}
           KONG_REPAIR_SOURCE_ACTORS: ${{ vars.KONG_REPAIR_SOURCE_ACTORS }}
           OPENAI_API_KEY: ${{ secrets.FACTORY_OPENAI_API_KEY || secrets.OFFICE_OPENAI_API_KEY }}

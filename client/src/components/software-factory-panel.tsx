@@ -6,6 +6,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { ANTHROPIC_MONTHLY_CAP_USD, API_OWNER_RESERVE_USD, OPENAI_MONTHLY_CAP_USD } from "@shared/api-monthly-budget";
 import type { SoftwareFactoryView, FactoryOfficeReviewLink } from "@shared/software-factory-view";
 import { AgentVitalityRoster } from "@/components/agent-vitality-roster";
+import { KongTechTeamSection } from "@/components/kong-tech-team-section";
 import { SoftwareFactoryAgentsBoard } from "@/components/software-factory-agents-board";
 
 /** Read-only display of the office reviewer's verdict. Never implies merge or order completion. */
@@ -133,6 +134,7 @@ export function SoftwareFactoryPanel() {
       {query.isPending && <p role="status">Comprobando actividad y presupuesto…</p>}
       {query.isError && <div role="alert"><p>No se pudo comprobar la fábrica. La actividad anterior no confirma que siga trabajando.</p><Button variant="outline" onClick={() => void query.refetch()}>Reintentar</Button></div>}
       {mutation.isError && <p role="alert">No se confirmó el cambio. Actualiza el estado antes de reintentarlo.</p>}
+      {open && <KongTechTeamSection />}
       {open && <SoftwareFactoryAgentsBoard />}
       {open && <CeoReportSection enabled={open} />}
       {data && <div className="space-y-5">

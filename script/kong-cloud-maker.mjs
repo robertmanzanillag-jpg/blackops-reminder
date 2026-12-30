@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { REPOSITORY, BASE_BRANCH, allowedChange, sourceFromIssue } from './kong-repair-subscription-worker.mjs';
+import { REPOSITORY, repairBaseBranch, allowedChange, sourceFromIssue } from './kong-repair-subscription-worker.mjs';
 
 const [owner,repo] = REPOSITORY.split('/');
 const scope = {owner,repo};
@@ -15,22 +15,32 @@ const fields = 'number url body state lastEditedAt author { login }';
 const scan = 'query($cursor:String){repository(owner:"'+owner+'",name:"'+repo+'"){issues(first:100,after:$cursor,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){nodes{'+fields+'} pageInfo{hasNextPage endCursor}}}}';
 const single = 'query($number:Int!){repository(owner:"'+owner+'",name:"'+repo+'"){issue(number:$number){'+fields+'}}}';
 
-function trusted(issue,actors,pin) {
-  if (!actors.has(issue?.author?.login) || issue.body?.split(/\r?\n/).at(-6)!==marker ||
-      /do not call paid model APIs/i.test(issue.body)) fail('INELIGIBLE_SOURCE');
-  const src = sourceFromIssue(issue,issue.author.login);
-  if (src.engineSourceCommit !== pin || !sourcePath(src.evidence.locations[0].filePath)) fail('INELIGIBLE_SOURCE');
+function trusted(issue,actors,pin,branch) {
+  if (!actors.has(issue?.author?.login)) fail('UNTRUSTED_AUTHOR');
+  if (issue.body?.split(/\r?\n/).at(-6)!==marker || /do not call paid model APIs/i.test(issue.body)) fail('NOT_FOR_CLOUD_MAKER');
+  const src = sourceFromIssue(issue,issue.author.login,branch);
+  if (src.engineSourceCommit !== pin) fail('ENGINE_PIN_MISMATCH');
+  if (!sourcePath(src.evidence.locations[0].filePath)) fail('FILE_NOT_ALLOWED');
   return src;
 }
+// Counts per fixed reason for the public log. Never issue numbers, titles or text.
+const reasons=['UNTRUSTED_AUTHOR','NOT_FOR_CLOUD_MAKER','UNTRUSTED_OLD_BRANCH','ENGINE_PIN_MISMATCH','FILE_NOT_ALLOWED','INSUFFICIENT_ERROR_EVIDENCE','NOT_REQUESTED','STALE_BASE','ALREADY_CLAIMED','SOURCE_UNAVAILABLE'];
+function skipLog() {
+  const skipped={};let repairIssues=0;
+  return {seen:()=>{repairIssues++;},skip:reason=>{const name=reasons.includes(reason)?reason:'INVALID_SOURCE';skipped[name]=(skipped[name]||0)+1;},
+    result:()=>({state:'no_eligible_work',repairIssues,skipped})};
+}
 
-async function* candidates(github,actors,pin,key) {
+async function* candidates(github,actors,pin,key,branch,log) {
   let cursor=null;
   for (let page=0;page<10;page++) {
     const {nodes,pageInfo}=(await github.graphql(scan,{cursor})).repository.issues;
     for (const issue of nodes) {
+      if (!issue?.body?.includes('<!-- kong-repair-source:')) continue;
+      log.seen();
       let src;
-      try { src=trusted(issue,actors,pin); } catch { continue; }
-      if (!key || key===src.repairKey) yield src;
+      try { src=trusted(issue,actors,pin,branch); } catch (error) { log.skip(error.reason); continue; }
+      if (!key || key===src.repairKey) yield src; else log.skip('NOT_REQUESTED');
     }
     if (!pageInfo.hasNextPage) return;
     if (!pageInfo.endCursor) fail('SOURCE_SCAN_INCOMPLETE');
@@ -87,7 +97,7 @@ export async function checkedPatch(raw,file,syntax) {
   return {content,test};
 }
 
-async function publish(github,src,file,patch,verify) {
+async function publish(github,src,file,patch,verify,baseBranch) {
   const digest=src.repairKey.split(':')[1];
   const branch='codex/kong-cloud-'+digest;
   const testPath='tests/kong-cloud-'+digest+'.test.ts';
@@ -111,12 +121,12 @@ async function publish(github,src,file,patch,verify) {
     'Base SHA: '+src.baseSha,'Changed: '+file.filePath+' and '+testPath,
     'Only syntax has been checked. Run the new regression test and the repository checks in isolated CI. Independent review and App QA are pending.',
     'Rollback by closing this draft. No deployment requested.'].join('\n\n');
-  const {data:pr}=await github.pulls.create({...scope,base:BASE_BRANCH,head:branch,title:message,body,draft:true});
+  const {data:pr}=await github.pulls.create({...scope,base:baseBranch,head:branch,title:message,body,draft:true});
   if (!Number.isSafeInteger(pr.number) || pr.number<1) fail('UNKNOWN_PR');
   const {data:read}=await github.pulls.get({...scope,pull_number:pr.number});
   if(read.number!==pr.number || read.state!=='open' || !read.draft || read.body!==body ||
       read.base.repo.full_name!==REPOSITORY || read.head.repo.full_name!==REPOSITORY ||
-      read.base.sha!==src.baseSha || read.base.ref!==BASE_BRANCH || read.head.ref!==branch ||
+      read.base.sha!==src.baseSha || read.base.ref!==baseBranch || read.head.ref!==branch ||
       read.head.sha!==commit.sha) fail('UNKNOWN_PR');
   const receipt={repairKey:src.repairKey,prNumber:pr.number,headSha:commit.sha};
   await github.issues.createComment({...scope,issue_number:src.issueNumber,body:'<!-- kong-repair-maker:'+JSON.stringify(receipt)+' -->\nDraft created. Independent review and App QA pending.'});
@@ -133,18 +143,21 @@ export async function runKongCloudOnce({env,github,ready,generate,syntax}) {
   const actors=new Set((env.KONG_REPAIR_SOURCE_ACTORS||owner).split(',').map(v=>v.trim()).filter(Boolean));
   const {data:project}=await github.repos.get(scope);
   if(project.full_name!==REPOSITORY || project.private!==true || project.archived || !project.permissions?.push) fail('PRIVATE_REPOSITORY_REQUIRED');
-  const base=await ref(github,BASE_BRANCH);
+  const branch=repairBaseBranch(env), log=skipLog();
+  if(!branch) return {state:'release_branch_required'};
+  const base=await ref(github,branch);
   if(!sha.test(base)) fail('BASE_UNAVAILABLE');
-  for await (const src of candidates(github,actors,pin,key)) {
+  for await (const src of candidates(github,actors,pin,key,branch,log)) {
     const claim='codex/repair-claim/'+src.repairKey.split(':')[1];
-    if (base!==src.baseSha || await ref(github,claim)) continue;
+    if (base!==src.baseSha) { log.skip('STALE_BASE'); continue; }
+    if (await ref(github,claim)) { log.skip('ALREADY_CLAIMED'); continue; }
     const verify=async ()=>{
       const {repository}=await github.graphql(single,{number:src.issueNumber});
-      if (trusted(repository.issue,actors,pin).sourceDigest!==src.sourceDigest || await ref(github,BASE_BRANCH)!==base) fail('STALE_SOURCE');
+      if (trusted(repository.issue,actors,pin,branch).sourceDigest!==src.sourceDigest || await ref(github,branch)!==base) fail('STALE_SOURCE');
     };
     let file;
     try { file=await readFile(github,src); }
-    catch (error) { if(error.reason==='SOURCE_UNAVAILABLE' && !key) continue; throw error; }
+    catch (error) { if(error.reason==='SOURCE_UNAVAILABLE' && !key) { log.skip('SOURCE_UNAVAILABLE'); continue; } throw error; }
     if (!await ready()) return {state:'budget_unavailable'};
     await verify();
     const {data:created}=await github.git.createRef({...scope,ref:'refs/heads/'+claim,sha:base});
@@ -156,12 +169,12 @@ export async function runKongCloudOnce({env,github,ready,generate,syntax}) {
       const patch=await checkedPatch(raw,file,syntax);
       await verify();
       state='maker_unknown';
-      return await publish(github,src,file,patch,verify);
+      return await publish(github,src,file,patch,verify,branch);
     } catch {
       const marker={repairKey:src.repairKey,state};
       await github.issues.createComment({...scope,issue_number:src.issueNumber,body:'<!-- kong-repair-maker-status:'+JSON.stringify(marker)+' -->\nManual review required. No automatic retry.'});
       return marker;
     }
   }
-  return {state:'no_eligible_work'};
+  return log.result();
 }

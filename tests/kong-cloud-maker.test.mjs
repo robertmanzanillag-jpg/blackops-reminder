@@ -94,3 +94,15 @@ test('lost acknowledgement or a changed base cannot produce a success receipt',a
     assert.doesNotMatch(x.log.at(-1),/kong-repair-maker:/);
   }
 });
+test('an idle run says why each repair was skipped, with fixed reasons and counts only',async()=>{
+  const reason=async mutate=>{const x=fixture();mutate(x);const r=await x.run();assert.equal(r.state,'no_eligible_work');return r;};
+  assert.deepEqual(await reason(x=>x.issue.body='private text'),{state:'no_eligible_work',repairIssues:0,skipped:{}});
+  assert.deepEqual((await reason(x=>x.issue.author.login='untrusted')).skipped,{UNTRUSTED_AUTHOR:2});
+  assert.deepEqual((await reason(x=>x.issue.body=x.issue.body.replace('KONG cloud maker: allowed','Use the signed-in Codex subscription.'))).skipped,{NOT_FOR_CLOUD_MAKER:2});
+  assert.deepEqual((await reason(x=>x.refs.set('heads/'+BASE_BRANCH,head))).skipped,{STALE_BASE:2});
+  assert.deepEqual((await reason(x=>x.refs.set('heads/codex/repair-claim/'+x.key.split(':')[1],base))).skipped,{ALREADY_CLAIMED:2});
+  assert.deepEqual((await reason(x=>x.opts.env.KONG_REPAIR_CHECKER_ENGINE_COMMIT=head)).skipped,{ENGINE_PIN_MISMATCH:2});
+  assert.deepEqual((await reason(x=>{Object.assign(x.opts.env,{KONG_REPAIR_LANE_V2:'true',KONG_RELEASE_BRANCH:'release/x'});x.refs.set('heads/release/x',base);})).skipped,{UNTRUSTED_OLD_BRANCH:2});
+  const stopped=fixture();stopped.opts.env.KONG_REPAIR_LANE_V2='true';
+  assert.deepEqual(await stopped.run(),{state:'release_branch_required'});assert.deepEqual(stopped.log,[]);
+});

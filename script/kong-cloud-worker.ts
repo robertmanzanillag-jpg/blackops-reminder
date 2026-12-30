@@ -5,7 +5,7 @@ import { runKongCloudOnce } from "./kong-cloud-maker.mjs";
 // External errors can contain connection strings, tokens or issue text. Only
 // static diagnostic names and known HTTP status codes may reach Actions logs.
 const knownFailures = new Set([
-  "KONG_RELEASE_OWNER_REQUIRED", "KONG_RELEASE_BRIDGE_REQUIRED",
+  "KONG_RELEASE_OWNER_REQUIRED", "KONG_RELEASE_BRIDGE_REQUIRED", "KONG_RELEASE_BRANCH_REQUIRED",
   "INVALID_CONFIGURATION", "PRIVATE_REPOSITORY_REQUIRED", "BASE_UNAVAILABLE",
   "SOURCE_SCAN_INCOMPLETE", "STALE_SOURCE", "UNKNOWN_CLAIM",
   "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
