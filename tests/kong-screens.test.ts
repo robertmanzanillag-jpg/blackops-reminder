@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { chromium, type Browser } from "playwright";
+import { addKongScreensRun, judgeKongScreen, KONG_SCREENS_BOUNDS, kongScreensRunSchema, kongScreensStateSchema, openKongScreenProblems, parseKongScreensState, type KongScreenResult, type KongScreensRun } from "../shared/kong-screens";
+import { runKongScreens, screensOrigin, storeKongScreens, type ScreensOptions } from "../script/kong-screens";
+
+const row = (change: Partial<KongScreenResult> = {}): KongScreenResult => ({ screen: "home", device: "iphone", state: "ok", codes: [], contentMs: 900, overflowPx: 0, pageErrors: 0, failedRequests: 0, blockedSends: 1, attempts: 1, ...change });
+const run = (hour: number, ...results: KongScreenResult[]): KongScreensRun => ({ at: new Date(Date.UTC(2026, 11, 30, hour)).toISOString(), ms: 1000, results });
+
+test("stored shape is bounded, strict and never goes back in time", async () => {
+  let state = parseKongScreensState(null);
+  for (let hour = 0; hour < 40; hour++) state = addKongScreensRun(state, run(hour, row()));
+  assert.equal(state.runs.length, KONG_SCREENS_BOUNDS.runs);
+  assert.equal(addKongScreensRun(state, run(3, row())), state);
+  kongScreensStateSchema.parse(state);
+  assert.throws(() => kongScreensRunSchema.parse(run(1, { ...row(), text: "page text" } as never)));
+  assert.throws(() => kongScreensRunSchema.parse(run(1, row({ state: "ok", codes: ["BLANK"] }))), "state cannot contradict its codes");
+  assert.throws(() => kongScreensRunSchema.parse(run(1, row(), row())));
+  const rows = new Map<string, string>([["other", "{}"]]);
+  const store = { async transact(owner: string, change: (raw: string | null) => Promise<string>) { const next = await change(rows.get(owner) ?? null); rows.set(owner, next); return next; } };
+  await storeKongScreens(run(1, row()), "o", store);
+  assert.deepEqual([...rows.keys()], ["other", '["kong-screens-v1","o"]']);
+  rows.set('["kong-screens-v1","o"]', '{"version":9}');
+  await assert.rejects(storeKongScreens(run(2, row()), "o", store));
+  assert.equal(rows.get('["kong-screens-v1","o"]'), '{"version":9}', "an unreadable row is left alone");
+});
+
+test("a failure stays open through an unmeasured run and closes only with a good one", () => {
+  const failed = row({ state: "failed", codes: ["BLANK"] }), gap = row({ state: "not_measured", codes: ["SITE_DOWN"], attempts: 0 });
+  assert.deepEqual(openKongScreenProblems({ version: 1, runs: [run(1, row()), run(4, failed), run(7, failed), run(10, gap)] }), [{ screen: "home", device: "iphone", codes: ["BLANK"], since: run(4, failed).at, runs: 2 }]);
+  assert.deepEqual(openKongScreenProblems({ version: 1, runs: [run(1, failed), run(4, row())] }), []);
+});
+
+test("codes: what the visitor saw decides, not the 200", () => {
+  const seen = { status: 200, crashed: false, path: "/map", text: "x".repeat(300), ready: true, spinner: false, missingButtons: 0, contentMs: 900, overflowPx: 0, pageErrors: 0, failedRequests: 0, notFoundRequests: 0, paths: ["/map"] };
+  assert.deepEqual(judgeKongScreen(seen), []);
+  assert.deepEqual(judgeKongScreen({ ...seen, path: "/events" }), ["WRONG_SCREEN"]);
+  assert.deepEqual(judgeKongScreen({ ...seen, path: "/events", hiddenWhenClosed: true }), ["NOT_OPEN_TO_VISITORS"]);
+  assert.deepEqual(judgeKongScreen({ ...seen, ready: false, text: "This screen could not be opened." }), ["ERROR_TEXT"]);
+  assert.deepEqual(judgeKongScreen({ ...seen, status: 503, ready: false, text: '{"status":"not_ready","phase":"database-maintenance"}' }), ["NOT_READY"]);
+  assert.deepEqual(judgeKongScreen({ ...seen, status: null }), ["NO_RESPONSE"]);
+});
+
+test("only KONG or this machine can be opened", () => {
+  assert.equal(screensOrigin(), "https://kongnightlife.com");
+  assert.equal(screensOrigin("http://127.0.0.1:9/x"), "http://127.0.0.1:9");
+  for (const bad of ["https://kongnightlife.com.evil.test", "http://kongnightlife.com", "https://example.com"]) assert.throws(() => screensOrigin(bad));
+});
+
+test("workflow: off by default, no secret beside the browser, no failure text in the log", () => {
+  const text = readFileSync(new URL("../.github/workflows/kong-screens.yml", import.meta.url), "utf8");
+  assert.match(text, /cron: '23 \*\/3 \* \* \*'/); assert.match(text, /vars\.KONG_SCREENS_ENABLED == 'true'/); assert.match(text, /^permissions: \{\}/m);
+  const steps = text.split(/\n      - /), secret = steps.filter(step => /secrets\./.test(step));
+  assert.equal(secret.length, 1); assert.match(secret[0], /--store/); assert.doesNotMatch(secret[0], /--shots/);
+});
+
+const EVENT = "11111111-1111-4111-8111-111111111111", VENUE = "22222222-2222-4222-8222-222222222222", filler = `<p>${"Real words. ".repeat(80)}</p>`;
+const doc = (body: string, script = "") => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body>${body}<script>${script}</script>`;
+const home = `<button data-testid=home-city-picker-trigger>Miami</button><button data-testid=header-profile-button>Me</button><button data-testid=tab-map>Map</button><div data-testid=home-card-tickets>From $20</div>${filler}`;
+const event = (hash = true) => `<button aria-label=Share>S</button><button aria-label=Back>B</button><h1 id=t>Sample event</h1><section class=tickets-section><a class="ticket-option" href="${hash ? "#tickets" : "https://example.com/"}" data-ticket-tier-id=t1 data-ticket-price=25>General $25.00</a></section>${filler}
+  <style>#tickets{display:none}#tickets:target{display:block}</style><div id=tickets><div class=form><a class=button href="#stripe-payment">Continue</a></div></div>`;
+
+test("a real browser against a small copy", { skip: !existsSync(chromium.executablePath()) && "no Chromium here", timeout: 240_000 }, async t => {
+  let pages: Record<string, (request: IncomingMessage, response: ServerResponse) => void | string> = {}; const received: string[] = [], hits = new Map<string, number>();
+  const server = createServer((request, response) => {
+    const url = request.url!.split("?")[0]; received.push(`${request.method} ${url}`); hits.set(url, (hits.get(url) || 0) + 1);
+    const answer = pages[url]?.(request, response); if (response.writableEnded) return;
+    if (answer === undefined) { response.writeHead(404); response.end(); return; }
+    response.writeHead(200, { "content-type": answer.startsWith("{") || answer.startsWith("[") ? "application/json" : "text/html" }); response.end(answer);
+  });
+  server.on("upgrade", (request, socket) => { received.push(`UPGRADE ${request.url}`); socket.destroy(); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const browser: Browser = await chromium.launch(), origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const see = async (screen: KongScreenResult["screen"], more: ScreensOptions = {}) => { received.length = 0; hits.clear(); return (await runKongScreens({ origin, browser, only: [screen], phones: ["iphone"], contentMs: 1500, settleMs: 300, pauseMs: 0, retryMs: 0, restartMs: 0, ...more })).results[0]; };
+  const lists = { "/api/events": () => JSON.stringify([{ id: EVENT, title: "DOM DOLLA — Good Fortune", venueId: VENUE }]), "/api/marketplace/quote": () => "{}" };
+  try {
+    await t.test("good home: nothing but reads ever reaches the server", async () => {
+      pages = { "/": () => doc(home, "fetch('/api/analytics/visit',{method:'POST',body:'x'}).catch(()=>{});navigator.sendBeacon('/api/beacon','x');new WebSocket('ws://'+location.host+'/ws')"), "/events": () => doc(home) };
+      const result = await see("home");
+      assert.deepEqual([result.state, result.codes, result.attempts], ["ok", [], 1]); assert.ok(result.blockedSends >= 1);
+      assert.ok(received.every(line => line.startsWith("GET ")), received.join());
+    });
+    await t.test("blank, spinner, error text, wrong screen", async () => {
+      const shots = mkdtempSync(path.join(tmpdir(), "screens-"));
+      for (const [body, code] of [["", "BLANK"], ["<div role=progressbar style='width:20px;height:20px'></div>", "SPINNER"], ["This screen could not be opened. Please try again.", "ERROR_TEXT"]]) {
+        pages = { "/events": () => doc(body) }; const result = await see("events", { shots });
+        assert.deepEqual([result.state, result.codes, result.attempts], ["failed", [code], 2]);
+      }
+      assert.deepEqual(readdirSync(shots), ["events-iphone.png"]);
+      pages = { "/venues": () => doc(home, "history.replaceState(null,'','/events')") }; assert.deepEqual((await see("venues")).codes, ["WRONG_SCREEN"]);
+    });
+    await t.test("fails once, works the second time: not a failure", async () => {
+      pages = { "/events": (_request, response) => { if (hits.get("/events") === 1) { response.writeHead(503); response.end("KONG is not ready"); } return doc(home); } };
+      const result = await see("events"); assert.deepEqual([result.state, result.attempts], ["ok", 2]);
+    });
+    await t.test("overflow, uncaught error, failed request, button out of reach", async () => {
+      pages = { "/api/x": (_request, response) => { response.writeHead(500); response.end(); }, "/events": () => doc(home.replace("<button data-testid=tab-map", "<button style='position:absolute;top:9000px' data-testid=tab-map") + "<div style='width:900px;height:5px'></div>", "fetch('/api/x');setTimeout(()=>{throw Error('x')},50)") };
+      const result = await see("events"); assert.deepEqual([...result.codes].sort(), ["BUTTON_MISSING", "OVERFLOW", "PAGE_ERROR", "REQUEST_FAILED"]); assert.ok(result.overflowPx > 400);
+    });
+    await t.test("the sample event inside the page does not count as the real one", async () => {
+      pages = { ...lists, [`/event/${EVENT}`]: () => doc(event()) }; assert.deepEqual((await see("event")).codes, ["CONTENT_MISSING"]);
+      pages = { ...lists, [`/event/${EVENT}`]: () => doc(event(), "t.textContent='Dom Dolla - GOOD FORTUNE'") }; assert.deepEqual((await see("event")).codes, []);
+    });
+    await t.test("tickets: opens the options and goes no further", async () => {
+      const tiers = { [`/api/events/${EVENT}/ticket-tiers`]: () => JSON.stringify({ ticketTiers: [{ id: "t1", price: 25, isActive: true }] }) };
+      pages = { ...lists, ...tiers, [`/event/${EVENT}`]: () => doc(event(), "addEventListener('hashchange',()=>fetch(location.hash==='#stripe-payment'?'/api/paid':'/api/marketplace/quote',{method:'POST'}).catch(()=>{}))") };
+      const result = await see("tickets"); assert.deepEqual([result.state, result.codes], ["ok", []]); assert.equal(result.blockedSends, 1, "only the price calculation was attempted");
+      assert.ok(received.every(line => line.startsWith("GET ")));
+      pages[`/event/${EVENT}`] = () => doc(event(false)); assert.deepEqual((await see("tickets")).codes, ["TICKET_BUTTON_MISSING"]);
+      pages = { ...lists, [`/api/events/${EVENT}/ticket-tiers`]: () => '{"ticketTiers":[]}' }; assert.deepEqual((await see("tickets")).codes, ["NO_KONG_TICKETS"]);
+    });
+  } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});

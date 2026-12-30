@@ -1,0 +1,55 @@
+name: KONG phone screens
+
+# Opens KONG's public pages on an iPhone and an Android screen (Chromium), as a visitor. Read-only:
+# see script/kong-screens.ts. The log shows fixed codes and counts; a screenshot is kept only for a
+# public page that failed twice.
+# Turn on:  repository variable KONG_SCREENS_ENABLED = 'true'.  Pause: any other value.
+# Optional: KONG_SCREENS_TICKET_EVENT = public id of an event whose tickets KONG itself sells.
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: kong-screens
+  cancel-in-progress: false
+
+jobs:
+  screens:
+    if: github.repository == 'robertmanzanillag-jpg/blackops-reminder' && github.ref == 'refs/heads/main' && vars.KONG_SCREENS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      # The browser step has no secret at all.
+      - name: Look at the screens
+        env:
+          NODE_OPTIONS: --max-old-space-size=2048
+          KONG_SCREENS_TICKET_EVENT: ${{ vars.KONG_SCREENS_TICKET_EVENT }}
+        run: node --import tsx script/kong-screens.ts --out "$RUNNER_TEMP/kong-screens.json" --shots "$RUNNER_TEMP/kong-screens-failed"
+      - name: Keep pictures of failed public pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: kong-screens-failed
+          path: ${{ runner.temp }}/kong-screens-failed/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Save the result for the KONG technical team
+        env:
+          NODE_ENV: production
+          AGENT_COUNCIL_STORAGE: postgres
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+        run: node --import tsx script/kong-screens.ts --store "$RUNNER_TEMP/kong-screens.json" 2> /dev/null || { echo '{"stored":false}'; exit 1; }
