@@ -165,7 +165,11 @@ export function applyKongTechPass(previous: KongTechState, pass: KongTechPass, t
       else if (own.light >= 2) close(target.id, ["pesado"]);
     }
   }
-  if (state.siteFails >= 2) open("site", "caido", "critica", pass.checks.filter(check => !check.ok).slice(0, 1).map(check => ({ at, code: check.code || "UNKNOWN", ms: Math.round(check.ms), bytes: Math.round(check.bytes) })));
+  if (state.siteFails >= 2) {
+    // Both failed rounds are the evidence, so the message gives the time of the first one.
+    const failed = pass.checks.find(check => !check.ok), rounds = failed ? state.targets[failed.target]?.samples.slice(-2).filter(item => !item.ok).map(row) ?? [] : [];
+    open("site", "caido", "critica", rounds.length ? rounds : [{ at, code: failed?.code || "UNKNOWN", ms: Math.round(failed?.ms ?? 0), bytes: Math.round(failed?.bytes ?? 0) }]);
+  }
   else if (state.siteOks >= 2) close("site", ["caido"]);
 
   const day = kongTechDay(pass.at, timeZone), targets: KongTechState["days"][number]["targets"] = {};
@@ -289,7 +293,7 @@ export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice
   const pending = notices.filter(item => {
     const same = state.messages.find(row => row.key === item.key);
     if (same) return retry(same);
-    return !state.messages.some(row => row.group === item.group && now - Date.parse(row.at) < KONG_TECH_COOLDOWN_MS);
+    return !state.messages.some(row => row.group === item.group && row.state !== "unavailable" && now - Date.parse(row.at) < KONG_TECH_COOLDOWN_MS);
   });
   if (!pending.length) return null;
   // A message with no available channel was not delivered; anything else counts, also an unconfirmed one.

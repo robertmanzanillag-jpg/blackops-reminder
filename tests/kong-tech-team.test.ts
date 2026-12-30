@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyKongTechPass, buildKongTeams, buildKongTechReport, emptyKongTechState, kongTechPriority, kongTechReportDue, kongTechStateSchema, kongTechTrend, kongTechUrgent, kongTechView, openKongTechIncidents, parseKongTechState, readKongLegalChecks,
+import { applyKongTechPass, buildKongTeams, buildKongTechReport, emptyKongTechState, kongTechPriority, kongTechReportDue, kongTechStateSchema, kongTechTrend, kongTechUrgent, kongTechView, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_TARGETS, type KongTechCheck, type KongTechState } from "../shared/kong-tech-team";
 import { checkKongData, runKongTechWatch } from "../server/kong-tech-watch";
 import { pushText } from "../server/kong-repair-release";
@@ -59,6 +59,7 @@ test("KONG completely down is one critical incident, not twelve", () => {
   const state = play([all, all], emptyKongTechState(), T0, null);
   assert.deepEqual(openKongTechIncidents(state).map(row => row.cause), ["site:caido"]);
   assert.match(kongTechUrgent(state)[0].text, /URGENTE/);
+  assert.equal(openKongTechIncidents(state)[0].openedAt, new Date(T0).toISOString(), "starts at the first failed round");
   assert.equal(openKongTechIncidents(play([{}, {}], state, T0 + 2 * HALF)).length, 0);
 });
 
@@ -251,6 +252,16 @@ test("1c. a full outage is announced even after the daily maximum and its summar
   for (let index = 0; index < 4; index++) { await f.run(); f.advance(HALF); }
   const outage = f.sent.slice(before).filter(text => /URGENTE/.test(text) && /KONG completo/.test(text));
   assert.equal(outage.length, 1);
+});
+
+test("1d. a message that was never delivered does not silence the next episode", () => {
+  const all = Object.fromEntries(KONG_TECH_TARGETS.map(target => [target.id, { ok: false, code: "TIMEOUT" }]));
+  const state = play([all, all]), notices = kongTechUrgent(state), now = T0 + 2 * HALF;
+  const row = { key: "critico:site:caido:0", group: "critico:site:caido", kind: "urgente" as const, at: new Date(now - HALF).toISOString(), claim: "c" };
+  state.messages = [{ ...row, state: "unavailable" } as any];
+  assert.equal(nextKongTechNotice(state, notices, now)?.group, "critico:site:caido");
+  state.messages = [{ ...row, state: "sent" } as any];
+  assert.equal(nextKongTechNotice(state, notices, now), null);
 });
 
 test("1b. the message about a still open incident is never forgotten", async () => {
