@@ -95,6 +95,8 @@ export interface SocialMetricSnapshot {
   accountId: string;
   externalId?: string;
   capturedAt: string;
+  videoId?: string;
+  videoCreatedAt?: string;
   followers?: number;
   impressions?: number;
   reach?: number;

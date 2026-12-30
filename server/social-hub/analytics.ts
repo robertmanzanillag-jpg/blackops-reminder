@@ -35,15 +35,34 @@ export const COLLECTORS: Record<SocialNetwork, Collector> = {
     return { views: m.views, likes: m.likes, comments: m.replies, shares: (m.reposts ?? 0) + (m.quotes ?? 0) };
   },
   async tiktok(id, c, f) {
-    // TikTok returns publish_id on post; the video id arrives via status/fetch. Accept either "video:<id>" or a raw video id.
-    const videoId = id.startsWith("video:") ? id.slice(6) : id;
-    const body = await getJson(f, "https://open.tiktokapis.com/v2/video/query/?fields=id,view_count,like_count,comment_count,share_count", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${c.accessToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ filters: { video_ids: [videoId] } }),
+    const headers = { Authorization: `Bearer ${c.accessToken}`, "Content-Type": "application/json" };
+    let videoId = id.replace(/^video:/, "");
+    if (!/^\d+$/.test(videoId)) {
+      const res = await f("https://open.tiktokapis.com/v2/post/publish/status/fetch/", {
+        method: "POST", headers, body: JSON.stringify({ publish_id: id }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // TikTok returns int64 IDs. Quote numeric array entries before JS rounds them.
+      const raw = await res.text();
+      const status = JSON.parse(raw.replace(/("publicaly_available_post_id"\s*:\s*\[)([\d,\s]+)\]/g,
+        (_, prefix, ids) => prefix + ids.replace(/\d+/g, '"$&"') + "]"));
+      const ids = status.data?.publicaly_available_post_id;
+      if (status.error?.code !== "ok" || status.data?.status !== "PUBLISH_COMPLETE" ||
+          !Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !/^\d+$/.test(ids[0])) {
+        throw new Error("TikTok: no single confirmed public video");
+      }
+      videoId = ids[0];
+    }
+    const body = await getJson(f, "https://open.tiktokapis.com/v2/video/query/?fields=id,create_time,view_count,like_count,comment_count,share_count", {
+      method: "POST", headers, body: JSON.stringify({ filters: { video_ids: [videoId] } }),
     });
-    const v = body?.data?.videos?.[0] ?? {};
-    return { views: v.view_count, likes: v.like_count, comments: v.comment_count, shares: v.share_count };
+    const v = body?.data?.videos?.find((row: any) => row.id === videoId);
+    if (body?.error?.code !== "ok" || !v || !Number.isSafeInteger(v.view_count) || v.view_count < 0) {
+      throw new Error("TikTok: no matching video metrics");
+    }
+    return { videoId, videoCreatedAt: Number.isSafeInteger(v.create_time) && v.create_time > 0
+      ? new Date(v.create_time * 1000).toISOString() : undefined,
+      views: v.view_count, likes: v.like_count, comments: v.comment_count, shares: v.share_count };
   },
   async youtube(id, c, f) {
     const body = await getJson(f, `https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${c.accessToken}` } });
@@ -73,16 +92,23 @@ export async function collectPostMetrics(
   f: FetchLike,
   now: Date,
   collectors: Partial<Record<SocialNetwork, Collector>> = COLLECTORS,
+  history: SocialMetricSnapshot[] = [],
 ): Promise<{ snapshots: SocialMetricSnapshot[]; errors: string[] }> {
   const snapshots: SocialMetricSnapshot[] = [];
   const errors: string[] = [];
+  const resolved = new Map<string, string>();
+  for (const m of history) {
+    if (m.network === "tiktok" && m.externalId && m.videoId && /^\d+$/.test(m.videoId))
+      resolved.set(JSON.stringify([m.accountId, m.externalId]), m.videoId);
+  }
   for (const post of posts) for (const r of post.results) {
     if (r.status !== "published" || !r.externalId) continue;
     const collect = collectors[r.network];
     const cred = await getCred(r.network, r.accountId);
     if (!collect || !cred) continue;
     try {
-      const m = await collect(r.externalId, cred, f);
+      const known = r.network === "tiktok" && resolved.get(JSON.stringify([r.accountId, r.externalId]));
+      const m = await collect(known || r.externalId, cred, f);
       snapshots.push({ network: r.network, accountId: r.accountId, externalId: r.externalId, capturedAt: now.toISOString(), ...m });
     } catch (e) {
       errors.push(`${r.network}/${r.externalId}: ${e instanceof Error ? e.message : e}`);
@@ -115,4 +141,59 @@ export function summarizeMetrics(metrics: SocialMetricSnapshot[], sinceIso?: str
   }
   top.sort((a, b) => b.engagement - a.engagement);
   return { byNetwork, topPosts: top.slice(0, 10) };
+}
+
+/** First observed sample within six hours after each milestone, per account and public video. */
+export function tiktokFeedback(metrics: SocialMetricSnapshot[], since: string, now: Date) {
+  const samples = new Map<string, SocialMetricSnapshot & { hours: number }>();
+  for (const m of metrics) {
+    if (m.network !== "tiktok" || !m.videoId || !m.videoCreatedAt || m.views == null ||
+        m.capturedAt < since || Date.parse(m.capturedAt) > now.getTime()) continue;
+    const age = (Date.parse(m.capturedAt) - Date.parse(m.videoCreatedAt)) / 3600000;
+    const hours = [24, 72].find(h => age >= h && age < h + 6);
+    if (!hours) continue;
+    const key = JSON.stringify([m.accountId, m.videoId, hours]);
+    const prev = samples.get(key);
+    if (!prev || prev.capturedAt > m.capturedAt) samples.set(key, { ...m, hours });
+  }
+  const rows = [...samples.values()];
+  return rows.map(m => {
+    const prior = rows.filter(p => p.accountId === m.accountId && p.hours === m.hours &&
+      p.videoCreatedAt! < m.videoCreatedAt! && p.capturedAt <= m.capturedAt)
+      .map(p => p.views!).sort((a, b) => a - b);
+    const n = prior.length;
+    const median = n >= 5 ? (prior[Math.floor((n - 1) / 2)] + prior[Math.floor(n / 2)]) / 2 : null;
+    return { ...m, baselineCount: n, medianViews: median, viewsAboveMedian: median === null ? null : m.views! - median };
+  });
+}
+
+/** Only for explicit "best" requests on the two Clippers brands. */
+export function clippersSlot(metrics: SocialMetricSnapshot[], posts: SocialPost[], account: string, now: Date) {
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", hour: "2-digit" });
+  const since = new Date(now.getTime() - 90 * 86400000).toISOString();
+  const groups = new Map<number, number[]>([[9, []], [17, []]]);
+  for (const m of tiktokFeedback(metrics.filter(m => m.accountId === account), since, now)) {
+    if (m.hours === 24) groups.get(Number(clock.format(new Date(m.videoCreatedAt!))))?.push(m.views!);
+  }
+  const median = (values: number[]) => {
+    values.sort((a, b) => a - b);
+    return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+  };
+  const morning = groups.get(9)!, evening = groups.get(17)!;
+  const preferred = Math.min(morning.length, evening.length) >= 5 && median(morning) !== median(evening)
+    ? median(morning) > median(evening) ? 9 : 17 : null;
+  const busy = posts.filter(p => p.status !== "cancelled" && p.targets.some(t =>
+    t.network === "tiktok" && t.accountId === account)).map(p => Date.parse(p.publishAt));
+  const first = Math.ceil((now.getTime() + 900000) / 3600000) * 3600000;
+  let fallback: Date | null = null;
+  for (let i = 0; i < 24 * 90; i++) {
+    const slot = new Date(first + i * 3600000);
+    const hour = Number(clock.format(slot));
+    if (!groups.has(hour) || busy.some(t => Math.abs(t - slot.getTime()) < 3600000)) continue;
+    if (fallback && slot.getTime() - fallback.getTime() >= 86400000) return fallback;
+    if (!preferred || hour === preferred) return slot;
+    fallback ??= slot;
+  }
+  if (!fallback) throw new Error("Clippers: no free TikTok slot");
+  return fallback;
 }

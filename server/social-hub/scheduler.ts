@@ -12,7 +12,7 @@ import {
   type SocialPostInput,
   type SocialPostStatus,
 } from "@shared/social-hub";
-import { collectPostMetrics, summarizeMetrics } from "./analytics";
+import { collectPostMetrics, summarizeMetrics, tiktokFeedback, clippersSlot } from "./analytics";
 import { kvGet, kvSet } from "./persist";
 import { SOCIAL_PROVIDERS, SocialPublishError, YOUTUBE_DAILY_UPLOAD_CAP, type FetchLike, type SocialCredentialStore, type SocialProvider } from "./providers";
 
@@ -110,9 +110,13 @@ export class SocialHub {
     if (issue) problems.push(issue);
     if (problems.length) throw new SocialHubValidationError(problems);
     const state = this.opts.store.load();
-    const publishAt = !input.publishAt || input.publishAt === "best"
+    const target = input.targets[0];
+    const learned = input.publishAt === "best" && input.targets.length === 1 && target.network === "tiktok" &&
+      ["orbita-breve", "giro-de-guion"].includes(input.brand)
+      ? clippersSlot(state.metrics, state.posts, target.accountId, this.now()) : null;
+    const publishAt = learned?.toISOString() ?? (!input.publishAt || input.publishAt === "best"
       ? this.bestTime(input.targets.map((t) => t.network), state.metrics).toISOString()
-      : new Date(input.publishAt).toISOString();
+      : new Date(input.publishAt).toISOString());
     const byRobert = input.createdBy === "robert";
     const preApproved = (this.opts.autoApproveBrands ?? []).includes(input.brand);
     const post: SocialPost = {
@@ -163,8 +167,9 @@ export class SocialHub {
   /** Pulls fresh metrics for posts published in the last `days` days and stores them. */
   async collectMetrics(days = 30): Promise<{ collected: number; errors: string[] }> {
     const since = new Date(this.now().getTime() - days * 86_400_000).toISOString();
-    const posts = this.opts.store.load().posts.filter((p) => (p.status === "published" || p.status === "partially_published") && p.publishAt >= since);
-    const { snapshots, errors } = await collectPostMetrics(posts, (n, a) => this.opts.credentials.get(n, a), this.fetchImpl, this.now());
+    const state = this.opts.store.load();
+    const posts = state.posts.filter((p) => (p.status === "published" || p.status === "partially_published") && p.publishAt >= since);
+    const { snapshots, errors } = await collectPostMetrics(posts, (n, a) => this.opts.credentials.get(n, a), this.fetchImpl, this.now(), undefined, state.metrics);
     if (snapshots.length) this.recordMetrics(snapshots);
     return { collected: snapshots.length, errors };
   }
@@ -184,7 +189,8 @@ export class SocialHub {
 
   analytics(days = 30) {
     const since = new Date(this.now().getTime() - days * 86_400_000).toISOString();
-    return summarizeMetrics(this.opts.store.load().metrics, since);
+    const { metrics } = this.opts.store.load();
+    return { ...summarizeMetrics(metrics, since), tiktokFeedback: tiktokFeedback(metrics, since, this.now()) };
   }
 
   /** Picks the next slot (>= 15 min from now) at the historically best weekday/hour for these networks. */
