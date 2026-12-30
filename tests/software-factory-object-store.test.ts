@@ -56,8 +56,8 @@ test("missing store never bootstraps implicitly and malformed configuration is r
  await Promise.all([store.initializeStore(),store.initializeStore()]);assert.equal((await store.status(owner)).configured,false);
 });
 test("concurrent budget admission and claims retain one global slot",async()=>{
- const f=await fixture();const admissions=await Promise.allSettled([f.store.enqueue(owner,input("one",6000)),f.store.enqueue(owner,input("two",6000))]);
- assert.equal(admissions.filter(r=>r.status==="fulfilled").length,1);assert.equal((await f.store.status(owner)).reservedCents,6000);
+ const f=await fixture();const admissions=await Promise.allSettled([f.store.enqueue(owner,input("one",9000)),f.store.enqueue(owner,input("two",9000)),f.store.enqueue(owner,input("two-b",9000))]);
+ assert.equal(admissions.filter(r=>r.status==="fulfilled").length,2);assert.equal((await f.store.status(owner)).reservedCents,18000);
  await f.store.enqueue(owner,input("three",100));const claims=await Promise.all([f.store.claim("worker-a"),f.store.claim("worker-b")]);assert.equal(claims.filter(Boolean).length,1);assert.equal((await f.store.idleState()).kind,"running");
 });
 test("lost conditional-write acknowledgment is reconciled by durable receipt without double reserve",async()=>{
@@ -140,20 +140,21 @@ test("old escrow and settlement costs constrain new-month admission without bloc
  f.now=Date.parse("2026-12-01T00:00:01Z");
  await f.store.initializeMonth(owner,"2026-12",0);
  assert.equal((await f.store.status(owner)).reservedCents,100);
+ await f.store.enqueue(owner,input("base-a",7500));await f.store.enqueue(owner,input("base-b",7500));
  await assert.rejects(f.store.enqueue(owner,input("too-much",10000)),/BUDGET_UNAVAILABLE/);
  await f.store.enqueue(owner,input("new-month",9900));
  await f.store.complete(deploy,{status:"completed",costCents:0},{...input("verify",100),kind:"verify",headSha:sha,recoveryCents:60});
  const verify=(await f.store.claim("worker"))!;assert.equal(verify.kind,"verify");
  await f.store.setPaused(owner,true);
  await f.store.complete(verify,{status:"completed",costCents:40},{...input("rollback",60),kind:"rollback",headSha:sha});
- let state=await f.store.status(owner);assert.equal(state.spentCents,40);assert.equal(state.reservedCents,9960);
+ let state=await f.store.status(owner);assert.equal(state.spentCents,40);assert.equal(state.reservedCents,24960);
  const rollback=(await f.store.claim("worker"))!;assert.equal(rollback.kind,"rollback");
  await f.store.complete(rollback,{status:"completed",costCents:40});
- state=await f.store.status(owner);assert.equal(state.spentCents,80);assert.equal(state.reservedCents,9900);
+ state=await f.store.status(owner);assert.equal(state.spentCents,80);assert.equal(state.reservedCents,24900);
  await assert.rejects(f.store.enqueue(owner,input("still-too-much",21)),/BUDGET_UNAVAILABLE/);
  await f.store.enqueue(owner,input("exact-remaining",20));
  f.now=Date.parse("2027-01-01T00:00:00Z");await f.store.initializeMonth(owner,"2027-01",0);
- state=await f.store.status(owner);assert.equal(state.spentCents,0);assert.equal(state.reservedCents,9920);
+ state=await f.store.status(owner);assert.equal(state.spentCents,0);assert.equal(state.reservedCents,24920);
 });
 
 test("older unknown liabilities carry until stopped reconciliation then charge settlement month",async()=>{
@@ -161,13 +162,14 @@ test("older unknown liabilities carry until stopped reconciliation then charge s
  const job=(await f.store.claim("worker"))!;await f.store.complete(job,{status:"unknown",costCents:0});
  f.now=Date.parse("2026-12-01T00:00:01Z");await f.store.initializeMonth(owner,"2026-12",0);
  assert.equal((await f.store.status(owner)).reservedCents,500);
+ await f.store.enqueue(owner,input("base-a",7500));await f.store.enqueue(owner,input("base-b",7500));
  await assert.rejects(f.store.enqueue(owner,input("too-much",9501)),/BUDGET_UNAVAILABLE/);
  await f.store.reconcile(owner,job.id,{actualCostCents:400,executionStopped:true,reason:"provider confirmed full cost"});
- let state=await f.store.status(owner);assert.equal(state.reservedCents,0);assert.equal(state.spentCents,400);
+ let state=await f.store.status(owner);assert.equal(state.reservedCents,15000);assert.equal(state.spentCents,400);
  const attempts=await Promise.allSettled([f.store.enqueue(owner,input("a",6000)),f.store.enqueue(owner,input("b",6000))]);
  assert.equal(attempts.filter(x=>x.status==="fulfilled").length,1);
  f.now=Date.parse("2027-01-01T00:00:00Z");await f.store.initializeMonth(owner,"2027-01",0);
- state=await f.store.status(owner);assert.equal(state.spentCents,0);assert.equal(state.reservedCents,6000);
+ state=await f.store.status(owner);assert.equal(state.spentCents,0);assert.equal(state.reservedCents,21000);
 });
 
 test("object ledger deferral requeues a claimed job at zero cost until notBefore, within its month",async()=>{

@@ -15,11 +15,18 @@ const db = { query: (sql: string, args?: unknown[]) => pool.query(sql, args as a
 const key = process.env.OPENAI_API_KEY?.trim();
 const summarize = key && process.env.DROPSHIPPING_HOT_SUMMARY_ENABLED !== "false" ? async (prompt: string) => {
   const model = resolveAiModel({ provider: "openai", task: "learning", agentId: "dropshipping", env: process.env }).model;
-  const res = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ model, max_completion_tokens: 200, messages: [{ role: "user", content: prompt }] }), signal: AbortSignal.timeout(30000) });
-  if (!res.ok) return null;
-  const j = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
-  return j.choices?.[0]?.message?.content?.trim() || null;
+  // Governed client: held on the monthly API authority (OpenAI ceiling) before dispatch. Any refusal
+  // (no budget, unpriced model, unknown hold) skips the optional summary.
+  try {
+    const { guardFactoryOpenAiClient } = await import("../server/factory-api-sdk");
+    const { policyOpenAiPrice } = await import("../server/ai-model-pricing");
+    const { default: OpenAI } = await import("openai");
+    const price = policyOpenAiPrice(model, process.env);
+    if (!price) return null;
+    const client = guardFactoryOpenAiClient(new OpenAI({ apiKey: key, maxRetries: 0, timeout: 30000 }), { provider: "openai", consumer: "other", price: () => price });
+    const j = await client.chat.completions.create({ model, max_completion_tokens: 200, messages: [{ role: "user", content: prompt }] });
+    return j.choices?.[0]?.message?.content?.trim() || null;
+  } catch { return null; }
 } : undefined;
 try {
   const now = Date.now();

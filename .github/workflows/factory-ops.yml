@@ -9,12 +9,13 @@ name: Factory operations (manual)
 #   migrate-apply    commits the additive factory schema; requires confirm=APLICAR
 #   office-status    read-only office diagnostic (script/office-status.ts), always rolled back
 #   office-credit-audit read-only primary snapshot; counts only, never recovery authority
-#   credit-new       creates the NEW shared OpenAI credit ledger for the owner-approved 2026-11-19
-#                    grant ($200, scope openai-2026-11-19); requires confirm=APLICAR. Refuses
-#                    (CREDIT_STORAGE_ALREADY_EXISTS) when that scope already exists, so a repeat is a
-#                    no-op. Prints only the ledger status JSON, never the grant/CONFIG_JSON line.
+#   credit-new       creates the shared OpenAI credit ledger of the CURRENT UTC month (scope openai-YYYY-MM,
+#                    valid until the month ends) for vars.OPENAI_MONTHLY_BUDGET_USD (owner-approved ceiling
+#                    150), minus OpenAI spending already recorded this month on older ledgers; requires
+#                    confirm=APLICAR. A repeat is a no-op. Later months renew by themselves in
+#                    office-worker-cloud.yml while that variable stays set.
 #   credit-reconcile dry run by default: lists `unknown` reservations of the shared ledger
-#                    (vars.OFFICE_SHARED_CREDIT_SCOPE, default openai-2026-11-19) as consumer/kind/
+#                    (vars.OFFICE_SHARED_CREDIT_SCOPE, else openai-<api_month>, else this month's) as consumer/kind/
 #                    amount/createdAt only. With confirm=APLICAR it settles each one CONSERVATIVELY
 #                    at its full reserved amount (assumed spent, never refunded) and appends one
 #                    audit event. A repeat finds nothing and writes nothing.
@@ -70,7 +71,7 @@ on:
         type: string
         default: ""
       api_month:
-        description: "api-month-init/api-checkpoint: current UTC month YYYY-MM"
+        description: "api-month-init/api-checkpoint: current UTC month YYYY-MM. credit-reconcile: ledger month (empty = current)"
         required: false
         type: string
         default: ""
@@ -149,7 +150,8 @@ jobs:
             office-status) test -f script/office-status.ts ;;
             office-credit-audit) test -f script/office-credit-audit.ts ;;
             sources-migrate-dry-run|sources-migrate-apply) test -f script/office-source-documents-migrate.ts ;;
-            credit-new|credit-reconcile) test -f script/shared-credit-grant.ts ;;
+            credit-new) test -f script/openai-monthly-grant.ts ;;
+            credit-reconcile) test -f script/shared-credit-grant.ts ;;
             api-month-init|api-checkpoint) test -f script/factory-api-authority.ts && test -f script/factory-api-authority-cli.ts ;;
             api-unknown-resolve) test -f script/factory-api-unknown-resolve.ts ;;
             factory-resume) test -f script/factory-resume.ts ;;
@@ -224,26 +226,10 @@ jobs:
           NODE_ENV: production
           # Same database as the office worker and the factory (they share the one ledger).
           DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          umask 077
-          out="$RUNNER_TEMP/credit-new.out"
-          # The tool's own failures are static codes on stderr (e.g. CREDIT_STORAGE_ALREADY_EXISTS).
-          status=0
-          node --import tsx script/shared-credit-grant.ts new --scope=openai-2026-11-19 --id=grant-2026-11-19-200 \
-            --usd=200 --expires=2026-12-19T23:59:59Z --evidence=owner-approved-2026-11-19 \
-            --model=gpt-6.1-sol --input-usd-per-million=2 --output-usd-per-million=10 \
-            --pricing-valid-until=2026-12-31T00:00:00Z --apply > "$out" || status=$?
-          # Print only the static status line; the CONFIG_JSON (grant) line is never echoed.
-          node -e '
-            const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n");
-            for (const line of lines) {
-              if (!line.startsWith("{")) continue;
-              const parsed = JSON.parse(line);
-              if (parsed.applied === true && parsed.status) console.log(JSON.stringify({ applied: true, status: parsed.status }));
-            }' "$out"
-          rm -f "$out"
-          exit "$status"
+          # Standing approval: absent, invalid or above 150 = refused.
+          OPENAI_MONTHLY_BUDGET_USD: ${{ vars.OPENAI_MONTHLY_BUDGET_USD }}
+        # Prints static JSON only (scope, amounts, expiry), never the grant evidence or connection details.
+        run: node --import tsx script/openai-monthly-grant.ts --apply
 
       - name: Reconcile unknown shared credit reservations (credit-reconcile)
         if: inputs.action == 'credit-reconcile'
@@ -251,11 +237,13 @@ jobs:
           NODE_ENV: production
           # Same database as the office worker and the factory (they share the one ledger).
           DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
-          SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE || 'openai-2026-11-19' }}
+          SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE }}
+          API_MONTH: ${{ inputs.api_month }}
           CONFIRM: ${{ inputs.confirm }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          SCOPE="${SCOPE:-openai-${API_MONTH:-$(date -u +%Y-%m)}}"
           # Prints only consumer/kind/amount/createdAt and ledger totals; never keys or evidence ids.
           if [ "$CONFIRM" = "APLICAR" ]; then
             node --import tsx script/shared-credit-grant.ts reconcile --scope="$SCOPE" --reason="factory-ops-run-$RUN_ID" --apply
@@ -296,6 +284,7 @@ jobs:
           # The shared credit ledger and the Factory authority must be the same database.
           DATABASE_URL: ${{ secrets.FACTORY_DATABASE_URL || secrets.OFFICE_DATABASE_URL }}
           SOFTWARE_FACTORY_OWNER_ID: ${{ secrets.FACTORY_OWNER_ID || secrets.OFFICE_OWNER_ID }}
+          # Only used by api_hold_id=news, whose hold predates the monthly ledgers.
           SHARED_CREDIT_SCOPE: ${{ vars.OFFICE_SHARED_CREDIT_SCOPE || 'openai-2026-11-19' }}
           CONFIRM: ${{ inputs.confirm }}
           HOLD_ID: ${{ inputs.api_hold_id }}

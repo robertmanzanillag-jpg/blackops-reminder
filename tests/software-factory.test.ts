@@ -25,7 +25,7 @@ test("simulation requires both versions, both devices and synthetic integrations
   for (const changes of [{ baselineJourneyIds: [] }, { viewports: ["desktop"] }, { externalServicesMocked: false }, { syntheticData: false }]) assert.equal(releaseGate(project, candidate, evidence.map(e => e.kind === "simulation" ? { ...e, ...changes } : e), now).allowed, false);
 });
 test("budget includes fixed costs and reservations; settlement preserves overrun truth", () => {
-  const original = { month: "2026-11", fixedCents: 2000, spentCents: 7000, reservedCents: 500 };
+  const original = { month: "2026-11", fixedCents: 2000, spentCents: 22000, reservedCents: 500 };
   const full = reserveBudget(original, 500);
   assert.equal(full.reservedCents, 1000);
   assert.equal(original.reservedCents, 500);
@@ -33,7 +33,7 @@ test("budget includes fixed costs and reservations; settlement preserves overrun
   assert.throws(() => reserveBudget(original, NaN), /INVALID/);
   assert.throws(() => reserveBudget({ ...original, fixedCents: -1 }, 1), /INVALID/);
   const overrun = settleBudget(full, 1000, 2000);
-  assert.equal(overrun.spentCents, 9000);
+  assert.equal(overrun.spentCents, 24000);
   assert.throws(() => reserveBudget(overrun, 1), /EXHAUSTED/);
   assert.equal(Object.isFrozen(FACTORY_POLICY), true);
 });

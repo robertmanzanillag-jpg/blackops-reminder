@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/queryClient";
+import { ANTHROPIC_MONTHLY_CAP_USD, API_OWNER_RESERVE_USD, OPENAI_MONTHLY_CAP_USD } from "@shared/api-monthly-budget";
 import type { SoftwareFactoryView, FactoryOfficeReviewLink } from "@shared/software-factory-view";
 import { AgentVitalityRoster } from "@/components/agent-vitality-roster";
 import { SoftwareFactoryAgentsBoard } from "@/components/software-factory-agents-board";
@@ -155,6 +156,7 @@ export function SoftwareFactoryPanel() {
           <dl className="mt-2 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             {([["Límite", data.budget.limitCents], ["Costes fijos", data.budget.fixedCents], ["Gastado", data.budget.spentCents], ["Comprometido", data.budget.reservedCents], ["Disponible", data.budget.remainingCents]] as const).map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-medium">{data.budget.configured || label === "Límite" ? money(value) : "Sin confirmar"}</dd></div>)}
           </dl>
+          <p className="mt-2 text-xs text-muted-foreground">Topes mensuales independientes: OpenAI {money(OPENAI_MONTHLY_CAP_USD * 100)} y Claude {money(ANTHROPIC_MONTHLY_CAP_USD * 100)}. Reserva aparte de {money(API_OWNER_RESERVE_USD * 100)}: no se puede gastar, requiere tu aprobación.</p>
           {!data.budget.configured && <form className="mt-3 space-y-2" onSubmit={event => { event.preventDefault(); if (fixed.trim() && Number.isFinite(fixedCents) && fixedCents >= 0 && fixedCents <= 10000) mutation.mutate({ path: "budget", body: { fixedCents } }); }}>
             <label htmlFor="factory-fixed-cost" className="block text-sm">Alojamiento y otros costes fijos de este mes (USD)</label>
             <input id="factory-fixed-cost" type="number" min="0" max="100" step="0.01" required value={fixed} onChange={event => setFixed(event.target.value)} aria-describedby="factory-budget-help" className="w-full rounded-md border bg-background p-2" />

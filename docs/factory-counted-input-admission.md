@@ -25,7 +25,7 @@ The primary reservation binds the count evidence and still covers the most
 expensive approved input cache bucket plus maximum output. Measured input must
 then equal the exact count; inconsistent input remains unknown and retains its
 escrow. Maximum output, priced input tier, profile expiry, parent fence, shared
-$100 authority, reconciliation checkpoint and historical unknown holds all remain
+monthly authority, reconciliation checkpoint and historical unknown holds all remain
 mandatory. Generic SDK and Office requests retain their conservative byte bound.
 
 Offline validation includes a 28,000-byte synthetic prompt counted at 7,000 input

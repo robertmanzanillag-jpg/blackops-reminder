@@ -4,8 +4,8 @@
 //
 //   node --import tsx script/shared-credit-config-from-db.ts --out=PATH
 //
-// Environment: DATABASE_URL (required); OFFICE_SHARED_CREDIT_SCOPE (optional; otherwise the single
-// ledger with a present, unexpired grant is discovered); pricing from OFFICE_SHARED_CREDIT_PRICING_MODEL
+// Environment: DATABASE_URL (required); OFFICE_SHARED_CREDIT_SCOPE (optional override; otherwise this
+// UTC month's ledger openai-YYYY-MM, else the single ledger with a present, unexpired grant); pricing from OFFICE_SHARED_CREDIT_PRICING_MODEL
 // (default OFFICE_OPENAI_MODEL), OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION,
 // OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION and OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL.
 //
@@ -14,7 +14,7 @@
 import { writeFileSync } from "node:fs";
 import { councilOwnerKey, createCouncilPool, type CouncilPool } from "../server/agent-council-store";
 import type { VerifiedCreditGrant } from "../server/shared-openai-credit-ledger";
-import { buildPricing, identifier, ledgerOwner } from "./shared-credit-grant";
+import { buildPricing, identifier, ledgerOwner, monthlyCreditScope } from "./shared-credit-grant";
 
 type Env = Record<string, string | undefined>;
 interface LedgerRow { ownerKey: string; grant: unknown }
@@ -62,7 +62,7 @@ const unexpired = (grant: VerifiedCreditGrant, now: Date) => {
   return Number.isFinite(expiresAt) && expiresAt > now.getTime();
 };
 
-/** Picks the ledger grant: the configured scope, else exactly one unexpired shared-credit ledger. */
+/** Picks the ledger grant: the configured scope, else the current month's, else exactly one unexpired ledger. */
 export function selectGrant(rows: LedgerRow[], now: Date, scope?: string): VerifiedCreditGrant {
   if (scope !== undefined) {
     const row = rows.find(r => r.ownerKey === councilOwnerKey(ledgerOwner(scope)));
@@ -77,6 +77,8 @@ export function selectGrant(rows: LedgerRow[], now: Date, scope?: string): Verif
     .filter(({ r, grant }) => grant && r.ownerKey === councilOwnerKey(ledgerOwner(grant.accountScope)))
     .map(({ grant }) => grant!);
   const live = ledgers.filter(grant => unexpired(grant, now));
+  const monthly = live.find(grant => grant.accountScope === monthlyCreditScope(now));
+  if (monthly) return monthly;
   if (live.length === 0) throw Error(ledgers.length ? "GRANT_EXPIRED" : "LEDGER_NOT_FOUND");
   if (live.length > 1) throw Error("LEDGER_AMBIGUOUS: set OFFICE_SHARED_CREDIT_SCOPE");
   return live[0];
