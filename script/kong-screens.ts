@@ -30,7 +30,7 @@ export const KONG_SCREEN_TARGETS: Record<Exclude<ScreenId, "event" | "tickets" |
 };
 // The event page is served with a sample event inside: only the real title (or a real ticket) proves that it loaded.
 const eventTarget = (id: string, title: string): Target => ({ path: `/event/${id}`, ready: [".tickets-section"], minText: 200, buttons: ["[aria-label=Share]", "[aria-label=Back]"], says: title });
-const ticketsTarget = (id: string): Target => ({ ...eventTarget(id, ""), ready: [".tickets-section [data-ticket-tier-id]:not([data-ticket-tier-id=''])"] });
+const ticketsTarget = (id: string): Target => ({ ...eventTarget(id, ""), ready: [".tickets-section [data-inclusive-tier-id]"] });
 const venueTarget = (id: string): Target => ({ path: `/venue/${id}`, ready: ["[data-testid=button-share-venue]"], minText: 150, buttons: ["[data-testid=button-share-venue]", ...TABS] });
 
 const TRACKERS = /(^|\.)(facebook\.(com|net)|google-analytics\.com|googletagmanager\.com|doubleclick\.net|tiktok\.com|clarity\.ms|hotjar\.com|segment\.(io|com)|events\.mapbox\.com)$/;
@@ -116,13 +116,13 @@ async function look(context: BrowserContext, origin: string, target: Target, tic
 
 /** Price → buy button → ticket sheet, and stop. The next button asks to sign in and then creates a payment in Stripe. */
 async function openTicketOptions(page: Page): Promise<KongScreenCode[]> {
-  const option = page.locator(".tickets-section a.ticket-option[data-ticket-tier-id][href='#tickets']").first();
-  if (!await option.isVisible().catch(() => false)) return ["TICKET_BUTTON_MISSING"];
-  const price = Number(await option.getAttribute("data-ticket-price")), codes: KongScreenCode[] = [];
-  if (!(price >= 0) || !/\$\s?\d|free/i.test(await page.locator(".tickets-section").innerText().catch(() => ""))) codes.push("TICKET_PRICE_MISSING");
-  await option.click({ timeout: 5_000 }).catch(() => undefined);
-  const sheet = page.locator("#tickets"), opened = await sheet.waitFor({ state: "visible", timeout: 5_000 }).then(() => true, () => false);
-  if (!opened || !await sheet.locator(".form > a.button").first().isVisible().catch(() => false)) codes.push("CHECKOUT_NOT_OPEN");
+  // The bar at the bottom ("Tickets $25.50"); links to another company's ticket page are never pressed.
+  const buy = page.locator("a.primary[href='#tickets']").first(), sheet = page.locator("#tickets"), codes: KongScreenCode[] = [];
+  if (!await buy.isVisible().catch(() => false)) return ["TICKET_BUTTON_MISSING"];
+  if (!/\$\s?\d/.test(await buy.innerText().catch(() => ""))) codes.push("TICKET_PRICE_MISSING");
+  await buy.click({ timeout: 5_000 }).catch(() => undefined);
+  const opened = await sheet.waitFor({ state: "visible", timeout: 5_000 }).then(() => true, () => false);
+  if (!opened || !await sheet.locator(".ticket-option[data-ticket-tier-id]").first().isVisible().catch(() => false) || !await sheet.locator(".form > a.button").first().isVisible().catch(() => false)) codes.push("CHECKOUT_NOT_OPEN");
   return codes;
 }
 

@@ -61,8 +61,9 @@ test("workflow: off by default, no secret beside the browser, no failure text in
 const EVENT = "11111111-1111-4111-8111-111111111111", VENUE = "22222222-2222-4222-8222-222222222222", filler = `<p>${"Real words. ".repeat(80)}</p>`;
 const doc = (body: string, script = "") => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body>${body}<script>${script}</script>`;
 const home = `<button data-testid=home-city-picker-trigger>Miami</button><button data-testid=header-profile-button>Me</button><button data-testid=tab-map>Map</button><div data-testid=home-card-tickets>From $20</div>${filler}`;
-const event = (hash = true) => `<button aria-label=Share>S</button><button aria-label=Back>B</button><h1 id=t>Sample event</h1><section class=tickets-section><a class="ticket-option" href="${hash ? "#tickets" : "https://example.com/"}" data-ticket-tier-id=t1 data-ticket-price=25>General $25.00</a></section>${filler}
-  <style>#tickets{display:none}#tickets:target{display:block}</style><div id=tickets><div class=form><a class=button href="#stripe-payment">Continue</a></div></div>`;
+// Same structure as KONG's event page: price and button in the bottom bar, options inside the sheet.
+const event = (button = '<a class=primary href="#tickets">Tickets $25.50</a>') => `<button aria-label=Share>S</button><button aria-label=Back>B</button>${button}<h1 id=t>Sample event</h1><section class=tickets-section><a class=line href="#tickets">General <span data-inclusive-tier-id=t1>Total</span></a></section>${filler}
+  <style>#tickets{display:none}#tickets:target{display:block}</style><div id=tickets><div class=form><a class=ticket-option data-ticket-tier-id=t1 href="#tickets">General</a><a class=button href="#stripe-payment">Continue</a></div></div>`;
 
 test("a real browser against a small copy", { skip: !existsSync(chromium.executablePath()) && "no Chromium here", timeout: 240_000 }, async t => {
   let pages: Record<string, (request: IncomingMessage, response: ServerResponse) => void | string> = {}; const received: string[] = [], hits = new Map<string, number>();
@@ -110,7 +111,9 @@ test("a real browser against a small copy", { skip: !existsSync(chromium.executa
       pages = { ...lists, ...tiers, [`/event/${EVENT}`]: () => doc(event(), "addEventListener('hashchange',()=>fetch(location.hash==='#stripe-payment'?'/api/paid':'/api/marketplace/quote',{method:'POST'}).catch(()=>{}))") };
       const result = await see("tickets"); assert.deepEqual([result.state, result.codes], ["ok", []]); assert.equal(result.blockedSends, 1, "only the price calculation was attempted");
       assert.ok(received.every(line => line.startsWith("GET ")));
-      pages[`/event/${EVENT}`] = () => doc(event(false)); assert.deepEqual((await see("tickets")).codes, ["TICKET_BUTTON_MISSING"]);
+      for (const [button, code] of [['<a class=primary href="https://example.com/">View Tickets</a>', "TICKET_BUTTON_MISSING"], ['<a class=primary href="#tickets">Tickets</a>', "TICKET_PRICE_MISSING"], ['<a class=primary href="#tickets" onclick="return false">Tickets $25.50</a>', "CHECKOUT_NOT_OPEN"]] as const) {
+        pages[`/event/${EVENT}`] = () => doc(event(button)); assert.deepEqual((await see("tickets")).codes, [code]);
+      }
       pages = { ...lists, [`/api/events/${EVENT}/ticket-tiers`]: () => '{"ticketTiers":[]}' }; assert.deepEqual((await see("tickets")).codes, ["NO_KONG_TICKETS"]);
     });
   } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
