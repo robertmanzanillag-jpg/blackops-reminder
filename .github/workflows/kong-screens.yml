@@ -40,7 +40,7 @@ jobs:
           KONG_SCREENS_TICKET_EVENT: ${{ vars.KONG_SCREENS_TICKET_EVENT }}
         run: node --import tsx script/kong-screens.ts --out "$RUNNER_TEMP/kong-screens.json" --shots "$RUNNER_TEMP/kong-screens-failed"
       - name: Keep pictures of failed public pages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kong-screens-failed
           path: ${{ runner.temp }}/kong-screens-failed/*.png

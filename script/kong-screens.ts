@@ -13,7 +13,7 @@ import { addKongScreensRun, judgeKongScreen, kongScreensNamespace, kongScreensRu
 export const KONG_ORIGIN = "https://kongnightlife.com";
 const PHONES = { iphone: devices["iPhone 13"], android: devices["Pixel 7"] } as const;
 type ScreenId = KongScreenResult["screen"]; type DeviceId = KongScreenResult["device"];
-type Target = { path: string; ends?: string[]; ready: string[]; minText: number; buttons: string[]; hiddenWhenClosed?: boolean; mapbox?: boolean; says?: string };
+type Target = { path: string; ends?: string[]; ready: string[]; minText: number; buttons: string[]; elsewhere?: "NOT_OPEN_TO_VISITORS" | "ADDRESS_NOT_BUILT"; mapbox?: boolean; says?: string };
 const HOME: Omit<Target, "path" | "ends"> = { ready: ["[data-testid=home-card-tickets]"], minText: 600, buttons: ["[data-testid=home-city-picker-trigger]", "[data-testid=header-profile-button]", "[data-testid=tab-map]"] };
 const TABS = ["[data-testid=tab-home]", "[data-testid=tab-map]"];
 // `ready` = the element that only exists once real data arrived. `buttons` = must be inside the first screen.
@@ -21,11 +21,12 @@ export const KONG_SCREEN_TARGETS: Record<Exclude<ScreenId, "event" | "tickets" |
   home: { ...HOME, path: "/", ends: ["/", "/events"] },
   events: { ...HOME, path: "/events" },
   map: { path: "/map", ready: ["canvas"], minText: 100, buttons: TABS, mapbox: true },
-  // The app has no list-of-venues address today, although robots.txt offers it: KONG opens the home instead.
-  venues: { path: "/venues", ready: ["[data-testid^=venue-card]", "[aria-label^='Open ']"], minText: 200, buttons: TABS },
+  // Known gap: robots.txt and the sitemap offer this address, but the published app opens the home instead. Once KONG
+  // publishes it, this screen is measured by itself; then remove `elsewhere` so that losing it again is a failure.
+  venues: { path: "/venues", ready: ["[data-testid^=chip-venues-loc-]"], minText: 300, says: "spots found", buttons: ["[placeholder^='Search']"], elsewhere: "ADDRESS_NOT_BUILT" },
   restaurants: { path: "/restaurants", ready: ["[data-testid^=restaurant-card-]"], minText: 300, buttons: ["[placeholder^='Search']", ...TABS] },
   // Switched off for visitors on purpose while B2B is not public: then it is "not measured", not a failure.
-  b2b: { path: "/b2b", ready: ["[role=button]", "button"], minText: 40, buttons: [], hiddenWhenClosed: true },
+  b2b: { path: "/b2b", ready: ["[role=button]", "button"], minText: 40, buttons: [], elsewhere: "NOT_OPEN_TO_VISITORS" },
   login: { path: "/login", ready: ["[data-testid=button-send-phone-code]"], minText: 60, buttons: ["[data-testid=button-login-mode-phone]", "[data-testid=button-login-mode-email]", "[data-testid=button-send-phone-code]", "[data-testid=button-google-signin]"] },
 };
 // The event page is served with a sample event inside: only the real title (or a real ticket) proves that it loaded.
@@ -50,20 +51,68 @@ export function screensOrigin(value = KONG_ORIGIN): string {
 
 type Look = { codes: KongScreenCode[]; contentMs: number | null; overflowPx: number; pageErrors: number; failedRequests: number; blockedSends: number; shot: Buffer | null };
 
-async function look(context: BrowserContext, origin: string, target: Target, tickets: boolean, options: ScreensOptions): Promise<Look> {
-  const page = await context.newPage(), width = page.viewportSize()!.width;
-  let blockedSends = 0, pageErrors = 0, failedRequests = 0, notFoundRequests = 0, crashed = false, contentMs: number | null = null, shot: Buffer | null = null, extra: KongScreenCode[] = [];
-  const own = (url: string) => URL.canParse(url) && new URL(url).origin === origin;
-  await page.route("**/*", route => {
-    const request = route.request(), url = new URL(request.url());
-    if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) { blockedSends++; return route.abort("blockedbyclient"); }
+/** Engine switches: SharedWorker traffic is invisible to every filter below, so the browser runs without it. */
+export const KONG_SCREENS_BROWSER_ARGS = ["--disable-blink-features=SharedWorker"];
+const WORKER_MARK = "kong-screens-worker";
+const WORKER_OFFLINE = "for (const name of ['WebSocket','WebSocketStream','WebTransport','EventSource','Worker']) { try { Object.defineProperty(self, name, { value: undefined }); } catch {} };";
+type Guard = { page: Page | null; mapbox: boolean; blocked: number; leftKong: boolean };
+
+/** One filter for everything the phone does: the page, its frames and workers, and any tab that it tries to open. */
+async function guardContext(context: BrowserContext, origin: string): Promise<Guard> {
+  const guard: Guard = { page: null, mapbox: false, blocked: 0, leftKong: false };
+  await context.exposeBinding("__kongScreensBlocked", () => { guard.blocked++; });
+  // As text: a compiled function would carry a helper that does not exist inside the page.
+  // Workers lose live connections too: the filter for those works only in pages.
+  await context.addInitScript(`(() => {
+    const count = () => { try { void window.__kongScreensBlocked(); } catch {} };
+    Object.defineProperty(window, "SharedWorker", { configurable: false, get() { count(); return undefined; } });
+    const RealWorker = window.Worker, off = ${JSON.stringify(WORKER_OFFLINE)};
+    if (RealWorker) window.Worker = new Proxy(RealWorker, { construct(target, [url, options]) {
+      const full = new URL(url, document.baseURI);
+      // A worker from a page's own address keeps that address: the filter below adds the same lines to its file.
+      if (/^http/.test(full.protocol)) { full.searchParams.set("${WORKER_MARK}", "1"); return new target(full.href, options); }
+      const load = JSON.stringify(full.href), start = options?.type === "module" ? "await import(" + load + ");" : "importScripts(" + load + ");";
+      return new target(URL.createObjectURL(new Blob([off + start], { type: "text/javascript" })), options);
+    } });
+  })();`);
+  await context.routeWebSocket(/.*/, () => { guard.blocked++; });
+  await context.route("**/*", async route => {
+    const request = route.request(), url = new URL(request.url()), block = () => route.abort("blockedbyclient");
+    // The first request of a new tab has no frame yet; asking for it throws.
+    let owner: Page | null = null, main = false; try { const frame = request.frame(); owner = frame.page(); main = frame === owner.mainFrame(); } catch { /* a new tab */ }
+    if (!owner || owner !== guard.page) { guard.blocked++; return block(); }
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) { guard.blocked++; return block(); }
     // Never leave KONG: a ticket or ride link must not open another company's page.
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame() && url.origin !== origin) return route.abort("blockedbyclient");
-    if (TRACKERS.test(url.hostname) || (!target.mapbox && /(^|\.)mapbox\.com$/.test(url.hostname))) return route.abort("blockedbyclient");
+    if (request.isNavigationRequest() && main && url.origin !== origin) { guard.leftKong = true; return block(); }
+    if (TRACKERS.test(url.hostname) || (!guard.mapbox && /(^|\.)mapbox\.com$/.test(url.hostname))) return block();
+    if (url.searchParams.has(WORKER_MARK)) {
+      url.searchParams.delete(WORKER_MARK);
+      const file = await route.fetch({ url: url.href, maxRedirects: 0 }).catch(() => null); if (!file) return block();
+      return route.fulfill({ response: file, body: WORKER_OFFLINE + await file.text() });
+    }
     return route.continue();
   });
+  context.on("page", page => { if (guard.page && page !== guard.page) { guard.blocked++; void page.close().catch(() => undefined); } });
+  return guard;
+}
+
+/** The filter above sees only the first address of a redirect. This one sees every step before it is requested. */
+async function stayOnKong(page: Page, origin: string, guard: Guard) {
+  const session = await page.context().newCDPSession(page), { frameTree } = await session.send("Page.getFrameTree");
+  session.on("Fetch.requestPaused", ({ requestId, frameId, request }) => {
+    const away = frameId === frameTree.frame.id && new URL(request.url).origin !== origin; if (away) guard.leftKong = true;
+    void (away ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }) : session.send("Fetch.continueRequest", { requestId })).catch(() => undefined);
+  });
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
+}
+
+async function look(context: BrowserContext, guard: Guard, origin: string, target: Target, tickets: boolean, options: ScreensOptions): Promise<Look> {
+  Object.assign(guard, { page: null, mapbox: Boolean(target.mapbox), blocked: 0, leftKong: false });
+  const page = await context.newPage(), width = page.viewportSize()!.width; guard.page = page;
+  await stayOnKong(page, origin, guard);
+  let pageErrors = 0, failedRequests = 0, notFoundRequests = 0, crashed = false, contentMs: number | null = null, shot: Buffer | null = null, extra: KongScreenCode[] = [];
+  const own = (url: string) => URL.canParse(url) && new URL(url).origin === origin;
   page.on("dialog", dialog => void dialog.dismiss().catch(() => undefined));
-  page.on("popup", popup => void popup.close().catch(() => undefined));
   page.on("crash", () => { crashed = true; });
   page.on("pageerror", () => { pageErrors++; });
   page.on("response", response => {
@@ -108,9 +157,9 @@ async function look(context: BrowserContext, origin: string, target: Target, tic
     // The page may move on by itself (KONG sends "/" to its home): judge where the visitor ended up.
     const ended = URL.canParse(page.url()) ? new URL(page.url()).pathname.replace(/(.)\/$/, "$1") : "";
     const codes = [...judgeKongScreen({ status: response?.status() ?? null, crashed, path: ended, text, ready, spinner, missingButtons: measured.missing, contentMs, overflowPx: measured.overflowPx,
-      pageErrors, failedRequests, notFoundRequests, paths: target.ends ?? [target.path], hiddenWhenClosed: target.hiddenWhenClosed }), ...extra];
+      pageErrors, failedRequests, notFoundRequests, paths: target.ends ?? [target.path], leftKong: guard.leftKong || (Boolean(response) && !own(page.url())), elsewhere: target.elsewhere }), ...extra];
     if (kongScreenState(codes) === "failed" && !crashed) shot = await page.screenshot({ timeout: 8_000 }).catch(() => null);
-    return { codes, contentMs, overflowPx: Math.min(100_000, measured.overflowPx), pageErrors: Math.min(999, pageErrors), failedRequests: Math.min(999, failedRequests + notFoundRequests), blockedSends: Math.min(999, blockedSends), shot };
+    return { codes, contentMs, overflowPx: Math.min(100_000, measured.overflowPx), pageErrors: Math.min(999, pageErrors), failedRequests: Math.min(999, failedRequests + notFoundRequests), blockedSends: Math.min(999, guard.blocked), shot };
   } finally { await page.close().catch(() => undefined); }
 }
 
@@ -144,13 +193,13 @@ async function findExamples(context: BrowserContext, origin: string, ticketEvent
 export async function runKongScreens(options: ScreensOptions = {}): Promise<KongScreensRun> {
   const origin = screensOrigin(options.origin), started = Date.now(), results: KongScreenResult[] = [];
   const proxy = process.env.HTTPS_PROXY && origin === KONG_ORIGIN ? { server: process.env.HTTPS_PROXY } : undefined;
-  const browser = options.browser ?? await chromium.launch({ proxy });
+  const browser = options.browser ?? await chromium.launch({ proxy, args: KONG_SCREENS_BROWSER_ARGS });
   let down = 0, waitedForRestart = false, examples: Awaited<ReturnType<typeof findExamples>> | undefined;
   try {
     for (const device of options.phones ?? KONG_SCREENS_DEVICES) {
       // A clean phone with no account, no saved permissions and no location.
       const context = await browser.newContext({ ...PHONES[device], serviceWorkers: "block", acceptDownloads: false, permissions: [], locale: "en-US", timezoneId: "America/New_York" });
-      await context.routeWebSocket(/.*/, () => undefined);
+      const guard = await guardContext(context, origin);
       try {
         for (const screen of (options.only ?? KONG_SCREEN_IDS)) {
           const skip = (code: KongScreenCode) => results.push({ screen, device, state: "not_measured", codes: [code], contentMs: null, overflowPx: 0, pageErrors: 0, failedRequests: 0, blockedSends: 0, attempts: 0 });
@@ -162,12 +211,12 @@ export async function runKongScreens(options: ScreensOptions = {}): Promise<Kong
           if (screen === "tickets" && !examples?.tickets) { skip("NO_KONG_TICKETS"); continue; }
           const target = screen === "event" ? eventTarget(examples!.event!.id, examples!.event!.title) : screen === "tickets" ? ticketsTarget(examples!.tickets!) : screen === "venue" ? venueTarget(examples!.venue!) : KONG_SCREEN_TARGETS[screen];
           if (results.length) await sleep(options.pauseMs ?? 2_000);
-          let seen: Look = await look(context, origin, target, screen === "tickets", options), attempts = 1;
+          let seen: Look = await look(context, guard, origin, target, screen === "tickets", options), attempts = 1;
           if (["failed", "warning"].includes(kongScreenState(seen.codes))) {
             // A publish restarts KONG for about a minute: wait once for it before calling anything broken.
             const restart: boolean = seen.codes.includes("NOT_READY") && !waitedForRestart; waitedForRestart ||= restart;
             await sleep(restart ? options.restartMs ?? 75_000 : options.retryMs ?? 5_000);
-            seen = await look(context, origin, target, screen === "tickets", options); attempts = 2;
+            seen = await look(context, guard, origin, target, screen === "tickets", options); attempts = 2;
           }
           down = seen.codes.some(code => code === "NO_RESPONSE" || code === "NOT_READY") ? down + 1 : 0;
           results.push({ screen, device, state: kongScreenState(seen.codes), codes: seen.codes, contentMs: seen.contentMs, overflowPx: seen.overflowPx, pageErrors: seen.pageErrors, failedRequests: seen.failedRequests, blockedSends: seen.blockedSends, attempts });

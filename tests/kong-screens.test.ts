@@ -5,8 +5,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
-import { addKongScreensRun, judgeKongScreen, KONG_SCREENS_BOUNDS, kongScreensRunSchema, kongScreensStateSchema, openKongScreenProblems, parseKongScreensState, type KongScreenResult, type KongScreensRun } from "../shared/kong-screens";
-import { runKongScreens, screensOrigin, storeKongScreens, type ScreensOptions } from "../script/kong-screens";
+import { addKongScreensRun, judgeKongScreen, KONG_SCREENS_BOUNDS, kongScreensRunSchema, kongScreensStateSchema, kongScreenKnownGaps, openKongScreenProblems, parseKongScreensState, type KongScreenResult, type KongScreensRun } from "../shared/kong-screens";
+import { KONG_SCREENS_BROWSER_ARGS, runKongScreens, screensOrigin, storeKongScreens, type ScreensOptions } from "../script/kong-screens";
 
 const row = (change: Partial<KongScreenResult> = {}): KongScreenResult => ({ screen: "home", device: "iphone", state: "ok", codes: [], contentMs: 900, overflowPx: 0, pageErrors: 0, failedRequests: 0, blockedSends: 1, attempts: 1, ...change });
 const run = (hour: number, ...results: KongScreenResult[]): KongScreensRun => ({ at: new Date(Date.UTC(2026, 11, 30, hour)).toISOString(), ms: 1000, results });
@@ -36,13 +36,18 @@ test("a failure stays open through an unmeasured run and closes only with a good
 });
 
 test("codes: what the visitor saw decides, not the 200", () => {
-  const seen = { status: 200, crashed: false, path: "/map", text: "x".repeat(300), ready: true, spinner: false, missingButtons: 0, contentMs: 900, overflowPx: 0, pageErrors: 0, failedRequests: 0, notFoundRequests: 0, paths: ["/map"] };
+  const seen = { status: 200, crashed: false, path: "/map", text: "x".repeat(300), ready: true, spinner: false, missingButtons: 0, contentMs: 900, overflowPx: 0, pageErrors: 0, failedRequests: 0, notFoundRequests: 0, paths: ["/map"], leftKong: false };
   assert.deepEqual(judgeKongScreen(seen), []);
   assert.deepEqual(judgeKongScreen({ ...seen, path: "/events" }), ["WRONG_SCREEN"]);
-  assert.deepEqual(judgeKongScreen({ ...seen, path: "/events", hiddenWhenClosed: true }), ["NOT_OPEN_TO_VISITORS"]);
+  assert.deepEqual(judgeKongScreen({ ...seen, path: "/events", elsewhere: "NOT_OPEN_TO_VISITORS" }), ["NOT_OPEN_TO_VISITORS"]);
   assert.deepEqual(judgeKongScreen({ ...seen, ready: false, text: "This screen could not be opened." }), ["ERROR_TEXT"]);
   assert.deepEqual(judgeKongScreen({ ...seen, status: 503, ready: false, text: '{"status":"not_ready","phase":"database-maintenance"}' }), ["NOT_READY"]);
   assert.deepEqual(judgeKongScreen({ ...seen, status: null }), ["NO_RESPONSE"]);
+});
+
+test("a known gap is told apart from failures", () => {
+  const gap = row({ screen: "venues", state: "not_measured", codes: ["ADDRESS_NOT_BUILT"] }), state = { version: 1 as const, runs: [run(1, gap), run(4, gap, { ...gap, device: "android" })] };
+  assert.deepEqual(openKongScreenProblems(state), []); assert.deepEqual(kongScreenKnownGaps(state), ["venues"]); assert.deepEqual(kongScreenKnownGaps({ version: 1, runs: [run(1, gap), run(4, row())] }), []);
 });
 
 test("only KONG or this machine can be opened", () => {
@@ -54,6 +59,7 @@ test("only KONG or this machine can be opened", () => {
 test("workflow: off by default, no secret beside the browser, no failure text in the log", () => {
   const text = readFileSync(new URL("../.github/workflows/kong-screens.yml", import.meta.url), "utf8");
   assert.match(text, /cron: '23 \*\/3 \* \* \*'/); assert.match(text, /vars\.KONG_SCREENS_ENABLED == 'true'/); assert.match(text, /^permissions: \{\}/m);
+  for (const [, action] of text.matchAll(/uses: (\S+)/g)) assert.match(action, /@[a-f0-9]{40}$/, action);
   const steps = text.split(/\n      - /), secret = steps.filter(step => /secrets\./.test(step));
   assert.equal(secret.length, 1); assert.match(secret[0], /--store/); assert.doesNotMatch(secret[0], /--shots/);
 });
@@ -75,7 +81,7 @@ test("a real browser against a small copy", { skip: !existsSync(chromium.executa
   });
   server.on("upgrade", (request, socket) => { received.push(`UPGRADE ${request.url}`); socket.destroy(); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const browser: Browser = await chromium.launch(), origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const browser: Browser = await chromium.launch({ args: KONG_SCREENS_BROWSER_ARGS }), origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const see = async (screen: KongScreenResult["screen"], more: ScreensOptions = {}) => { received.length = 0; hits.clear(); return (await runKongScreens({ origin, browser, only: [screen], phones: ["iphone"], contentMs: 1500, settleMs: 300, pauseMs: 0, retryMs: 0, restartMs: 0, ...more })).results[0]; };
   const lists = { "/api/events": () => JSON.stringify([{ id: EVENT, title: "DOM DOLLA — Good Fortune", venueId: VENUE }]), "/api/marketplace/quote": () => "{}" };
   try {
@@ -92,7 +98,34 @@ test("a real browser against a small copy", { skip: !existsSync(chromium.executa
         assert.deepEqual([result.state, result.codes, result.attempts], ["failed", [code], 2]);
       }
       assert.deepEqual(readdirSync(shots), ["events-iphone.png"]);
-      pages = { "/venues": () => doc(home, "history.replaceState(null,'','/events')") }; assert.deepEqual((await see("venues")).codes, ["WRONG_SCREEN"]);
+      pages = { "/map": () => doc(home, "history.replaceState(null,'','/events')") }; assert.deepEqual((await see("map")).codes, ["WRONG_SCREEN"]);
+      pages = { "/venues": () => doc(home, "history.replaceState(null,'','/events')") }; const gap = await see("venues");
+      assert.deepEqual([gap.state, gap.codes, gap.attempts], ["not_measured", ["ADDRESS_NOT_BUILT"], 1], "a known gap is not a failure");
+      pages = { "/venues": () => doc("This screen could not be opened.") }; assert.deepEqual((await see("venues")).codes, ["ERROR_TEXT"], "a broken screen still is");
+    });
+    const quiet = async (name: string, script: string, more: typeof pages = {}) => t.test(name, async () => {
+      pages = { "/events": () => doc(home, script), "/blank": () => doc("<p>new tab</p>", "fetch('/api/popup',{method:'POST',body:'x'}).catch(()=>{});navigator.sendBeacon('/api/beacon','x')"), ...more };
+      const result = await see("events", { settleMs: 1500 }); await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal(result.state, "ok"); assert.ok(result.blockedSends >= 1, "the attempt is counted"); assert.deepEqual(received.filter(line => !line.startsWith("GET ") || /blank|leak/.test(line)), []);
+    });
+    const worker = (body: string) => ({ "/worker.js": (_request: IncomingMessage, response: ServerResponse) => { response.writeHead(200, { "content-type": "text/javascript" }); response.end(body); } });
+    await quiet("a new tab sends nothing", "window.open('/blank')");
+    await quiet("a new tab without opener sends nothing", "const a=document.createElement('a');a.href='/blank';a.target='_blank';a.rel='noopener';document.body.append(a);a.click()");
+    await quiet("a form sent into a new tab sends nothing", "const f=document.createElement('form');f.method='post';f.action='/leak';f.target='_blank';document.body.append(f);f.submit()");
+    await quiet("a SharedWorker sends nothing", "try{new SharedWorker('/worker.js')}catch{}", worker("fetch('/api/shared',{method:'POST',body:'x'}).catch(()=>{});navigator.sendBeacon?.('/api/b','x')"));
+    await quiet("a SharedWorker taken from a new frame sends nothing", "const f=document.createElement('iframe');document.body.append(f);try{new f.contentWindow.SharedWorker('/worker.js')}catch{};try{new SharedWorker('/worker.js')}catch{}", worker("fetch('/api/shared',{method:'POST',body:'x'}).catch(()=>{})"));
+    await quiet("a normal worker sends nothing, not even over a live connection", "new Worker('/worker.js')", worker("fetch('/api/worker',{method:'POST',body:'x'}).catch(()=>{});try{new WebSocket('ws://'+location.host+'/leak')}catch{}"));
+    await t.test("ending on another host is not KONG, even with the same path", async () => {
+      const other: string[] = []; const elsewhere = createServer((request, response) => { other.push(request.url!); response.writeHead(200, { "content-type": "text/html" }); response.end(doc(home)); });
+      await new Promise<void>(resolve => elsewhere.listen(0, "127.0.0.1", resolve)); const away = `http://127.0.0.1:${(elsewhere.address() as { port: number }).port}`;
+      const go = (to: string) => (_request: IncomingMessage, response: ServerResponse) => { response.writeHead(302, { location: to }); response.end(); };
+      try {
+        pages = { "/events": go(`${away}/events`) }; assert.deepEqual((await see("events")).codes, ["LEFT_KONG"]);
+        pages = { "/events": go("/hop"), "/hop": go(`${away}/events`) }; assert.deepEqual((await see("events")).codes, ["LEFT_KONG"]);
+        pages = { "/events": () => doc(home, "setTimeout(()=>{location.href='/hop'},600)"), "/hop": go(`${away}/events`) }; assert.ok((await see("events", { settleMs: 1500 })).codes.includes("LEFT_KONG"));
+        pages = { "/": go("/events"), "/events": () => doc(home) }; assert.deepEqual((await see("home")).codes, [], "a redirect inside KONG is fine");
+        assert.deepEqual(other, [], "the other host is never contacted");
+      } finally { elsewhere.closeAllConnections(); elsewhere.close(); }
     });
     await t.test("fails once, works the second time: not a failure", async () => {
       pages = { "/events": (_request, response) => { if (hits.get("/events") === 1) { response.writeHead(503); response.end("KONG is not ready"); } return doc(home); } };

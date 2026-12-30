@@ -15,10 +15,10 @@ export const KONG_SCREENS_BOUNDS = { runs: 24, codes: 8 } as const;
 export const KONG_SCREENS_STALE_MS = 7 * 60 * 60_000;
 export const KONG_SCREENS_DEVICES = ["iphone", "android"] as const;
 export const KONG_SCREEN_IDS = ["home", "events", "event", "tickets", "map", "venues", "venue", "restaurants", "b2b", "login"] as const;
-export const KONG_SCREEN_FAILURES = ["NO_RESPONSE", "HTTP_ERROR", "NOT_READY", "CRASHED", "BLANK", "SPINNER", "ERROR_TEXT", "WRONG_SCREEN", "CONTENT_MISSING", "BUTTON_MISSING",
+export const KONG_SCREEN_FAILURES = ["NO_RESPONSE", "HTTP_ERROR", "NOT_READY", "CRASHED", "BLANK", "SPINNER", "ERROR_TEXT", "WRONG_SCREEN", "LEFT_KONG", "CONTENT_MISSING", "BUTTON_MISSING",
   "TICKET_PRICE_MISSING", "TICKET_BUTTON_MISSING", "CHECKOUT_NOT_OPEN"] as const;
 export const KONG_SCREEN_WARNINGS = ["PAGE_ERROR", "REQUEST_FAILED", "REQUEST_NOT_FOUND", "OVERFLOW", "SLOW", "PARTIAL_ERROR_TEXT"] as const;
-export const KONG_SCREEN_GAPS = ["NO_EVENT_FOUND", "NO_VENUE_FOUND", "NO_KONG_TICKETS", "NOT_OPEN_TO_VISITORS", "SITE_DOWN", "TIME_LIMIT", "HUMAN_CHECK"] as const;
+export const KONG_SCREEN_GAPS = ["NO_EVENT_FOUND", "NO_VENUE_FOUND", "NO_KONG_TICKETS", "NOT_OPEN_TO_VISITORS", "ADDRESS_NOT_BUILT", "SITE_DOWN", "TIME_LIMIT", "HUMAN_CHECK"] as const;
 export type KongScreenCode = (typeof KONG_SCREEN_FAILURES)[number] | (typeof KONG_SCREEN_WARNINGS)[number] | (typeof KONG_SCREEN_GAPS)[number];
 
 const count = (max: number) => z.number().int().min(0).max(max);
@@ -66,9 +66,13 @@ export function openKongScreenProblems(state: KongScreensState): Array<{ screen:
   return open;
 }
 
+/** Addresses that KONG advertises but its app does not have yet (last run). Tell the owner once per screen; it is not a failure. */
+export const kongScreenKnownGaps = (state: KongScreensState): Array<KongScreenResult["screen"]> =>
+  [...new Set((state.runs.at(-1)?.results ?? []).filter(row => row.codes.includes("ADDRESS_NOT_BUILT")).map(row => row.screen))];
+
 export type KongScreenSeen = {
   status: number | null; crashed: boolean; path: string; text: string; ready: boolean; spinner: boolean; missingButtons: number; contentMs: number | null; overflowPx: number;
-  pageErrors: number; failedRequests: number; notFoundRequests: number; paths: readonly string[]; hiddenWhenClosed?: boolean;
+  pageErrors: number; failedRequests: number; notFoundRequests: number; paths: readonly string[]; leftKong: boolean; elsewhere?: "NOT_OPEN_TO_VISITORS" | "ADDRESS_NOT_BUILT";
 };
 const ERROR_TEXT = /could not be opened|something went wrong|failed to load|unable to load|(?:couldn['’]t|could not) (?:load|open)|application error|page not found|cannot get \//i;
 const NOT_READY = /KONG is not ready|"status":"not_ready"/i;
@@ -78,13 +82,14 @@ export const KONG_SCREEN_SLOW_MS = 10_000;
 /** From what the phone saw to fixed codes. 200 is not enough, and neither is "there is some text". */
 export function judgeKongScreen(seen: KongScreenSeen): KongScreenCode[] {
   if (seen.crashed) return ["CRASHED"];
+  if (seen.leftKong) return ["LEFT_KONG"];
   if (seen.status === null) return ["NO_RESPONSE"];
   if (NOT_READY.test(seen.text)) return ["NOT_READY"];
   if (seen.status >= 400) return ["HTTP_ERROR"];
   if (!seen.ready && HUMAN_CHECK.test(seen.text)) return ["HUMAN_CHECK"];
   const codes: KongScreenCode[] = [], arrived = seen.paths.some(path => seen.path === path || (path.endsWith("/") && path !== "/" && seen.path.startsWith(path)));
   // KONG answers an unknown address with its home. Showing another screen is not showing this one.
-  if (!arrived) codes.push(seen.hiddenWhenClosed ? "NOT_OPEN_TO_VISITORS" : "WRONG_SCREEN");
+  if (!arrived) codes.push(seen.elsewhere ?? "WRONG_SCREEN");
   else if (!seen.ready) codes.push(ERROR_TEXT.test(seen.text) ? "ERROR_TEXT" : seen.spinner ? "SPINNER" : seen.text.trim().length < 20 ? "BLANK" : "CONTENT_MISSING");
   else {
     if (seen.missingButtons) codes.push("BUTTON_MISSING");
