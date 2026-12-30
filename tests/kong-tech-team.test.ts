@@ -241,6 +241,18 @@ test("1. a changing head or a flapping failure cannot flood the owner; a summary
   assert.ok(urgent <= 6 && summaries <= 2 && flapping.sent.length <= 10, `sent ${flapping.sent.length}`); assert.ok(summaries >= 1);
 });
 
+test("1c. a full outage is announced even after the daily maximum and its summary, once", async () => {
+  let tick = 0, dead = false;
+  const f = loud({}, () => { const phase = Math.floor(tick++ / 2) % 2; const checks = good(phase ? {} : { home: { ok: false, code: "HTTP_500" }, js: { ok: false, code: "JS_MISSING" } }); return dead ? checks.map(check => ({ ...check, ok: false, code: "TIMEOUT" })) : checks; });
+  for (let index = 0; index < 48 && !f.sent.some(text => /Resumen/.test(text)); index++) { await f.run(); f.advance(HALF); }
+  const summary = f.sent.find(text => /Resumen/.test(text))!;
+  assert.ok(summary); assert.match(summary, /avisos urgentes, salvo que KONG se caiga entero/); assert.doesNotMatch(summary, /Siguen abiertos/);
+  const before = f.sent.length; dead = true;
+  for (let index = 0; index < 4; index++) { await f.run(); f.advance(HALF); }
+  const outage = f.sent.slice(before).filter(text => /URGENTE/.test(text) && /KONG completo/.test(text));
+  assert.equal(outage.length, 1);
+});
+
 test("1b. the message about a still open incident is never forgotten", async () => {
   const f = loud({}, () => good({ home: { ok: false, code: "HTTP_500" } })); await f.run(); f.advance(HALF); await f.run(); assert.equal(f.sent.length, 1);
   const state = f.state(), first = state.messages[0];
