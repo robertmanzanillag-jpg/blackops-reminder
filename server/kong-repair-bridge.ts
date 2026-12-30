@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { KONG_LEGACY_REPAIR_BRANCH } from "./kong-release-lane";
 
 export const KONG_REPAIR_REPOSITORY = "robertmanzanillag-jpg/kong-nightlife" as const;
 const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/), sha = z.string().regex(/^[a-f0-9]{40}$/);
@@ -36,7 +37,7 @@ export function verifyRepairEnvelope(raw: unknown, signature: unknown, secret: s
     envelope.taskId !== envelope.payload.sourceTaskId || envelope.idempotencyKey !== repairKey(envelope.payload) || canonicalRepairJson(envelope) !== raw.toString("utf8")) throw Error("REPAIR_INVALID_ENVELOPE");
   return envelope;
 }
-const status = z.enum(["queued", "blocked_insufficient_evidence", "blocked_operational_condition", "blocked_handoff_capacity", "blocked_no_github", "dispatch_unknown", "handoff_created", "maker_claimed", "maker_running", "maker_unknown", "maker_failed", "held_stale_base", "superseded_unclaimed", "awaiting_checker", "awaiting_independent_review", "awaiting_qareview", "awaiting_deployment", "verified"]);
+const status = z.enum(["queued", "blocked_insufficient_evidence", "blocked_operational_condition", "blocked_handoff_capacity", "blocked_no_github", "dispatch_unknown", "handoff_created", "maker_claimed", "maker_running", "maker_unknown", "maker_failed", "held_stale_base", "superseded_unclaimed", "superseded_old_branch", "awaiting_checker", "awaiting_independent_review", "awaiting_qareview", "awaiting_deployment", "verified"]);
 const workerPayload = z.object({ workerId: id, key: z.string().optional(), fence: z.string().uuid().optional(),
   prNumber: z.number().int().positive().optional(), headSha: sha.optional(),
   reasonCode: z.enum(["CLI_UNAVAILABLE", "CLI_FAILED", "VALIDATION_FAILED", "ACK_UNKNOWN", "ABORTED"]).optional() }).strict();
@@ -54,7 +55,7 @@ export function verifyWorkerEnvelope(raw: unknown, signature: unknown, secret: s
 }
 const makerSchema = z.object({ workerId: id, fence: z.string().uuid(), claimedAt: z.string().datetime(), expiresAt: z.string().datetime(), startedAt: z.string().datetime().optional(), headSha: sha.optional() }).strict();
 const entrySchema = z.object({ key: z.string(), payload: kongRepairPayloadSchema, payloadHash: z.string(), eventId: id, nonce: z.string(),
-  status, githubClosure: z.object({ state: z.enum(["pending", "unknown", "closed"]), beforeState: z.enum(["open", "closed"]).optional(), proofCommentUrl: z.string().optional(), confirmedAt: z.string().datetime().optional() }).strict().optional(), handoffStartedAt: z.string().datetime().optional(), engineSourceCommit: sha.optional(), approvedBaseSha: sha.optional(), sourceDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), supersessionRef: z.string().optional(), githubClaimRef: z.string().optional(), verifiedRegressionRunId: z.number().int().positive().optional(), maker: makerSchema.optional(), receivedAt: z.string().datetime(), issueUrl: z.string().optional(), prNumber: z.number().int().positive().optional(),
+  status, githubClosure: z.object({ state: z.enum(["pending", "unknown", "closed"]), beforeState: z.enum(["open", "closed"]).optional(), proofCommentUrl: z.string().optional(), confirmedAt: z.string().datetime().optional() }).strict().optional(), handoffStartedAt: z.string().datetime().optional(), engineSourceCommit: sha.optional(), approvedBaseSha: sha.optional(), baseBranch: z.string().max(200).optional(), sourceDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), supersessionRef: z.string().optional(), githubClaimRef: z.string().optional(), verifiedRegressionRunId: z.number().int().positive().optional(), maker: makerSchema.optional(), receivedAt: z.string().datetime(), issueUrl: z.string().optional(), prNumber: z.number().int().positive().optional(),
   verifiedHeadSha: sha.optional(), verifiedDeploymentSha: sha.optional(), verifiedAt: z.string().datetime().optional() }).strict();
 const journalSchema = z.object({ version: z.literal(1), ownerKey: z.string().regex(/^[a-f0-9]{64}$/), entries: z.array(entrySchema).max(1000), deliveryReceipts: z.array(z.object({ eventId: id, nonce: z.string(), key: z.string(), payloadHash: z.string() }).strict()).max(5000).default([]), workerReceipts: z.array(z.object({ eventId: id, nonce: z.string(), requestHash: z.string(), idempotencyKey: z.string(), key: z.string().nullable() }).strict()).max(5000).default([]) }).strict();
 export type RepairJournal = z.infer<typeof journalSchema>;
@@ -80,11 +81,19 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   readGithubMaker?: (entry: RepairEntry, allowRefresh?: boolean) => Promise<{ claimed: boolean; ref: string; prNumber?: number; state?: "maker_failed" | "maker_unknown" | "held_stale_base" | "superseded_unclaimed" }>;
   readProof: (entry: RepairEntry, prNumber: number) => Promise<RepairProof>;
   readPaidState: () => Promise<"available" | "blocked_unknown_credit" | "unavailable">;
+  /** KONG_REPAIR_LANE_V2. Null release branch = no new handoffs. */
+  lane?: { releaseBranch: string | null; awaitingOwner?: (entry: RepairEntry) => Promise<boolean> };
 }) {
-  const { owner, store, now } = options;
+  const { owner, store, now, lane } = options;
+  // Work handed off on another branch can never be published: closed as superseded, claims kept, never replayed.
+  const supersedeOldBranch = (journal: RepairJournal) => {
+    if (!lane?.releaseBranch) return;
+    for (const entry of journal.entries) if ((entry.issueUrl || entry.status === "dispatch_unknown") && !["verified", "superseded_unclaimed", "superseded_old_branch"].includes(entry.status) &&
+      (entry.baseBranch ?? KONG_LEGACY_REPAIR_BRANCH) !== lane.releaseBranch) entry.status = "superseded_old_branch";
+  };
   if (!owner.trim()) throw Error("REPAIR_OWNER_REQUIRED");
   const mutate = (change: (journal: RepairJournal) => void) => store.transact(namespace(owner), async raw => {
-    const journal = parseJournal(raw, owner); change(journal); return JSON.stringify(parseJournal(JSON.stringify(journal), owner));
+    const journal = parseJournal(raw, owner); supersedeOldBranch(journal); change(journal); return JSON.stringify(parseJournal(JSON.stringify(journal), owner));
   });
   async function receive(envelope: RepairEnvelope) {
     envelope = envelopeSchema.parse(envelope);
@@ -108,6 +117,14 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return parseJournal(raw, owner).entries.find(entry => entry.key === key)!;
   }
   async function dispatch(key: string) {
+    const ownerKeys = new Set<string>();
+    if (lane) {
+      const entries = parseJournal(await store.read(namespace(owner)), owner).entries, candidate = entries.find(entry => entry.key === key);
+      if (!candidate) throw Error("REPAIR_NOT_FOUND");
+      if (!lane.releaseBranch) return candidate;
+      // What only Robert can move (approve, publish) must not stop other repairs. Unreadable = still holds its place.
+      for (const entry of entries) if (entry.status === "awaiting_deployment" || (entry.status.startsWith("awaiting_") && entry.prNumber && await lane.awaitingOwner?.(structuredClone(entry)).catch(() => false))) ownerKeys.add(entry.key);
+    }
     let prepared: (() => Promise<{ repository: string; issueUrl: string; approvedBaseSha?: string; sourceDigest?: string; engineSourceCommit?: string }>) | undefined;
     if (options.prepareHandoff) {
       const candidate = parseJournal(await store.read(namespace(owner)), owner).entries.find(entry => entry.key === key);
@@ -125,7 +142,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       claimed = undefined; const entry = journal.entries.find(entry => entry.key === key);
       if (!entry) throw Error("REPAIR_NOT_FOUND");
       if (!["queued", "blocked_handoff_capacity", "blocked_no_github"].includes(entry.status)) return;
-      const outstanding = journal.entries.filter(item => item.status === "dispatch_unknown" || (item.issueUrl && !["verified", "superseded_unclaimed"].includes(item.status))).length;
+      const outstanding = journal.entries.filter(item => item.status === "dispatch_unknown" || (item.issueUrl && !["verified", "superseded_unclaimed", "superseded_old_branch"].includes(item.status) && !ownerKeys.has(item.key))).length;
       const day = new Date(now()).toISOString().slice(0, 10);
       const startedToday = journal.entries.filter(item => item.handoffStartedAt?.slice(0, 10) === day).length;
       if (outstanding >= 3 || startedToday >= 3) { entry.status = "blocked_handoff_capacity"; return; }
@@ -133,7 +150,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       const operationalCodes = new Set(["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ECONNABORTED", "UPSTREAM_QUOTA_EXCEEDED", "QUOTA_EXCEEDED", "RATE_LIMITED", "INVALID_API_KEY", "MISSING_API_KEY", "AUTHENTICATION_FAILED", "STARTUP_PENDING", "SERVICE_UNAVAILABLE", "42P01", "42703", "55P03"]);
       if (evidence && (operationalCodes.has(evidence.errorCode || "") || (evidence.route === "/api/ready" && evidence.httpStatus === 503 && evidence.errorClass === "Error" && !evidence.errorCode))) { entry.status = "blocked_operational_condition"; return; }
       if (!entry.payload.evidence || entry.payload.evidence.errorClass === "UNKNOWN" || !entry.payload.evidence.message.trim() || !entry.payload.evidence.locations.length || Buffer.byteLength(JSON.stringify(entry.payload.evidence)) > 4096) { entry.status = "blocked_insufficient_evidence"; return; }
-      entry.status = "dispatch_unknown"; entry.handoffStartedAt = new Date(now()).toISOString(); claimed = structuredClone(entry);
+      entry.status = "dispatch_unknown"; entry.handoffStartedAt = new Date(now()).toISOString(); if (lane?.releaseBranch) entry.baseBranch = lane.releaseBranch; claimed = structuredClone(entry);
     });
     if (!claimed) return parseJournal(raw, owner).entries.find(entry => entry.key === key)!;
     const handoff = prepared ? await prepared() : await options.createHandoff(claimed);
@@ -176,7 +193,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   }
   async function check(key: string, prNumber: number) {
     const entry = parseJournal(await store.read(namespace(owner)), owner).entries.find(entry => entry.key === key);
-    if (!entry || !entry.issueUrl || !Number.isSafeInteger(prNumber) || prNumber < 1 || (entry.prNumber && entry.prNumber !== prNumber)) throw Error("REPAIR_CHECK_NOT_ELIGIBLE");
+    if (!entry || !entry.issueUrl || entry.status === "superseded_old_branch" || !Number.isSafeInteger(prNumber) || prNumber < 1 || (entry.prNumber && entry.prNumber !== prNumber)) throw Error("REPAIR_CHECK_NOT_ELIGIBLE");
     const proof = await options.readProof(structuredClone(entry), prNumber), age = now() - proof.observedAt;
     if (proof.repository !== KONG_REPAIR_REPOSITORY || !sha.safeParse(proof.headSha).success || age < 0 || age > 60000) throw Error("REPAIR_PROOF_INVALID");
     const independent = !!proof.checker && proof.checker !== proof.maker && proof.checkerHeadSha === proof.headSha;
@@ -184,10 +201,10 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     const verified = entry.payload.regressionScenario === "api_ready_contract" && checked && proof.appQaPassed && proof.merged && !!proof.mergeSha && sha.safeParse(proof.mergeSha).success && proof.deployedSha === proof.mergeSha && proof.deploymentReady && proof.regressionPassed;
     const saved = await mutate(journal => {
       const current = journal.entries.find(item => item.key === key)!;
-      if (current.payloadHash !== entry.payloadHash || current.issueUrl !== entry.issueUrl || (current.prNumber && current.prNumber !== prNumber)) throw Error("REPAIR_STATE_CHANGED");
+      if (current.status === "superseded_old_branch" || current.payloadHash !== entry.payloadHash || current.issueUrl !== entry.issueUrl || (current.prNumber && current.prNumber !== prNumber)) throw Error("REPAIR_STATE_CHANGED");
       // A changed head or unavailable evidence revokes readiness; no callback can
       // supply a SHA or create a verified state without a fresh trusted read.
-      current.prNumber = prNumber; current.status = verified ? "verified" : !independent ? "awaiting_independent_review" : !proof.checksPassed ? "awaiting_checker" : !proof.appQaPassed ? "awaiting_qareview" : "awaiting_deployment";
+      current.prNumber = prNumber; current.status = verified ? "verified" : !independent ? "awaiting_independent_review" : !proof.checksPassed ? "awaiting_checker" : !proof.appQaPassed && !(lane && proof.merged) ? "awaiting_qareview" : "awaiting_deployment";
       const priorVerifiedAt = current.verifiedHeadSha === proof.headSha && current.verifiedDeploymentSha === proof.deployedSha && current.verifiedRegressionRunId === proof.regressionRunId ? current.verifiedAt : undefined;
       if (!verified || !priorVerifiedAt) delete current.githubClosure;
       delete current.verifiedAt; delete current.verifiedHeadSha; delete current.verifiedDeploymentSha; delete current.verifiedRegressionRunId;
@@ -236,7 +253,8 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
     return journal.entries.find(entry => entry.key === receipt.key) || null;
   }
   async function sync(key?: string, sourceStillPresent = false) {
-    const entries = parseJournal(await store.read(namespace(owner)), owner).entries.filter(entry => entry.issueUrl && (!key || entry.key === key)).slice(-10);
+    if (lane?.releaseBranch) await mutate(() => undefined);
+    const entries = parseJournal(await store.read(namespace(owner)), owner).entries.filter(entry => entry.issueUrl && entry.status !== "superseded_old_branch" && (!key || entry.key === key)).slice(-10);
     for (const entry of entries) {
       const observed = options.readGithubMaker ? await options.readGithubMaker(structuredClone(entry), sourceStillPresent) : undefined;
       if ((observed?.claimed || observed?.state === "superseded_unclaimed") && !entry.maker) await mutate(journal => {

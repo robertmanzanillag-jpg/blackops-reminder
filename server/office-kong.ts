@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { whatsappReaderEvidenceSchema, whatsappOfficeView, withWhatsAppOfficeAgent, type WhatsAppReaderEvidence } from "../shared/whatsapp-office-agent";
+import { kongTechHealthSchema } from "../shared/kong-tech-team";
 import { OFFICE_KONG_SUPERVISED_CATEGORIES, isOfficeKongSupervisedCategory, officeKongDiscoveryCountsSchema, officeKongEventLoadSchema, type OfficeKongDiscoveryCounts } from "../shared/office-kong-supervisor";
 
 // This is the existing authenticated KONG read contract, not a dispatch route.
@@ -68,6 +69,10 @@ const briefSchema = z.object({
 }).strict();
 const count = z.number().int().nonnegative().nullable();
 const operationsSchema = z.object({
+  // Future optional summary of the app's own technical health; absent or unreadable = not measured.
+  techHealth: kongTechHealthSchema.optional().catch(undefined),
+  // Future optional result per legal check; today KONG only names the failed ones.
+  legalChecks: z.array(z.object({ checkType: z.string().max(60), passed: z.boolean(), ranAt: timestamp }).strip()).max(50).optional().catch(undefined),
   whatsappReader: whatsappReaderEvidenceSchema.optional().catch(undefined),
   generatedAt: timestamp,
   agents: z.array(agentSchema).min(1).max(500),
@@ -384,7 +389,14 @@ export function createOfficeKongConnector(dependencies: {
     };
   }
 
-  return { probeOfficeKong, runOfficeKongReadOnly, loadOfficeKongDirectory };
+  /** Bugs KONG already registers plus its optional tech summary, from the same read-only snapshot. */
+  async function readOfficeKongTech() {
+    const snapshot = await readOperations();
+    return { generatedAt: snapshot.generatedAt, bugs: snapshot.bugs ?? null, techHealth: snapshot.techHealth ?? null, legalChecks: snapshot.legalChecks ?? null, briefAt: snapshot.briefs.daily?.completedAt ?? null,
+      agents: snapshot.agents.filter(agent => agent.kind !== "city").map(({ id, state, lastRunAt, blocker, issues }) => ({ id, state, lastRunAt, blocker, issues })) };
+  }
+
+  return { probeOfficeKong, runOfficeKongReadOnly, loadOfficeKongDirectory, readOfficeKongTech };
 }
 
-export const { probeOfficeKong, runOfficeKongReadOnly, loadOfficeKongDirectory } = createOfficeKongConnector();
+export const { probeOfficeKong, runOfficeKongReadOnly, loadOfficeKongDirectory, readOfficeKongTech } = createOfficeKongConnector();

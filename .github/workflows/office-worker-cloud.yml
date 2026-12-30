@@ -203,6 +203,31 @@ jobs:
           if [ "$DROPSHIPPING_HOT_PRODUCTS_ENABLED" != "true" ] || [ ! -f script/dropshipping-hot-products.ts ]; then echo "hot products: disabled or absent"; exit 0; fi
           node --import tsx script/dropshipping-hot-products.ts
 
+      - name: KONG technical team (watcher every 30 min, no AI)
+        # Off unless KONG_TECH_TEAM_ENABLED is 'true'. Repairs and owner messages have their own switches.
+        # Public logs: counts and fixed codes only.
+        if: ${{ !cancelled() && vars.KONG_TECH_TEAM_ENABLED == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+          AGENT_COUNCIL_STORAGE: postgres
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+          KONG_OFFICE_READ_TOKEN: ${{ secrets.KONG_OFFICE_READ_TOKEN }}
+          KONG_TECH_TEAM_ENABLED: 'true'
+          KONG_TECH_TEAM_REPAIRS_ENABLED: ${{ vars.KONG_TECH_TEAM_REPAIRS_ENABLED || 'false' }}
+          KONG_TECH_TEAM_MESSAGES_ENABLED: ${{ vars.KONG_TECH_TEAM_MESSAGES_ENABLED || 'false' }}
+          KONG_REPAIR_LANE_V2: ${{ vars.KONG_REPAIR_LANE_V2 || 'false' }}
+          KONG_RELEASE_BRANCH: ${{ vars.KONG_RELEASE_BRANCH }}
+          KONG_REPAIR_BRIDGE_ENABLED: 'true'
+          # Read-only use here: what is merged and not yet published in the private KONG repository.
+          KONG_FACTORY_GITHUB_TOKEN: ${{ secrets.KONG_FACTORY_GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ ! -f script/kong-tech-team.ts ]; then echo "kong tech team absent in the office source"; exit 0; fi
+          node --import tsx script/kong-tech-team.ts
+
       - name: Remove private configuration
         if: always()
         run: rm -rf "$RUNNER_TEMP/office-config"

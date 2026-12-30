@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { RepairEntry, RepairProof, RepairStore } from "./kong-repair-bridge";
+import { kongRepairBranch } from "./kong-release-lane";
 
 const repo = "robertmanzanillag-jpg/kong-nightlife";
-const branch = "codex/kong-production-recovery-20261117";
 const sha = /^[0-9a-f]{40}$/;
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 type Change = { filename: string; status: string; additions: number; deletions: number; patch?: string };
@@ -122,7 +122,8 @@ export async function recordKongRelease(store: Pick<RepairStore,"transact">, own
   }));
 }
 
-async function ownerDelivery(owner:string,message:string,tag:string) {
+/** The owner channel already configured for KONG: Telegram, else push. */
+export async function ownerDelivery(owner:string,message:string,tag:string,title="KONG · Revisión de cambios") {
   const {storage}=await import("./storage");
   const config=await storage.getTelegramConfig(owner);
   const token=process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -133,7 +134,7 @@ async function ownerDelivery(owner:string,message:string,tag:string) {
     return true;
   }
   const {sendPushNotification}=await import("./push-notifications");
-  const push=await sendPushNotification(owner,{title:"KONG · Revisión de cambios",body:message,url:"/office",tag});
+  const push=await sendPushNotification(owner,{title,body:message,url:"/office",tag});
   if (push.success===0 && push.failed>0) throw Error("OWNER_DELIVERY_UNKNOWN");
   return push.success>0;
 }
@@ -149,7 +150,7 @@ export async function readKongReleaseDecision(key:string):Promise<ReleaseDecisio
 
 async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver?:Delivery) {
   const [{getGitHubClient},{readProof}]=await Promise.all([import("./github-client"),import("./kong-repair-runtime")]);
-  const github=await getGitHubClient(), [owner,name]=repo.split("/");
+  const github=await getGitHubClient(), [owner,name]=repo.split("/"), branch=kongRepairBranch();
   const prNumber=entry.prNumber!, scope={owner,repo:name}, pull={...scope,pull_number:prNumber};
   const before=(await github.pulls.get(pull)).data;
   const head=before.head.sha, base=entry.approvedBaseSha!;
