@@ -6,6 +6,7 @@ import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongT
   KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import type { KongTechHealth } from "@shared/kong-watch-health";
+import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
 import { kongWatchV2, runKongWatchV2 } from "./kong-watch-v2";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
@@ -19,7 +20,7 @@ export interface KongTechGithub {
 }
 export type KongTechDeps = {
   owner: string; store: RepairStore; env: Env; now: () => number; watch: () => Promise<KongTechPass>;
-  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; briefAt?: string | null;
+  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; dailyNumbers?: KongDailyNumbers; briefAt?: string | null;
     agents?: Parameters<typeof readKongLegalChecks>[0]; legalChecks?: Parameters<typeof readKongLegalChecks>[2] }>;
   readAcademy?: () => Promise<KongTechOrg["academy"]>; lastReview?: () => Promise<string | null>;
   github?: KongTechGithub; bridge?: () => Promise<Bridge | undefined>;
@@ -83,10 +84,10 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   // Read-only context. Each source fails on its own and is then reported as not measured.
   let ops: KongTechOps = { checkedAt: at, ok: false, errorCode: "NOT_CONFIGURED", bugs: null, techHealth: null };
   let org: KongTechOrg = { checkedAt: at, kongRead: false, briefAt: null, legal: readKongLegalChecks([], started), legalAt: null, areas: {}, repairAt: null, reviewAt: await deps.lastReview?.().catch(() => null) ?? null, academy: await deps.readAcademy?.().catch(() => null) ?? null };
-  let health: KongTechHealth | null = null;
+  let health: KongTechHealth | null = null, numbers: KongDailyNumbers = null;
   if (deps.readOps) try {
     const read = await deps.readOps(), agents = read.agents || [], stamp = (value: string | null | undefined) => value ? new Date(value).toISOString() : null;
-    health = read.techHealth;
+    health = read.techHealth; numbers = read.dailyNumbers ?? null;
     org = { ...org, kongRead: true, briefAt: stamp(read.briefAt), legal: readKongLegalChecks(agents, started, read.legalChecks), legalAt: stamp(agents.find(agent => agent.id === "legal_audit")?.lastRunAt), areas: readKongAreas(agents) };
     ops = { checkedAt: at, ok: true, errorCode: null, techHealth: null, bugs: read.bugs && { open: read.bugs.length, affectedUsers: read.bugs.reduce((sum, bug) => sum + bug.affectedUsers, 0),
       top: [...read.bugs].sort((a, b) => b.affectedUsers - a.affectedUsers || b.occurrences - a.occurrences).slice(0, 5).map(bug => bug.summary.slice(0, 200)) } };
@@ -106,7 +107,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
 
   // Second watch, behind its own flag. Its failure never stops the first one.
   let watchV2: "off" | "ran" | "failed" = "off";
-  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  if (kongWatchV2(deps.env)) try { await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);

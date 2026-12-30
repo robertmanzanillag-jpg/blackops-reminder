@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyKongWatchSignals, openKongWatchAlerts, parseKongWatchState, type KongWatchState } from "../shared/kong-watch-alerts";
 import { kongTechHealthSchema, readKongHealth, type KongHealthState, type KongTechHealth } from "../shared/kong-watch-health";
+import { kongDailyNumbersSchema, readKongNumbers, type KongNumber } from "../shared/kong-watch-numbers";
 import { emptyKongTechState, KONG_TECH_TARGETS, parseKongTechState, type KongTechCheck } from "../shared/kong-tech-team";
 import { kongTechNamespace, runKongTechTeam, type KongTechDeps } from "../server/kong-tech-team";
 import { kongWatchNamespace, latestKongStart } from "../server/kong-watch-v2";
@@ -76,4 +77,33 @@ test("the second watch is off by default, keeps its own state and cannot break t
   assert.deepEqual([result.state, result.watchV2], ["ran", "failed"]); assert.equal(g.store.rows.get(kongWatchNamespace("o")), "{}", "an unreadable state is not overwritten");
   assert.equal(latestKongStart(iso(T0), iso(T0 + 30_000)), iso(T0)); assert.equal(latestKongStart(iso(T0), iso(T0 - 5 * MIN)), iso(T0)); assert.equal(latestKongStart(iso(T0), iso(T0 + 5 * MIN)), iso(T0 + 5 * MIN));
   assert.equal(emptyKongTechState().version, 1);
+});
+
+// ---- 2. Numbers stuck at zero ----
+const numbers = (over: Partial<Record<KongNumber, [number | null, number | null, number | null]>> = {}) => kongDailyNumbersSchema.parse(Object.fromEntries(Object.entries({ signUps: [3, 20, 22], activeUsers: [30, 120, 110], eventViews: [200, 1400, 1300], buyTaps: [5, 40, 38], paidOrders: [0, 2, 1], guestlistEntries: [1, 9, 8], ...over })
+  .map(([name, [yesterday, last7Days, previous7Days]]) => [name, { yesterday, last7Days, previous7Days }])));
+const badNumbers = (over: Parameters<typeof numbers>[0]) => bad(readKongNumbers(numbers(over), T0).signals);
+
+test("2. few sales are normal; a week at zero against a normal week is not", () => {
+  assert.deepEqual(badNumbers({}), []); assert.deepEqual(badNumbers({ paidOrders: [0, 0, 3] }), [], "three sales the week before prove nothing");
+  assert.deepEqual(badNumbers({ paidOrders: [0, 0, 9] }), ["cero:paidOrders"]); assert.deepEqual(badNumbers({ guestlistEntries: [0, 9, 8] }), [], "one quiet day");
+  assert.deepEqual(badNumbers({ eventViews: [0, 1200, 1300] }), ["cero:eventViews"], "190 a day and suddenly none");
+  assert.deepEqual(badNumbers({ paidOrders: [null, null, 9] }), []); assert.deepEqual(readKongNumbers(null, T0), { state: null, signals: [] });
+});
+
+test("2. numbers that contradict each other are a broken counter, not lost sales", () => {
+  const out = readKongNumbers(numbers({ buyTaps: [0, 0, 38], paidOrders: [1, 4, 6] }), T0).signals; assert.deepEqual(bad(out), ["medicion:rota"]);
+  const text = out.find(row => row.id === "medicion:rota")!.text; assert.match(text, /4 compras pagadas y 0 toques en comprar en 7 días/); assert.match(text, /no significa que bajaran las ventas/);
+  assert.deepEqual(badNumbers({ signUps: [0, 0, 20], activeUsers: [0, 0, 110], eventViews: [0, 0, 1300], buyTaps: [0, 0, 38] }), ["medicion:rota"], "everything at once");
+});
+
+test("2. both shapes are read and rubbish is 'no medido'", () => {
+  assert.deepEqual(kongDailyNumbersSchema.parse({ yesterday: { signUps: 1 }, last7Days: { signUps: 7 }, previous7Days: { signUps: 9 } })!.signUps, { yesterday: 1, last7Days: 7, previous7Days: 9 });
+  assert.equal(kongDailyNumbersSchema.parse({ signUps: { yesterday: "3", last7Days: -1 } }), null); assert.equal(kongDailyNumbersSchema.parse({}), null);
+});
+
+test("2. a number that stays at zero opens after two rounds and closes when it moves again", async () => {
+  let sales: [number, number, number] = [0, 0, 9]; const f = round({ read: () => ({ dailyNumbers: numbers({ paidOrders: sales }) }) });
+  await f.run(); f.advance(30 * MIN); await f.run(); assert.deepEqual(openKongWatchAlerts(f.state()).map(row => row.id), ["cero:paidOrders"]);
+  sales = [1, 1, 9]; f.advance(30 * MIN); await f.run(); f.advance(30 * MIN); await f.run(); assert.equal(openKongWatchAlerts(f.state()).length, 0);
 });

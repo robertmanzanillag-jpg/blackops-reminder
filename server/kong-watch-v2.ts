@@ -2,6 +2,7 @@
 // its own state; if anything here fails, the first watch and its messages go on as before.
 import { applyKongWatchSignals, kongWatchStateSchema, parseKongWatchState, type KongWatchSignal, type KongWatchState } from "@shared/kong-watch-alerts";
 import { readKongHealth, type KongTechHealth } from "@shared/kong-watch-health";
+import { readKongNumbers, type KongDailyNumbers } from "@shared/kong-watch-numbers";
 import type { RepairStore } from "./kong-repair-bridge";
 
 export const kongWatchNamespace = (owner: string) => JSON.stringify(["kong-tech-watch-v2", owner]);
@@ -11,13 +12,14 @@ const NEW_START_MS = 90_000;
 export const isNewKongStart = (previous: string | null, current: string | null) => !!previous && !!current && Date.parse(current) - Date.parse(previous) > NEW_START_MS;
 export const latestKongStart = (previous: string | null, current: string | null) => !previous || isNewKongStart(previous, current) ? current ?? previous : previous;
 
-export type KongWatchRound = { owner: string; store: RepairStore; now: number; sha: string | null; bootAt: string | null; health: KongTechHealth | null };
+export type KongWatchRound = { owner: string; store: RepairStore; now: number; sha: string | null; bootAt: string | null; health: KongTechHealth | null; numbers: KongDailyNumbers };
 export async function runKongWatchV2(round: KongWatchRound): Promise<KongWatchState> {
   const namespace = kongWatchNamespace(round.owner), before = parseKongWatchState(await round.store.read(namespace));
   const bootAt = latestKongStart(before.bootAt, round.bootAt), signals: KongWatchSignal[] = [];
   const health = readKongHealth(round.health, before.health, bootAt, round.now); signals.push(...health.signals);
+  const numbers = readKongNumbers(round.numbers, round.now); signals.push(...numbers.signals);
   return kongWatchStateSchema.parse(JSON.parse(await round.store.transact(namespace, async raw => {
     const state = parseKongWatchState(raw);
-    return JSON.stringify(kongWatchStateSchema.parse({ ...state, at: new Date(round.now).toISOString(), sha: round.sha ?? state.sha, bootAt, health: health.state, alerts: applyKongWatchSignals(state.alerts, signals, round.now) }));
+    return JSON.stringify(kongWatchStateSchema.parse({ ...state, at: new Date(round.now).toISOString(), sha: round.sha ?? state.sha, bootAt, health: health.state, numbers: numbers.state, alerts: applyKongWatchSignals(state.alerts, signals, round.now) }));
   })));
 }
