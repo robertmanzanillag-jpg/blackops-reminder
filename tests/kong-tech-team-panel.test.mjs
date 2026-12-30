@@ -7,6 +7,7 @@ import { build } from "esbuild";
 import express from "express";
 import { chromium } from "playwright";
 import { applyKongTechPass, emptyKongTechState, KONG_TECH_TARGETS } from "../shared/kong-tech-team.ts";
+import { applyKongWatchSignals, emptyKongWatchState } from "../shared/kong-watch-alerts.ts";
 import { registerKongTechTeamRoutes } from "../server/kong-tech-team-routes.ts";
 
 test("the factory shows the KONG team from the real route, hides it before the first round and never acts", async t => {
@@ -24,11 +25,11 @@ test("the factory shows the KONG team from the real route, hides it before the f
   const now = Date.now(), pass = (at, venues) => ({ at, sha: "a".repeat(40), skipped: [], checks: KONG_TECH_TARGETS.map(target => ({ target: target.id, ok: true, ms: target.baseMs, bytes: target.baseBytes || 1000, code: null, ...(target.id === "venues" ? venues : {}) })) });
   let state = applyKongTechPass(emptyKongTechState(), pass(now - 31 * 60_000, { ok: false, code: "HTTP_500" }));
   state = applyKongTechPass(state, pass(now - 60_000, { ok: false, code: "HTTP_500" }));
-  let raw = null, isOwner = true, enabled = false, broken = false, reads = 0; const methods = [], app = express();
+  let raw = null, isOwner = true, enabled = false, broken = false, reads = 0, watching = false, second = null; const methods = [], app = express();
   app.use((req, _res, next) => { methods.push(req.method); next(); });
   app.get("/", (_req, res) => res.type("html").send('<html lang="es"><body><div id="root"></div><script src="/panel.js"></script></body></html>'));
   app.get("/panel.js", async (_req, res) => res.type("js").send(await readFile(path.join(temp, "panel.js"))));
-  registerKongTechTeamRoutes(app, { read: async () => { reads++; if (broken) throw Error("database"); return raw; }, owner: () => isOwner, enabled: () => enabled });
+  registerKongTechTeamRoutes(app, { read: async () => { reads++; if (broken) throw Error("database"); return raw; }, owner: () => isOwner, enabled: () => enabled, watch: async () => second, watchEnabled: () => watching });
   const server = app.listen(0, "127.0.0.1"); await new Promise(resolve => server.once("listening", resolve)); t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}/`;
   isOwner = false; assert.equal((await fetch(`${url}api/kong-tech-team`)).status, 403); isOwner = true;
@@ -53,5 +54,12 @@ test("the factory shows the KONG team from the real route, hides it before the f
   assert.doesNotMatch(text, /cumple/i);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "fits a phone");
   if (process.env.KONG_TECH_SCREENSHOT) await page.screenshot({ path: process.env.KONG_TECH_SCREENSHOT, fullPage: true });
+  assert.equal(await page.getByTestId("kong-watch-v2").count(), 0, "second watch off");
+  watching = true; second = "{}"; await page.reload({ waitUntil: "networkidle" }); assert.match(await section.innerText(), /No se pudo leer la segunda vigilancia/);
+  const watchState = emptyKongWatchState(), at = new Date(now).toISOString(); Object.assign(watchState, { at, alerts: applyKongWatchSignals([], [{ id: "seguridad:ab12cd", verdict: "bad", confirm: 1, severity: "critica", text: "Seguridad: cosas uno se abre sin iniciar sesión." }], now),
+    security: { day: "2026-12-30", privateList: false, results: [["env", "archivo de claves"], ["ab12cd", "cosas uno"]].map(([id, label]) => ({ id, label, verdict: id === "ab12cd" ? "abierta" : "cerrada", status: 200, at })) }, release: { checkedAt: at, sha: "a".repeat(40), publishedAt: at, measured: true, reason: null, missing: [{ pr: 11, mergedAt: at, security: true, before: true, proof: "falta" }], inside: [], more: 0, direct: 2 }, screens: { at, rows: [{ screen: "home", device: "iphone", state: "failed", codes: ["BLANK"] }, { screen: "map", device: "android", state: "ok", codes: [] }] } });
+  second = JSON.stringify(watchState); await page.reload({ waitUntil: "networkidle" }); const inner = await page.getByTestId("kong-watch-v2").innerText();
+  assert.match(inner, /cosas uno se abre sin iniciar sesión/); assert.match(inner, /1 de 2 puertas cerradas/); assert.match(inner, /Direcciones privadas: no medido/); assert.match(inner, /#11: seguridad, ya estaba fusionado y no se publicó/); assert.match(inner, /No medido: KONG no está enviando/); assert.match(inner, /falla · portada · iPhone: sale en blanco/); assert.match(inner, /2 sin número de cambio/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "still fits a phone");
   assert.equal(await section.getByRole("button").count(), 0); assert.ok(methods.every(method => method === "GET")); assert.deepEqual(errors, []);
 });

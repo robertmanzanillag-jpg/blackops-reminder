@@ -216,6 +216,9 @@ jobs:
           DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
           KONG_OFFICE_READ_TOKEN: ${{ secrets.KONG_OFFICE_READ_TOKEN }}
           KONG_TECH_TEAM_ENABLED: 'true'
+          KONG_TECH_WATCH_V2: ${{ vars.KONG_TECH_WATCH_V2 || 'false' }}
+          # Optional and private: which addresses must stay closed. Absent = not measured.
+          KONG_WATCH_PRIVATE_DOORS: ${{ secrets.KONG_WATCH_PRIVATE_DOORS }}
           KONG_TECH_TEAM_REPAIRS_ENABLED: ${{ vars.KONG_TECH_TEAM_REPAIRS_ENABLED || 'false' }}
           KONG_TECH_TEAM_MESSAGES_ENABLED: ${{ vars.KONG_TECH_TEAM_MESSAGES_ENABLED || 'false' }}
           KONG_REPAIR_LANE_V2: ${{ vars.KONG_REPAIR_LANE_V2 || 'false' }}
