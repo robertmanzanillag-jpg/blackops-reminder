@@ -54,9 +54,10 @@ export function readKongRelease(input: { runningSha: string | null; startedAt: s
   const base = { checkedAt: new Date(input.now).toISOString(), sha: runningSha, publishedAt }, blank = { missing: [], inside: same ? previous!.inside : [], more: 0, direct: 0 };
   if (!pending || !pending.related) return { state: { ...base, ...blank, measured: false, reason: pending ? "la versión en marcha tiene cambios que no están en la rama configurada" : input.reason }, signals: [] };
   const last = new Map(same ? previous!.missing.map(row => [row.pr, row]) : []);
-  const inside = new Set(same ? previous!.inside : []), seen = new Set<number>(), rows: z.infer<typeof missingRow>[] = []; let more = 0;
+  const inside = new Set(same ? previous!.inside : []), seen = new Set<number>(), rows: z.infer<typeof missingRow>[] = []; let more = 0, direct = pending.direct;
   for (const change of pending.changes) {
-    if (seen.has(change.pr)) continue; seen.add(change.pr);
+    // Two steps with the same number: one of them is not that pull request. It counts as a step without a number.
+    if (seen.has(change.pr)) { direct++; continue; } seen.add(change.pr);
     const pull = input.pulls.get(change.pr), known = input.proofs.get(change.pr);
     if (inside.has(change.pr)) continue;
     if (known === "dentro") { inside.add(change.pr); continue; }
@@ -72,7 +73,7 @@ export function readKongRelease(input: { runningSha: string | null; startedAt: s
   const normal = left.filter(row => row.security === false), sure = pending.complete && !more && rows.every(row => row.security !== null && row.proof === "falta");
   const verdict = (found: boolean) => found ? "bad" as const : sure ? "ok" as const : "unknown" as const;
   const reason = !pending.complete || more ? KONG_LIST_INCOMPLETE : rows.some(row => row.proof !== "falta" || row.security === null) ? "hay cambios que no pude comprobar" : null;
-  return { state: { ...base, measured: true, reason, missing: rows, inside: [...inside].slice(-200), more, direct: pending.direct }, signals: [
+  return { state: { ...base, measured: true, reason, missing: rows, inside: [...inside].slice(-200), more, direct }, signals: [
     { id: "publicacion:seguridad", confirm: 1, verdict: verdict(secure.length > 0), severity: "critica", text: `La versión publicada de KONG no trae ${secure.length === 1 ? "un arreglo de seguridad" : `${secure.length} arreglos de seguridad`} que ya ${secure.length === 1 ? "estaba fusionado" : "estaban fusionados"}: ${list(secure)}. Hay que volver a publicar.` },
     { id: "publicacion:fuera", confirm: 1, verdict: verdict(normal.length > 0), severity: "alta", text: `Se publicó KONG sin ${normal.length === 1 ? "un cambio que ya estaba fusionado" : `${normal.length} cambios que ya estaban fusionados`}: ${list(normal)}.` },
     { id: "publicacion:espera", verdict: verdict(waiting.length > 0), severity: "alta", text: `Hay ${waiting.length === 1 ? "un arreglo de seguridad fusionado" : `${waiting.length} arreglos de seguridad fusionados`} que todavía no está${waiting.length === 1 ? "" : "n"} en la versión publicada: ${list(waiting)}.` },

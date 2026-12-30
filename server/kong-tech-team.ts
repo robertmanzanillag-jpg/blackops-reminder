@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, keepKongTechMessages, kongTechTarget, kongTechUrgent, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
-import { kongPublishLines, type KongPublishCheck } from "@shared/kong-publish-report";
+import { isKongPublishReport, kongPublishLines } from "@shared/kong-publish-report";
 import { readKongPublishChecks } from "./kong-publish-checks";
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import type { KongTechHealth } from "@shared/kong-watch-health";
@@ -54,12 +54,18 @@ export function kongTechRepairPayload(row: KongTechIncident): KongRepairPayload 
 }
 
 /** The first watch alone keeps its text. With the second one: can KONG be published, then the day, always within the limit. */
-function buildReport(state: KongTechState, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number, publish: { checks: ReadonlyMap<number, KongPublishCheck> | null; approvals: number[] }) {
+function buildReport(state: KongTechState, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number, first: string) {
   if (ran === "off") return buildKongTechReport(state, now);
-  const report = buildKongTechReport(state, now, undefined, true), first = kongPublishLines({ release: watched.release, failed: ran === "failed", now, ...publish }).join("\n").slice(0, 1700);
+  const report = buildKongTechReport(state, now, undefined, true);
   const extra = (ran === "ran" ? kongWatchReport(watched, now, false).lines : ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."]).join("\n").slice(0, 1700);
   // He asked for one summary every night, also when there is nothing new.
   return { ...report, quiet: false, text: `${first}\n\n${report.text.slice(0, 3796 - first.length - extra.length).trimEnd()}\n\n${extra}` };
+}
+/** A report that goes out after midnight tells its own day, but whether KONG can be published is what is true now. */
+function lateReport(stored: KongTechState["reports"][number] | undefined, day: string, now: number, first: string): KongTechState["reports"][number] {
+  const date = new Intl.DateTimeFormat("es", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+  const own = stored ? isKongPublishReport(stored.text) ? stored.text.slice(stored.text.indexOf("\n\n") + 2) : stored.text : `KONG · Informe del ${date}\nEse día no se hizo ninguna revisión; no sé cómo estuvo KONG.`;
+  return { day, quiet: false, builtAt: stored?.builtAt ?? new Date(now).toISOString(), text: `${first}\n\n${own}`.slice(0, 3800) };
 }
 
 const FINISHED = ["verified", "superseded_unclaimed", "superseded_old_branch"];
@@ -140,7 +146,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
 
   // Second watch, behind its own flag. Its failure never stops the first one.
   let watchV2: "off" | "ran" | "failed" = "off", watched: KongWatchState = emptyKongWatchState();
-  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => ({ day: row.key.slice(7), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })), release, branch, github: deps.watchGithub }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  let steps: KongPending["changes"] = [];
+  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => ({ day: row.key.slice(7), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })), release, branch, github: deps.watchGithub, onPending: pending => { steps = pending.changes; } }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
@@ -174,10 +181,11 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     if (entry) links.set(row.cause, { state: publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
   }
   ready.awaitingDeployment = (entries || []).filter(entry => publicationState(entry, pending) === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
-  // Tests are read once the report is due, only for what the second watch found pending, and never again after it went out.
-  const tonight = kongTechDay(started), reporting = watchV2 !== "off" && kongTechReportDue(started) === tonight && !state.messages.some(row => row.key === `diario:${tonight}` && row.state !== "unavailable");
-  const checks = reporting && watched.release?.measured ? await readKongPublishChecks(deps.watchGithub, watched.release.missing.map(row => row.pr), branch, deps.now) : null, approvals: number[] = [];
+  // Tests are read once a report is due, only for what the second watch found pending, and never again after it went out.
+  const reportDay = kongTechReportDue(started), reporting = watchV2 !== "off" && !!reportDay && !state.messages.some(row => row.key === `diario:${reportDay}` && row.state !== "unavailable");
+  const checks = reporting && watched.release?.measured ? await readKongPublishChecks(deps.watchGithub, steps.filter(step => watched.release!.missing.some(row => row.pr === step.pr)), branch, deps.now) : null, approvals: number[] = [];
   if (watchV2 !== "off" && deps.repairReviewed) for (const entry of (entries || []).filter(item => item.prNumber && item.status.startsWith("awaiting_") && item.status !== "awaiting_deployment").slice(-10)) if (await deps.repairReviewed(entry.key, entry.prNumber!).catch(() => false)) approvals.push(entry.prNumber!);
+  const first = kongPublishLines({ release: watched.release, failed: watchV2 === "failed", now: started, checks, approvals }).join("\n").slice(0, 1700);
   const flow = await readFlow(deps, state, entries, at);
   org.repairAt = (entries || []).map(entry => entry.verifiedAt || "").sort().at(-1) || null;
   state = await mutate(current => {
@@ -185,9 +193,10 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
     for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
     const today = kongTechDay(started);
+    if (reporting && reportDay !== today && current.reports.length) { const late = lateReport(current.reports.find(item => item.day === reportDay), reportDay!, started, first); current.reports = [...current.reports.filter(item => item.day !== reportDay), late].sort((a, b) => a.day.localeCompare(b.day)); }
     // With the second watch on, a report that went out stays as it was sent: what it said is what counts as told.
     if (watchV2 !== "off" && current.reports.some(item => item.day === today) && current.messages.some(row => row.key === `diario:${today}` && row.state !== "unavailable")) return;
-    current.reports = [...current.reports.filter(item => item.day !== today), buildReport(current, watchV2, watched, started, { checks, approvals })].slice(-KONG_TECH_BOUNDS.reports);
+    current.reports = [...current.reports.filter(item => item.day !== today), buildReport(current, watchV2, watched, started, first)].slice(-KONG_TECH_BOUNDS.reports);
   });
 
   // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.

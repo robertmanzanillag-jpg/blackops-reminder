@@ -2,6 +2,7 @@
 // measures; this file decides what is an incident, when it is really fixed and what the owner reads.
 // Every text is built from stored records: what was not measured is said to be "no medido".
 import { z } from "zod";
+import { isKongPublishReport, kongReportApproves } from "./kong-publish-report";
 
 export const KONG_TECH_INTERVAL_MS = 30 * 60_000;
 export const KONG_TECH_STALE_MS = 2 * 60 * 60_000;
@@ -269,18 +270,31 @@ export function kongTechReportDue(now: number, timeZone = KONG_TECH_TIME_ZONE): 
   return hour >= 22 ? kongTechDay(now, timeZone) : hour < 9 ? kongTechDay(Date.parse(`${kongTechDay(now, timeZone)}T12:00:00Z`) - 86_400_000, "UTC") : null;
 }
 
-/** The nightly report is really arriving: what is not an emergency can wait for it. */
-export const kongNightlyReportArrives = (state: KongTechState, now: number) => state.messages.some(row => row.kind === "diario" && row.state === "sent" && now - Date.parse(row.at) < 2 * 86_400_000);
+/** May a repair reviewed at `since` stay quiet? Yes when a report that went out later names it, or while the last report that
+ * went out is one that names approvals and the next one has not had its chance yet. In doubt, no: it is told on its own. */
+export function kongNightlyHolds(state: KongTechState, pr: number, since: number, now: number): boolean {
+  const out = state.messages.filter(row => row.kind === "diario" && row.state === "sent").map(row => ({ at: Date.parse(row.at), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })).sort((a, b) => b.at - a.at);
+  if (out.some(row => row.at >= since && kongReportApproves(row.text, pr))) return true;
+  return !!out[0] && isKongPublishReport(out[0].text) && now - out[0].at < 36 * 3_600_000 && now - since < 36 * 3_600_000;
+}
 
 /** `key` is said once; `group` shares a cooldown, so a cause that comes and goes cannot repeat itself. */
 /** `now` skips the cooldown of its group (a private door that was not open before). */
 export type KongTechNotice = { key: string; group: string; text: string; now?: boolean };
 /** Urgent: KONG broken for everybody, or something only Robert can publish while users are affected. Only failures seen in the latest check. */
+/** Without events, venues and promo tables KONG opens but is of no use: together they are an emergency, one by one they are not. */
+const LISTS = ["events", "venues", "promo-tables"];
+function listsDown(state: KongTechState) {
+  const rows = LISTS.map(id => state.incidents.find(row => row.open && row.target === id && (row.kind === "caido" || row.kind === "contenido")));
+  return rows.every(Boolean) ? { rows: rows as KongTechIncident[], key: `critico:listas:${rows.map(row => row!.occurrences).join(".")}` } : null;
+}
 /** `onlyCritical`: the rest waits for the nightly report. */
 export function kongTechUrgent(state: KongTechState, onlyCritical = false): KongTechNotice[] {
   const open = openKongTechIncidents(state).filter(row => stillSeen(state, row) && (!onlyCritical || row.severity === "critica")), hurting = open.filter(row => row.severity !== "media");
   const out = open.filter(row => row.severity === "critica").map(row => ({ key: `critico:${row.cause}:${row.occurrences}`, group: `critico:${row.cause}`,
     text: `KONG · URGENTE\n${describeKongTechIncident(row)}\n${seenText(row)}\nReparación: ${kongTechRepairText(row.repair?.state)}.` }));
+  const lists = listsDown(state), last = lists && [...lists.rows].sort((a, b) => b.openedAt.localeCompare(a.openedAt))[0];
+  if (lists && last && lists.rows.every(row => stillSeen(state, row))) out.unshift({ key: lists.key, group: "critico:listas", text: `KONG · URGENTE\nFallan a la vez los eventos, los locales y las mesas promocionales: así KONG no le sirve a nadie.\nFallan los tres desde: ${clock(last.openedAt)} (hora de Miami).\nReparación: ${kongTechRepairText(last.repair?.state)}.` });
   const fixed = open.filter(row => row.repair?.state === "awaiting_deployment");
   for (const row of fixed) out.push({ key: `publicar:${row.cause}:${row.occurrences}`, group: `publicar:${row.cause}`,
     text: `KONG · Hay que publicar\n${describeKongTechIncident(row)}\nEl arreglo${row.repair?.prNumber ? ` (#${row.repair.prNumber})` : ""} ya pasó sus revisiones. Falta que tú publiques KONG.` });
@@ -316,7 +330,7 @@ export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice
 }
 /** Bounded, but a message about an incident that is still open is never forgotten (it would be sent again). */
 export function keepKongTechMessages(state: KongTechState, now: number): Message[] {
-  const open = new Set(state.incidents.filter(row => row.open).flatMap(row => ["critico", "publicar", "pendiente"].map(kind => `${kind}:${row.cause}:${row.occurrences}`)));
+  const open = new Set(state.incidents.filter(row => row.open).flatMap(row => ["critico", "publicar", "pendiente"].map(kind => `${kind}:${row.cause}:${row.occurrences}`))), lists = listsDown(state); if (lists) open.add(lists.key);
   const keep = [...state.messages.filter(row => !open.has(row.key) && now - Date.parse(row.at) < 3 * 86_400_000), ...state.messages.filter(row => open.has(row.key))], room = Math.max(0, KONG_TECH_BOUNDS.messages - keep.length);
   const old = state.messages.filter(row => !keep.includes(row));
   return [...(room ? old.slice(-room) : []), ...keep].slice(-KONG_TECH_BOUNDS.messages);
