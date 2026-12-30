@@ -326,3 +326,17 @@ test("5b. a cause that comes and goes keeps one card in the repair journal", asy
 test("5c. the push text is cut by bytes and says so", () => {
   assert.equal(pushText("corto"), "corto"); const cut = pushText("ñ".repeat(3800)); assert.ok(Buffer.byteLength(cut) <= 1800); assert.match(cut, /Sigue en la oficina/);
 });
+
+test("the app in pieces: every piece must load, the size is the total, and the small loader is not the app", async () => {
+  const html = `<div id="root"></div>${["__expo-metro-runtime-aa.js?v=1", "__common-bb.js?v=2", "index-cc.js?v=3"].map(name => `<script src="/_expo/static/js/web/${name}" defer></script>`).join("")}`;
+  const sizes: Record<string, number> = { runtime: 3802, common: 2_227_375, index: 4_015_335 };
+  const pieces = (broken?: string) => site(path => {
+    const name = Object.keys(sizes).find(key => path.includes(key) && path.startsWith("/_expo/"));
+    // The live server ignores Range and answers 200 with the whole length.
+    if (name) return name === broken ? new Response(html, { headers: { "content-type": "text/html" } }) : new Response("x", { headers: { "content-type": "application/javascript", "content-length": String(sizes[name]) } });
+    return path.startsWith("/api/") ? undefined as never : new Response(html, { headers: { "content-type": "text/html" } });
+  });
+  const good = await watch(pieces()), js = good.checks.find(check => check.target === "js")!;
+  assert.deepEqual([js.ok, js.bytes], [true, 6_246_512]); assert.ok(good.checks.every(check => check.ok));
+  for (const name of Object.keys(sizes)) assert.equal((await watch(pieces(name))).checks.find(check => check.target === "js")!.code, "JS_MISSING", name);
+});
