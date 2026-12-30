@@ -71,7 +71,7 @@ const home = `<button data-testid=home-city-picker-trigger>Miami</button><button
 const event = (button = '<a class=primary href="#tickets">Tickets $25.50</a>') => `<button aria-label=Share>S</button><button aria-label=Back>B</button>${button}<h1 id=t>Sample event</h1><section class=tickets-section><a class=line href="#tickets">General <span data-inclusive-tier-id=t1>Total</span></a></section>${filler}
   <style>#tickets{display:none}#tickets:target{display:block}</style><div id=tickets><div class=form><a class=ticket-option data-ticket-tier-id=t1 href="#tickets">General</a><a class=button href="#stripe-payment">Continue</a></div></div>`;
 
-test("a real browser against a small copy", { skip: !existsSync(chromium.executablePath()) && "no Chromium here", timeout: 240_000 }, async t => {
+test("a real browser against a small copy", { skip: !existsSync(chromium.executablePath()) && "no Chromium here", timeout: 500_000 }, async t => {
   let pages: Record<string, (request: IncomingMessage, response: ServerResponse) => void | string> = {}; const received: string[] = [], hits = new Map<string, number>();
   const server = createServer((request, response) => {
     const url = request.url!.split("?")[0]; received.push(`${request.method} ${url}`); hits.set(url, (hits.get(url) || 0) + 1);
@@ -115,12 +115,29 @@ test("a real browser against a small copy", { skip: !existsSync(chromium.executa
     await quiet("a SharedWorker sends nothing", "try{new SharedWorker('/worker.js')}catch{}", worker("fetch('/api/shared',{method:'POST',body:'x'}).catch(()=>{});navigator.sendBeacon?.('/api/b','x')"));
     await quiet("a SharedWorker taken from a new frame sends nothing", "const f=document.createElement('iframe');document.body.append(f);try{new f.contentWindow.SharedWorker('/worker.js')}catch{};try{new SharedWorker('/worker.js')}catch{}", worker("fetch('/api/shared',{method:'POST',body:'x'}).catch(()=>{})"));
     await quiet("a normal worker sends nothing, not even over a live connection", "new Worker('/worker.js')", worker("fetch('/api/worker',{method:'POST',body:'x'}).catch(()=>{});try{new WebSocket('ws://'+location.host+'/leak')}catch{}"));
+    await quiet("fetchLater sends nothing", "try{fetchLater('/api/later',{method:'POST',body:'x',activateAfter:0})}catch{}");
+    await quiet("WebSocketStream sends nothing", "try{new WebSocketStream('ws://'+location.host+'/leak')}catch{}");
+    await quiet("an empty new tab sends nothing", "const w=window.open('about:blank');try{w.navigator.sendBeacon('/api/beacon','x')}catch{};try{w.fetch('/api/x',{method:'POST'})}catch{}");
+    await quiet("an empty tab opened by a link sends nothing", "window.go=w=>{try{w.navigator.sendBeacon('/api/beacon','x')}catch{}};const a=document.createElement('a');a.target='t';a.rel='opener';a.href=\"javascript:opener.go(window)\";document.body.append(a);a.click()");
+    await quiet("a new empty frame used at once sends nothing", "const f=document.createElement('iframe');document.body.append(f);const w=f.contentWindow;w.navigator.sendBeacon('/api/beacon','x');try{w.fetchLater('/api/later',{method:'POST',activateAfter:0})}catch{};try{new w.WebSocketStream('ws://'+location.host+'/leak')}catch{}");
+    await quiet("a link ping sends nothing", "const a=document.createElement('a');a.href='#x';a.ping='/api/ping';document.body.append(a);a.click()");
+    const RUNS = 12;
+    await t.test(`closing the page sends nothing, ${RUNS} runs each`, async () => {
+      const way = { beacon: "navigator.sendBeacon('/leak','x')", post: "fetch('/leak',{method:'POST',body:'x',keepalive:true}).catch(()=>{})", plain: "fetch('/leak',{method:'POST',body:'x'}).catch(()=>{})", sync: "try{const x=new XMLHttpRequest();x.open('POST','/leak',false);x.send('x')}catch{}",
+        frame: "const f=document.createElement('iframe');document.body.append(f);f.contentWindow.navigator.sendBeacon('/leak','x');f.contentWindow.fetch('/leak',{method:'POST',keepalive:true}).catch(()=>{})", later: "try{fetchLater('/leak',{method:'POST',body:'x'})}catch{}", get: "fetch('/leak?get',{keepalive:true}).catch(()=>{})" };
+      const leaks: string[] = [];
+      for (const [name, send] of Object.entries(way)) {
+        pages = { "/events": () => doc(home, `const go=()=>{${send}};for(const e of ['pagehide','unload','beforeunload'])addEventListener(e,go);document.addEventListener('visibilitychange',go);${name === "later" ? "go()" : ""}`) };
+        for (let i = 0; i < RUNS; i++) { const result = await see("events", { settleMs: 50 }); await new Promise(resolve => setTimeout(resolve, 150)); assert.equal(result.state, "ok"); leaks.push(...received.filter(line => /leak/.test(line)).map(line => `${name}: ${line}`)); }
+      }
+      assert.deepEqual(leaks, []);
+    });
     await t.test("ending on another host is not KONG, even with the same path", async () => {
       const other: string[] = []; const elsewhere = createServer((request, response) => { other.push(request.url!); response.writeHead(200, { "content-type": "text/html" }); response.end(doc(home)); });
       await new Promise<void>(resolve => elsewhere.listen(0, "127.0.0.1", resolve)); const away = `http://127.0.0.1:${(elsewhere.address() as { port: number }).port}`;
       const go = (to: string) => (_request: IncomingMessage, response: ServerResponse) => { response.writeHead(302, { location: to }); response.end(); };
       try {
-        pages = { "/events": go(`${away}/events`) }; assert.deepEqual((await see("events")).codes, ["LEFT_KONG"]);
+        pages = { "/events": go(`${away}/events`) }; const left = await see("events"); assert.deepEqual(left.codes, ["LEFT_KONG"]); assert.equal(left.blockedSends, 1, "the blocked redirect is counted once");
         pages = { "/events": go("/hop"), "/hop": go(`${away}/events`) }; assert.deepEqual((await see("events")).codes, ["LEFT_KONG"]);
         pages = { "/events": () => doc(home, "setTimeout(()=>{location.href='/hop'},600)"), "/hop": go(`${away}/events`) }; assert.ok((await see("events", { settleMs: 1500 })).codes.includes("LEFT_KONG"));
         pages = { "/": go("/events"), "/events": () => doc(home) }; assert.deepEqual((await see("home")).codes, [], "a redirect inside KONG is fine");
