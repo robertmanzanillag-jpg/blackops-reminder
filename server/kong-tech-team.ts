@@ -176,6 +176,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
     for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
     const today = kongTechDay(started);
+    // With the second watch on, a report that went out stays as it was sent: what it said is what counts as told.
+    if (watchV2 !== "off" && current.reports.some(item => item.day === today) && current.messages.some(row => row.key === `diario:${today}` && row.state !== "unavailable")) return;
     current.reports = [...current.reports.filter(item => item.day !== today), addKongWatch(buildKongTechReport(current, started), watchV2, watched, started)].slice(-KONG_TECH_BOUNDS.reports);
   });
 

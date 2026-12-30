@@ -40,15 +40,16 @@ export async function kongWasPublished(options: { owner: string; store: RepairSt
 /** Each proof reads a handful of folders, so a few are made in each round and remembered. */
 const PROOFS_PER_ROUND = 5, PULLS_PER_ROUND = 20;
 async function readRelease(round: KongWatchRound, before: KongWatchState, startedAt: string | null) {
-  const running = round.sha ?? before.sha, { github, branch } = round, pulls = new Map<number, KongPull>(), proofs = new Map<number, KongProof>(), tried = new Set<number>();
+  const running = round.sha ?? before.sha, { github, branch } = round, pulls = new Map<number, KongPull>(), proofs = new Map<number, KongProof>(), tried = new Set<number>(), asked = new Set<number>();
   let pending: KongPending | null = null, reason = !github ? "sin acceso de lectura al código de KONG" : !branch ? "falta indicar qué rama se publica" : !running ? "KONG no dijo qué versión tiene publicada" : null;
   if (github && branch && running) try {
     pending = await github.pending(running, branch);
     const known = new Map(before.release?.sha === running ? before.release.missing.map(row => [row.pr, row]) : []), inside = new Set(before.release?.sha === running ? before.release.inside : []);
     const open = pending.related ? pending.changes.filter(row => !inside.has(row.pr)).slice(0, KONG_RELEASE_DETAILS) : [];
     for (const change of open) { const old = known.get(change.pr); if (old?.security != null) pulls.set(change.pr, { base: branch, mergedAt: old.mergedAt, security: old.security }); if (old?.proof === "falta") proofs.set(change.pr, "falta"); }
-    // Never asked before, newest first; then those that could not be read.
-    const unread = open.filter(row => !pulls.has(row.pr)); for (const change of [...unread.filter(row => !known.has(row.pr)), ...unread.filter(row => known.has(row.pr))].slice(0, PULLS_PER_ROUND)) try { pulls.set(change.pr, await github.pull(change.pr)); } catch { /* not read = said as unknown */ }
+    // What was asked least goes first, newest first, so those that cannot be read never keep the rest waiting.
+    const reads = (pr: number) => known.get(pr)?.reads ?? 0;
+    for (const { pr } of open.filter(row => !pulls.has(row.pr)).sort((a, b) => reads(a.pr) - reads(b.pr)).slice(0, PULLS_PER_ROUND)) { asked.add(pr); try { pulls.set(pr, await github.pull(pr)); } catch { /* not read = said as unknown */ } }
     // Each try takes its turn: what was tried least goes first, so changes that cannot be proved never keep the rest
     // waiting. Security goes ahead, with one place kept for the others.
     const turn = open.filter(row => !proofs.has(row.pr)).map((row, index) => ({ row, index, tries: known.get(row.pr)?.tries ?? 0, secure: !!pulls.get(row.pr)?.security })).sort((a, b) => a.tries - b.tries || a.index - b.index);
@@ -59,7 +60,7 @@ async function readRelease(round: KongWatchRound, before: KongWatchState, starte
     }
   } catch { pending = null; reason = "GitHub no respondió"; }
   const watching = !!before.at && round.now - Date.parse(before.at) <= KONG_WATCH_MAX_GAP_MS;
-  return readKongRelease({ runningSha: running, startedAt, watching, release: round.release, pending, reason, branch, pulls, proofs, tried, previous: before.release, now: round.now });
+  return readKongRelease({ runningSha: running, startedAt, watching, release: round.release, pending, reason, branch, pulls, proofs, tried, asked, previous: before.release, now: round.now });
 }
 
 export async function runKongWatchV2(round: KongWatchRound): Promise<KongWatchState> {

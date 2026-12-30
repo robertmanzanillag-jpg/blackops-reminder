@@ -192,9 +192,9 @@ test("3. everything once a day and after a publish; in between only what is not 
 const BOOT = iso(T0 - 60 * MIN), before = iso(T0 - 120 * MIN), after = iso(T0 - 5 * MIN), commit = (index: number) => index.toString(16).padStart(40, "0");
 type Case = [number, Partial<KongPull & { proof: KongProof; reverted: boolean }>];
 const pendingOf = (rows: Case[], over: Partial<KongPending> = {}): KongPending => ({ related: true, complete: true, headSha: SHA2, direct: 0, changes: rows.map(([pr, row]) => ({ pr, sha: commit(pr), parent: commit(pr + 1000), reverted: !!row.reverted })), ...over });
-const older = readKongRelease({ runningSha: "c".repeat(40), startedAt: iso(T0 - 600 * MIN), watching: true, release: null, pending: pendingOf([]), reason: null, branch: "live", pulls: new Map(), proofs: new Map(), tried: new Set(), previous: null, now: T0 - 300 * MIN }).state;
+const older = readKongRelease({ runningSha: "c".repeat(40), startedAt: iso(T0 - 600 * MIN), watching: true, release: null, pending: pendingOf([]), reason: null, branch: "live", pulls: new Map(), proofs: new Map(), tried: new Set(), asked: new Set(), previous: null, now: T0 - 300 * MIN }).state;
 const compare = (rows: Case[], over: Partial<Parameters<typeof readKongRelease>[0]> = {}) => readKongRelease({ runningSha: SHA, startedAt: BOOT, watching: true, release: null, pending: pendingOf(rows), reason: null, branch: "live",
-  pulls: new Map(rows.map(([pr, row]) => [pr, { base: row.base ?? "live", mergedAt: row.mergedAt === undefined ? before : row.mergedAt, security: row.security ?? false }])), proofs: new Map(rows.map(([pr, row]) => [pr, row.proof ?? "falta"])), tried: new Set(), previous: older, now: T0, ...over });
+  pulls: new Map(rows.map(([pr, row]) => [pr, { base: row.base ?? "live", mergedAt: row.mergedAt === undefined ? before : row.mergedAt, security: row.security ?? false }])), proofs: new Map(rows.map(([pr, row]) => [pr, row.proof ?? "falta"])), tried: new Set(), asked: new Set(), previous: older, now: T0, ...over });
 const verdicts = (out: ReturnType<typeof compare>) => out.signals.map(row => row.verdict);
 
 test("4. a security fix merged before the publish and left out is critical; merged around it or later it is only waiting", () => {
@@ -246,13 +246,29 @@ test("4. the branch is walked step by step: numbers, reverts, direct changes, an
   const github = createKongWatchGithub("t", (async (url: string, init: RequestInit) => { urls.push(`${init.method} ${url}`); if (url.includes("/git/ref/")) return Response.json({ object: { sha: SHA2 } }); 
     if (url.includes("/pulls/")) return Response.json({ number: 9, title: "Seguridad evil.test", labels: [], base: { ref: "live" }, merged_at: before }); return Response.json({ status, ahead_by: 105, commits: url.endsWith("page=1") ? many : rows }); }) as unknown as typeof fetch);
   const found = await github.pending(SHA, "live"); assert.deepEqual([found.related, found.complete, found.direct, found.headSha], [true, true, 1, SHA2]);
-  assert.deepEqual(found.changes.map(row => [row.pr, row.reverted]), [[23, true], [22, false], [21, true]], "newest first, and #70 was merged into another branch");
+  assert.deepEqual(found.changes.map(row => [row.pr, row.reverted]), [[23, false], [22, false], [21, true]], "newest first, the one that undoes is not undone, and #70 was merged into another branch");
   status = "diverged"; assert.equal((await github.pending(SHA, "live")).related, false); assert.deepEqual(await github.pull(9), { base: "live", mergedAt: before, security: true });
   assert.ok(urls.every(url => url.startsWith("GET ")));
   assert.ok(isSecurityChange("Seguridad: cerrar códigos")); assert.equal(isSecurityChange("Inseguridades", ["insecurity"]), false);
   // Undone without saying the number: found by its name.
   rows[4] = step(SHA2, [commit(3)], "Merge pull request #24 from a/z\n\nDeshacer Portada con mapa nuevo"); rows[1] = step(commit(2), [commit(1), commit(50)], "Merge pull request #22 from a/c\n\nPortada con mapa nuevo"); status = "ahead";
   assert.deepEqual((await github.pending(SHA, "live")).changes.filter(row => row.pr === 22 || row.pr === 21).map(row => [row.pr, row.reverted]), [[22, true], [21, false]]);
+});
+
+test("4. a change whose own title says 'anular' or 'revertir' does not mark itself as undone", async () => {
+  const step = (sha: string, parent: string, message: string) => ({ sha, parents: [{ sha: parent }], commit: { message } });
+  const rows = [step(commit(1), SHA, "Anular sesiones robadas (seguridad) (#12)"), step(commit(2), commit(1), "Merge pull request #13 from a/b\n\nSeguridad: revertir sesiones viejas (#13)"), step(commit(3), commit(2), "Portada (#14)"), step(SHA2, commit(3), 'Revert "Portada (#14)" (#15)')];
+  const github = createKongWatchGithub("t", (async (url: string) => Response.json(url.includes("/git/ref/") ? { object: { sha: SHA2 } } : { status: "ahead", ahead_by: 4, commits: rows })) as unknown as typeof fetch);
+  assert.deepEqual((await github.pending(SHA, "live")).changes.map(row => [row.pr, row.reverted]), [[15, false], [14, true], [13, false], [12, false]]);
+});
+
+test("4. newer changes that cannot be read, or are of another branch, do not hide an older security fix", async () => {
+  for (const kind of ["unreadable", "other branch"]) for (const total of [26, 45]) {
+    const real = 101, fake = watchGithub(Array.from({ length: total }, (_, index) => [100 + total - index, 100 + total - index === real ? { security: true } : { base: "other" }] as [number, object])), pull = fake.github.pull; let sha = "c".repeat(40);
+    if (kind === "unreadable") fake.github.pull = async pr => { const read = await pull(pr); if (pr !== real) throw Error("no"); return read; };
+    const f = round({ sha: () => sha, env: { ...messages, KONG_RELEASE_BRANCH: "live" }, deps: { watchGithub: fake.github } }); await f.run(); sha = SHA; for (let index = 0; index < 12; index++) { const reads = fake.read.length; f.advance(30 * MIN); await f.run(); assert.ok(fake.read.length - reads <= 20); }
+    assert.ok(f.sent.some(text => text.includes(`#${real}.`)), `${kind} ${total}`);
+  }
 });
 
 test("4. a publish between rounds is waited for and checked at once; nothing new keeps the half hour", async () => {
@@ -399,6 +415,14 @@ test("phone screens: a gap is told exactly once when the channel comes back afte
     for (let index = 0; index < 5 * 48; index++) { if (index === 30) channel = true; if (!stale) look(); await f.run(); f.advance(30 * MIN); }
     assert.equal(sent.filter(text => /todavía no tiene: locales/.test(text)).length, 1, `stale=${stale}`); assert.equal(f.state().gaps[0].told, true);
   }
+});
+
+test("phone screens: a gap is told the next day when this watch failed in the round of the report", async () => {
+  const f = round({ env: messages }), key = kongScreensNamespace("o"), read = f.store.read; let broken = false;
+  f.store.read = async name => { if (broken && name === kongWatchNamespace("o")) throw Error("down"); return read(name); };
+  // 10:00 Miami; round 22 is the one of 21:00.
+  for (let index = 0; index < 3 * 48; index++) { broken = index === 22; f.store.rows.set(key, JSON.stringify({ version: 1, runs: [{ at: iso(f.now()), ms: 1000, results: [screen(["ADDRESS_NOT_BUILT"], "venues")] }] })); await f.run(); f.advance(30 * MIN); }
+  assert.match(f.sent[0], /La segunda vigilancia falló/); assert.equal(f.sent.filter(text => /todavía no tiene: locales/.test(text)).length, 1); assert.match(f.sent[1], /todavía no tiene: locales/);
 });
 
 test("phone screens: a report that went out without saying the gap does not count as told", () => {

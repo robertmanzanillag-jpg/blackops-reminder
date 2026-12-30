@@ -47,8 +47,10 @@ export function createKongWatchGithub(token: string, request: typeof fetch = fet
       const total = commits.size, undone = new Set<string>();
       const titles = [...commits.values()].map(row => ({ sha: row.sha, title: titleOf(row.commit.message) })).filter(row => row.title.length >= 8 && !isUndo(row.title));
       for (const row of commits.values()) if (isUndo(row.commit.message)) {
+        // Its own number is what it is called, not what it undoes.
+        const own = String(pullNumber(row.commit.message));
         for (const other of titles) if (other.sha !== row.sha && row.commit.message.includes(other.title)) undone.add(other.sha);
-        for (const match of row.commit.message.matchAll(/#(\d{1,9})|revert-(\d{1,9})-|\b([a-f0-9]{40})\b/gi)) undone.add(match[1] || match[2] || match[3].toLowerCase());
+        for (const match of row.commit.message.matchAll(/#(\d{1,9})|revert-(\d{1,9})-|\b([a-f0-9]{40})\b/gi)) { const id = match[1] || match[2] || match[3].toLowerCase(); if (id !== own && id !== row.sha) undone.add(id); }
       }
       // Only the steps of the branch itself: a pull request merged into another branch on the way is not one of them.
       const changes: KongPending["changes"] = []; let direct = 0;

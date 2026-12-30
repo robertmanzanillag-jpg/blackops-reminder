@@ -35,7 +35,7 @@ export function proveKongChange({ parent, merged, running, head }: KongChangeFil
   return none && untouched && !reverted ? "falta" : "sin probar";
 }
 
-const missingRow = z.object({ pr: number, mergedAt: z.string().nullable(), security: z.boolean().nullable(), before: z.boolean().nullable(), proof: z.enum(["falta", "sin probar"]), tries: z.number().default(0) }).strict();
+const missingRow = z.object({ pr: number, mergedAt: z.string().nullable(), security: z.boolean().nullable(), before: z.boolean().nullable(), proof: z.enum(["falta", "sin probar"]), tries: z.number().default(0), reads: z.number().default(0) }).strict();
 export const KONG_RELEASE_DETAILS = 60;
 export const kongReleaseStateSchema = z.object({ checkedAt: z.string(), sha: z.string(), publishedAt: z.string().nullable(), measured: z.boolean(), reason: z.string().max(200).nullable(),
   missing: z.array(missingRow).max(KONG_RELEASE_DETAILS), inside: z.array(number).max(200), more: z.number(), direct: z.number() }).strict();
@@ -45,14 +45,14 @@ export type KongReleaseState = z.infer<typeof kongReleaseStateSchema>;
 export const KONG_PUBLISH_MARGIN_MS = 15 * 60_000;
 const list = (rows: Array<{ pr: number }>) => rows.slice(0, 8).map(row => `#${row.pr}`).join(", ") + (rows.length > 8 ? ` y ${rows.length - 8} más` : "");
 export function readKongRelease(input: { runningSha: string | null; startedAt: string | null; watching: boolean; release: KongRelease | null; pending: KongPending | null; reason: string | null; branch: string | null;
-  pulls: ReadonlyMap<number, KongPull>; proofs: ReadonlyMap<number, KongProof>; tried: ReadonlySet<number>; previous: KongReleaseState | null; now: number }): { state: KongReleaseState | null; signals: KongWatchSignal[] } {
+  pulls: ReadonlyMap<number, KongPull>; proofs: ReadonlyMap<number, KongProof>; tried: ReadonlySet<number>; asked: ReadonlySet<number>; previous: KongReleaseState | null; now: number }): { state: KongReleaseState | null; signals: KongWatchSignal[] } {
   const { runningSha, previous, pending } = input; if (!runningSha) return { state: previous, signals: [] };
   const own = input.release?.sha === runningSha ? input.release : null, same = previous?.sha === runningSha;
   // The publish time is known only when this watch saw the version change. Otherwise the start may be a later restart.
   const publishedAt = same ? previous!.publishedAt : previous && input.watching ? (own ? new Date(own.startedAt).toISOString() : input.startedAt) : null;
   const base = { checkedAt: new Date(input.now).toISOString(), sha: runningSha, publishedAt }, blank = { missing: [], inside: same ? previous!.inside : [], more: 0, direct: 0 };
   if (!pending || !pending.related) return { state: { ...base, ...blank, measured: false, reason: pending ? "la versión en marcha tiene cambios que no están en la rama configurada" : input.reason }, signals: [] };
-  const tries = new Map(same ? previous!.missing.map(row => [row.pr, row.tries]) : []);
+  const last = new Map(same ? previous!.missing.map(row => [row.pr, row]) : []);
   const inside = new Set(same ? previous!.inside : []), seen = new Set<number>(), rows: z.infer<typeof missingRow>[] = []; let more = 0;
   for (const change of pending.changes) {
     if (seen.has(change.pr)) continue; seen.add(change.pr);
@@ -65,7 +65,7 @@ export function readKongRelease(input: { runningSha: string | null; startedAt: s
     if (rows.length >= KONG_RELEASE_DETAILS) { more++; continue; }
     // KONG saying it carries the change, against files that say it does not, is a doubt and not an alarm.
     const proof = known === "falta" && !foreign && !change.reverted && !own?.mergedPullRequests.includes(change.pr) ? "falta" as const : "sin probar" as const;
-    rows.push({ pr: change.pr, tries: (tries.get(change.pr) ?? 0) + (input.tried.has(change.pr) ? 1 : 0), mergedAt: foreign ? null : pull?.mergedAt ?? null, security: pull && !foreign ? pull.security : null, proof, before: !foreign && pull?.mergedAt && publishedAt ? Date.parse(pull.mergedAt) < Date.parse(publishedAt) - KONG_PUBLISH_MARGIN_MS : null });
+    rows.push({ pr: change.pr, tries: (last.get(change.pr)?.tries ?? 0) + (input.tried.has(change.pr) ? 1 : 0), reads: (last.get(change.pr)?.reads ?? 0) + (input.asked.has(change.pr) ? 1 : 0), mergedAt: foreign ? null : pull?.mergedAt ?? null, security: pull && !foreign ? pull.security : null, proof, before: !foreign && pull?.mergedAt && publishedAt ? Date.parse(pull.mergedAt) < Date.parse(publishedAt) - KONG_PUBLISH_MARGIN_MS : null });
   }
   const proven = rows.filter(row => row.proof === "falta"), left = proven.filter(row => row.before === true), secure = left.filter(row => row.security), waiting = proven.filter(row => row.security && row.before !== true);
   const normal = left.filter(row => row.security === false), sure = pending.complete && !more && rows.every(row => row.security !== null && row.proof === "falta");
