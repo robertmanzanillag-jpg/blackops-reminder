@@ -135,7 +135,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
 
   // Second watch, behind its own flag. Its failure never stops the first one.
   let watchV2: "off" | "ran" | "failed" = "off", watched: KongWatchState = emptyKongWatchState();
-  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => row.key.slice(7)), release, branch, github: deps.watchGithub }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => ({ day: row.key.slice(7), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })), release, branch, github: deps.watchGithub }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);

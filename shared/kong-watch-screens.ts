@@ -17,10 +17,14 @@ export const kongScreenCodeText = (codes: readonly string[]) => codes.map(code =
 /** A screen KONG advertises and the app does not have yet. `day` = the daily report that tells it; `told` = it went out, so never again. */
 export const kongScreenGapSchema = z.object({ screen: z.enum(KONG_SCREEN_IDS), day: z.string(), told: z.boolean() }).strict();
 export type KongScreenGap = z.infer<typeof kongScreenGapSchema>;
-type Telling = { previous: readonly KongScreenGap[]; day: string; nextDay: string; reportsSent: readonly string[] };
-function tellGaps(now: ReadonlyArray<KongScreenGap["screen"]> | null, { previous, day, nextDay, reportsSent }: Telling): KongScreenGap[] {
-  const next = (screen: KongScreenGap["screen"]) => ({ screen, day: reportsSent.includes(day) ? nextDay : day, told: false });
-  const old = previous.flatMap(gap => gap.told || (gap.day < day && reportsSent.includes(gap.day)) ? [{ ...gap, told: true }] : now && !now.includes(gap.screen) ? [] : gap.day < day ? [next(gap.screen)] : [gap]);
+type Telling = { previous: readonly KongScreenGap[]; day: string; nextDay: string; /** The day whose report can still go out now. */ due: string | null; reportsSent: ReadonlyArray<{ day: string; text: string }> };
+export const kongScreenGapText = (screens: ReadonlyArray<KongScreenGap["screen"]>) => `KONG anuncia pantallas que la app todavía no tiene: ${screens.map(screen => KONG_SCREEN_LABELS[screen]).join(", ")}. No es un fallo nuevo; te lo digo una vez.`;
+function tellGaps(now: ReadonlyArray<KongScreenGap["screen"]> | null, { previous, day, nextDay, due, reportsSent }: Telling): KongScreenGap[] {
+  const next = (screen: KongScreenGap["screen"]) => ({ screen, day: reportsSent.some(report => report.day === day) ? nextDay : day, told: false });
+  // Told = that report went out and really said it. A report that did not go out keeps the gap until it no longer can.
+  const said = (gap: KongScreenGap) => reportsSent.some(report => report.day === gap.day && (/pantallas que la app todavía no tiene: ([^.]*)\./.exec(report.text)?.[1] ?? "").split(", ").includes(KONG_SCREEN_LABELS[gap.screen]));
+  const old = previous.flatMap(gap => gap.told || said(gap) ? [{ ...gap, told: true }] : gap.day < day && gap.day === due && !reportsSent.some(report => report.day === gap.day) ? [gap]
+    : now && !now.includes(gap.screen) ? [] : gap.day < day ? [next(gap.screen)] : [gap]);
   return [...old, ...(now ?? []).filter(screen => !old.some(gap => gap.screen === screen)).map(next)];
 }
 /** The two latest runs that could measure the screen decide. One bad run is not enough, and an old one is "no medido". */

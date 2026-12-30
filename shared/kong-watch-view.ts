@@ -3,7 +3,7 @@
 import { openKongWatchAlerts, type KongWatchAlert, type KongWatchState } from "./kong-watch-alerts";
 import { KONG_NUMBERS, type KongNumber } from "./kong-watch-numbers";
 import { KONG_SCREENS_DEVICES, KONG_SCREENS_STALE_MS, KONG_SCREEN_IDS } from "./kong-screens";
-import { KONG_DEVICE_LABELS, KONG_SCREEN_LABELS, kongScreenCodeText } from "./kong-watch-screens";
+import { KONG_DEVICE_LABELS, KONG_SCREEN_LABELS, kongScreenCodeText, kongScreenGapText } from "./kong-watch-screens";
 import { kongTechDay, KONG_TECH_TIME_ZONE, type KongTechNotice } from "./kong-tech-team";
 
 const SCREENS = KONG_SCREEN_IDS.flatMap(screen => KONG_SCREENS_DEVICES.map(device => `${screen}:${device}`));
@@ -52,14 +52,14 @@ export function kongWatchReport(state: KongWatchState, now: number): { lines: st
   const results = security?.day === today ? security.results : [], unclear = results.filter(row => row.verdict === "no medida").length, exposed = results.filter(row => row.verdict === "abierta" || row.verdict === "dudosa").length;
   const show = (name: KongNumber) => { const row = numbers!.values[name]; return row?.last7Days == null ? null : `${KONG_NUMBERS[name]} ${row.last7Days} (antes ${row.previous7Days ?? "sin dato"})`; };
   const totals = numbers ? (Object.keys(KONG_NUMBERS) as KongNumber[]).map(show).filter(Boolean) : [], failing = screens?.rows.filter(row => row.state === "failed").length ?? 0, looked = screens?.rows.filter(row => row.state !== "not_measured").length ?? 0;
-  const gaps = state.gaps.filter(gap => gap.day === today && screens).map(gap => KONG_SCREEN_LABELS[gap.screen]), files = security?.privateList ? "" : " Direcciones privadas: no medido.";
+  const gaps = state.gaps.filter(gap => gap.day === today).map(gap => gap.screen), files = security?.privateList ? "" : " Direcciones privadas: no medido.";
   return { news: open.length > 0 || gaps.length > 0, lines: [
     ...(open.length ? ["Avisos de hoy:", ...open.slice(0, 8).map(row => `- ${row.text}${seenNow(state, row) ? "" : ` (visto por última vez a las ${hour(row.seenAt)}; ${afterwards(row)})`}`)] : []),
     !health?.measured ? "Errores internos: no medido." : !health.judged ? "Errores internos: KONG arrancó hace poco; esa hora no se juzga." : `Errores internos en la última hora: ${health.errors} de ${health.requests} peticiones.`,
     totals.length ? `Últimos 7 días: ${totals.join("; ")}.` : "Números de la semana: no medido.",
     !results.length ? "Seguridad: no medido." : (exposed ? `Seguridad: ${plural(exposed, "puerta", "puertas")} de ${results.length} sin cerrar bien.` : unclear ? `Seguridad: ${results.length - unclear} de ${results.length} puertas cerradas; ${unclear} no se pudieron comprobar.` : `Seguridad: las ${results.length} puertas revisadas están cerradas.`) + files,
     !looked ? "Pantallas en el teléfono: no medido." : `Pantallas en el teléfono: ${failing ? `${failing} de ${looked} fallan` : `${looked} vistas, ninguna falla`}.`,
-    ...(gaps.length ? [`KONG anuncia pantallas que la app todavía no tiene: ${gaps.join(", ")}. No es un fallo nuevo; te lo digo una vez.`] : []),
+    ...(gaps.length ? [kongScreenGapText(gaps)] : []),
     releaseLine(release),
   ].filter((line): line is string => line !== null) };
 }

@@ -5,8 +5,8 @@ import { kongTechHealthSchema, readKongHealth, type KongTechHealth } from "../sh
 import { kongDailyNumbersSchema, readKongNumbers, type KongNumber } from "../shared/kong-watch-numbers";
 import { readKongDoors } from "../shared/kong-watch-security";
 import { configuredKongDoors, probeKongDoors } from "../server/kong-watch-security";
-import { isSecurityChange, kongReleaseSchema, proveKongChange, readKongRelease, type KongPending, type KongProof, type KongPull, type KongTree } from "../shared/kong-watch-release";
-import { readKongScreens } from "../shared/kong-watch-screens";
+import { isSecurityChange, isUndo, kongReleaseSchema, proveKongChange, readKongRelease, type KongPending, type KongProof, type KongPull, type KongTree } from "../shared/kong-watch-release";
+import { kongScreenGapText, readKongScreens } from "../shared/kong-watch-screens";
 import { kongScreensNamespace } from "../shared/kong-screens";
 import { createKongWatchGithub, type KongWatchGithub } from "../server/kong-watch-github";
 import { kongWatchNotices, kongWatchReport, kongWatchView } from "../shared/kong-watch-view";
@@ -192,9 +192,9 @@ test("3. everything once a day and after a publish; in between only what is not 
 const BOOT = iso(T0 - 60 * MIN), before = iso(T0 - 120 * MIN), after = iso(T0 - 5 * MIN), commit = (index: number) => index.toString(16).padStart(40, "0");
 type Case = [number, Partial<KongPull & { proof: KongProof; reverted: boolean }>];
 const pendingOf = (rows: Case[], over: Partial<KongPending> = {}): KongPending => ({ related: true, complete: true, headSha: SHA2, direct: 0, changes: rows.map(([pr, row]) => ({ pr, sha: commit(pr), parent: commit(pr + 1000), reverted: !!row.reverted })), ...over });
-const older = readKongRelease({ runningSha: "c".repeat(40), startedAt: iso(T0 - 600 * MIN), watching: true, release: null, pending: pendingOf([]), reason: null, branch: "live", pulls: new Map(), proofs: new Map(), previous: null, now: T0 - 300 * MIN }).state;
+const older = readKongRelease({ runningSha: "c".repeat(40), startedAt: iso(T0 - 600 * MIN), watching: true, release: null, pending: pendingOf([]), reason: null, branch: "live", pulls: new Map(), proofs: new Map(), tried: new Set(), previous: null, now: T0 - 300 * MIN }).state;
 const compare = (rows: Case[], over: Partial<Parameters<typeof readKongRelease>[0]> = {}) => readKongRelease({ runningSha: SHA, startedAt: BOOT, watching: true, release: null, pending: pendingOf(rows), reason: null, branch: "live",
-  pulls: new Map(rows.map(([pr, row]) => [pr, { base: row.base ?? "live", mergedAt: row.mergedAt === undefined ? before : row.mergedAt, security: row.security ?? false }])), proofs: new Map(rows.map(([pr, row]) => [pr, row.proof ?? "falta"])), previous: older, now: T0, ...over });
+  pulls: new Map(rows.map(([pr, row]) => [pr, { base: row.base ?? "live", mergedAt: row.mergedAt === undefined ? before : row.mergedAt, security: row.security ?? false }])), proofs: new Map(rows.map(([pr, row]) => [pr, row.proof ?? "falta"])), tried: new Set(), previous: older, now: T0, ...over });
 const verdicts = (out: ReturnType<typeof compare>) => out.signals.map(row => row.verdict);
 
 test("4. a security fix merged before the publish and left out is critical; merged around it or later it is only waiting", () => {
@@ -223,6 +223,8 @@ test("4. a step of the branch whose number is of another branch, or was closed w
 
 test("4. undoing a security change is not a security fix, in either language", () => {
   for (const title of ["Deshacer Seguridad: x", "Revert \"Seguridad: x\"", "Reversión de Seguridad: x", "Anula seguridad de x", "PR: undo security x", "Rollback security"]) assert.equal(isSecurityChange(title), false, title);
+  for (const title of ["Backout: Seguridad x", "Back-out security x", "Backs out security x", "Backing out \"Fix y (security)\"", "Deshace Seguridad: x", "Deshago Seguridad: x", "Se deshizo Seguridad: x", "Rolled back security x"]) { assert.equal(isSecurityChange(title), false, title); assert.equal(isUndo(title), true, title); }
+  for (const title of ["Anular sesiones robadas (seguridad)", "Reverse proxy: security headers"]) assert.equal(isSecurityChange(title), true, title);
   assert.equal(isSecurityChange("Deshacer x", ["seguridad"]), false); assert.equal(isSecurityChange("Seguridad: revertir sesiones viejas"), true); assert.equal(isSecurityChange("x", ["security"]), true);
 });
 
@@ -285,9 +287,19 @@ test("4. end to end: a release that left merged changes out", async () => {
   const reads = fake.read.length, trees = fake.trees.length; f.advance(30 * MIN); await f.run(); assert.deepEqual([fake.read.length, fake.trees.length], [reads, trees], "what was proved is remembered");
 });
 
+test("4. five newer changes that can never be proved do not hide an older security fix, nor do unprovable security ones", async () => {
+  for (const [total, secureNoise] of [[6, false], [12, true], [30, false]] as const) {
+    const real = 101, rows = Array.from({ length: total }, (_, index) => [100 + total - index, { security: secureNoise || 100 + total - index === real }] as [number, object]), fake = watchGithub(rows), files = fake.github.files; let sha = "c".repeat(40);
+    fake.github.files = async commits => { if (commits.merged !== commit(real)) { fake.trees.push(commits.merged); throw Error("too large"); } return files(commits); };
+    const f = round({ sha: () => sha, env: { ...messages, KONG_RELEASE_BRANCH: "live" }, deps: { watchGithub: fake.github } }); await f.run(); sha = SHA; for (let index = 0; index < 4; index++) { f.advance(30 * MIN); await f.run(); }
+    assert.ok(f.sent.some(text => text.includes(`#${real}.`)), `${total}`); assert.ok(fake.trees.length <= 25, "five proofs in each of the five rounds");
+    assert.equal(new Set(fake.trees).size, Math.min(total, 20), "every one gets its turn");
+  }
+});
+
 test("4. the newest pending changes are the ones read", async () => {
   const fake = watchGithub(Array.from({ length: 30 }, (_, index) => [130 - index, {}] as [number, object])), f = round({ env: { KONG_RELEASE_BRANCH: "live" }, deps: { watchGithub: fake.github } }); await f.run();
-  assert.deepEqual([Math.max(...fake.read), Math.min(...fake.read), fake.read.length], [130, 111, 20]); assert.equal(f.state().release!.more, 10); assert.deepEqual(fake.trees, [130, 129, 128, 127, 126].map(commit));
+  assert.deepEqual([Math.max(...fake.read), Math.min(...fake.read), fake.read.length], [130, 111, 20]); assert.equal(f.state().release!.missing.length, 30); assert.equal(f.state().release!.reason, "hay cambios que no pude comprobar"); assert.deepEqual(fake.trees, [130, 129, 128, 127, 126].map(commit));
 });
 
 // ---- 5. Messages, report and base ----
@@ -354,7 +366,7 @@ test("5. with the second watch, an outdated base says what it lacks and what to 
 
 // ---- Phone screens ----
 const screen = (codes: string[], name = "home") => ({ screen: name, device: "iphone", state: codes.some(code => ["SITE_DOWN", "ADDRESS_NOT_BUILT"].includes(code)) ? "not_measured" : codes.length ? "failed" : "ok", codes, contentMs: 900, overflowPx: 0, pageErrors: 0, failedRequests: 0, blockedSends: 0, attempts: 1 });
-const TELL = { previous: [], day: "2026-12-30", nextDay: "2026-12-31", reportsSent: [] };
+const TELL = { previous: [], day: "2026-12-30", nextDay: "2026-12-31", due: null, reportsSent: [] };
 const runs = (...rows: string[][]) => JSON.stringify({ version: 1, runs: rows.map((codes, index) => ({ at: iso(T0 - (rows.length - 1 - index) * 180 * MIN), ms: 1000, results: [screen(codes)] })) });
 
 test("phone screens: blank in two runs is critical, one run waits, another failure is minor, old or absent is 'no medido'", () => {
@@ -374,9 +386,23 @@ test("phone screens: a run with an address that is not built yet does not hide a
 });
 
 test("phone screens: a gap found after the day's report waits for the next one, and one that was fixed first is not told", () => {
-  const gap = (reportsSent: string[], day = "2026-12-30", previous: Parameters<typeof readKongScreens>[2]["previous"] = [], codes = ["ADDRESS_NOT_BUILT"]) => readKongScreens(JSON.stringify({ version: 1, runs: [{ at: iso(T0), ms: 1, results: [screen(codes, "venues")] }] }), T0, { previous, day, nextDay: "2026-12-31", reportsSent }).gaps;
+  const gap = (reportsSent: string[], day = "2026-12-30", previous: Parameters<typeof readKongScreens>[2]["previous"] = [], codes = ["ADDRESS_NOT_BUILT"]) => readKongScreens(JSON.stringify({ version: 1, runs: [{ at: iso(T0), ms: 1, results: [screen(codes, "venues")] }] }), T0, { previous, day, nextDay: "2026-12-31", due: null, reportsSent: reportsSent.map(sent => ({ day: sent, text: kongScreenGapText(["venues"]) })) }).gaps;
   assert.deepEqual(gap(["2026-12-30"]), [{ screen: "venues", day: "2026-12-31", told: false }]); const waiting = [{ screen: "venues" as const, day: "2026-12-29", told: false }];
   assert.deepEqual(gap([], "2026-12-30", waiting), [{ screen: "venues", day: "2026-12-30", told: false }], "that report never went out"); assert.equal(gap(["2026-12-29"], "2026-12-30", waiting)[0].told, true); assert.deepEqual(gap([], "2026-12-30", waiting, []), []);
+});
+
+test("phone screens: a gap is told exactly once when the channel comes back after midnight, and also when the runs are already old", async () => {
+  for (const stale of [false, true]) {
+    let channel = stale; const sent: string[] = [], f = round({ env: messages, deps: { deliver: async text => { if (!channel) return false; sent.push(text); return true; } } }), key = kongScreensNamespace("o");
+    const look = () => f.store.rows.set(key, JSON.stringify({ version: 1, runs: [{ at: iso(f.now()), ms: 1000, results: [screen(["ADDRESS_NOT_BUILT"], "venues")] }] })); look();
+    // 10:00 Miami. The report is due from 21:00; the channel is back at 01:00, or the phone runs stopped at 10:00.
+    for (let index = 0; index < 5 * 48; index++) { if (index === 30) channel = true; if (!stale) look(); await f.run(); f.advance(30 * MIN); }
+    assert.equal(sent.filter(text => /todavía no tiene: locales/.test(text)).length, 1, `stale=${stale}`); assert.equal(f.state().gaps[0].told, true);
+  }
+});
+
+test("phone screens: a report that went out without saying the gap does not count as told", () => {
+  const out = readKongScreens(null, T0, { previous: [{ screen: "venues", day: "2026-12-29", told: false }], day: "2026-12-30", nextDay: "2026-12-31", due: null, reportsSent: [{ day: "2026-12-29", text: "KONG · Informe" }] }).gaps; assert.deepEqual(out, [{ screen: "venues", day: "2026-12-30", told: false }]);
 });
 
 test("phone screens: the round reads the other row, says it once and closes it", async () => {

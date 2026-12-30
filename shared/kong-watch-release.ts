@@ -17,12 +17,13 @@ export type KongProof = "falta" | "dentro" | "sin probar";
 /** File → id of its content, in the commit before the change, the one that merged it, the running one and the tip of the branch. */
 export type KongTree = ReadonlyMap<string, string>;
 export type KongChangeFiles = { parent: KongTree; merged: KongTree; running: KongTree; head: KongTree };
-const UNDO = String.raw`(?:revert\w*|revers\w*|deshac\w*|deshecho|anul\w*|undo\w*|roll ?back|back ?out)`;
-export const isUndo = (text: string) => new RegExp(`(?:^|[^\\p{L}])${UNDO}`, "iu").test(text);
-/** Undoing a security change is not a security fix. */
+const UNDO = String.raw`(?:revert\p{L}*|des(?:hac|hag|hiz|hic|hec)\p{L}*|undo\p{L}*|undid|roll(?:s|ed|ing)?[ -]?back|back(?:s|ed|ing)?[ -]?out)`, CANCEL = String.raw`(?:${UNDO}|anul\p{L}*|revers\p{L}*)`;
+export const isUndo = (text: string) => new RegExp(`(?:^|[^\\p{L}])${CANCEL}`, "iu").test(text);
+/** Undoing a security change is not a security fix. "Anular sesiones robadas (seguridad)" is one: only the word right after counts there. */
 export const isSecurityChange = (title: string, labels: readonly string[] = []) => {
   const names = (text: string) => /(^|[^\p{L}])(seguridad|security)($|[^\p{L}])/iu.test(text);
-  return !new RegExp(`(?:^|[^\\p{L}])${UNDO}.*(?:seguridad|security)`, "iu").test(title) && !new RegExp(`^\\W*${UNDO}`, "iu").test(title) && [title, ...labels].some(names);
+  const undoes = new RegExp(`^\\W*(?:se\\s+)?${UNDO}(?:$|[^\\p{L}])|(?:^|[^\\p{L}])${CANCEL}[^\\p{L}]+(?:(?:de|del|la|el|lo|the|of|pr|cambio|change|merge)[^\\p{L}]+)*(?:seguridad|security)`, "iu").test(title);
+  return !undoes && [title, ...labels].some(names);
 };
 
 /** Compares files, not history: before the change, after it, what runs, and the tip of the branch. */
@@ -34,8 +35,8 @@ export function proveKongChange({ parent, merged, running, head }: KongChangeFil
   return none && untouched && !reverted ? "falta" : "sin probar";
 }
 
-const missingRow = z.object({ pr: number, mergedAt: z.string().nullable(), security: z.boolean().nullable(), before: z.boolean().nullable(), proof: z.enum(["falta", "sin probar"]) }).strict();
-export const KONG_RELEASE_DETAILS = 20;
+const missingRow = z.object({ pr: number, mergedAt: z.string().nullable(), security: z.boolean().nullable(), before: z.boolean().nullable(), proof: z.enum(["falta", "sin probar"]), tries: z.number().default(0) }).strict();
+export const KONG_RELEASE_DETAILS = 60;
 export const kongReleaseStateSchema = z.object({ checkedAt: z.string(), sha: z.string(), publishedAt: z.string().nullable(), measured: z.boolean(), reason: z.string().max(200).nullable(),
   missing: z.array(missingRow).max(KONG_RELEASE_DETAILS), inside: z.array(number).max(200), more: z.number(), direct: z.number() }).strict();
 export type KongReleaseState = z.infer<typeof kongReleaseStateSchema>;
@@ -44,13 +45,14 @@ export type KongReleaseState = z.infer<typeof kongReleaseStateSchema>;
 export const KONG_PUBLISH_MARGIN_MS = 15 * 60_000;
 const list = (rows: Array<{ pr: number }>) => rows.slice(0, 8).map(row => `#${row.pr}`).join(", ") + (rows.length > 8 ? ` y ${rows.length - 8} más` : "");
 export function readKongRelease(input: { runningSha: string | null; startedAt: string | null; watching: boolean; release: KongRelease | null; pending: KongPending | null; reason: string | null; branch: string | null;
-  pulls: ReadonlyMap<number, KongPull>; proofs: ReadonlyMap<number, KongProof>; previous: KongReleaseState | null; now: number }): { state: KongReleaseState | null; signals: KongWatchSignal[] } {
+  pulls: ReadonlyMap<number, KongPull>; proofs: ReadonlyMap<number, KongProof>; tried: ReadonlySet<number>; previous: KongReleaseState | null; now: number }): { state: KongReleaseState | null; signals: KongWatchSignal[] } {
   const { runningSha, previous, pending } = input; if (!runningSha) return { state: previous, signals: [] };
   const own = input.release?.sha === runningSha ? input.release : null, same = previous?.sha === runningSha;
   // The publish time is known only when this watch saw the version change. Otherwise the start may be a later restart.
   const publishedAt = same ? previous!.publishedAt : previous && input.watching ? (own ? new Date(own.startedAt).toISOString() : input.startedAt) : null;
   const base = { checkedAt: new Date(input.now).toISOString(), sha: runningSha, publishedAt }, blank = { missing: [], inside: same ? previous!.inside : [], more: 0, direct: 0 };
   if (!pending || !pending.related) return { state: { ...base, ...blank, measured: false, reason: pending ? "la versión en marcha tiene cambios que no están en la rama configurada" : input.reason }, signals: [] };
+  const tries = new Map(same ? previous!.missing.map(row => [row.pr, row.tries]) : []);
   const inside = new Set(same ? previous!.inside : []), seen = new Set<number>(), rows: z.infer<typeof missingRow>[] = []; let more = 0;
   for (const change of pending.changes) {
     if (seen.has(change.pr)) continue; seen.add(change.pr);
@@ -63,7 +65,7 @@ export function readKongRelease(input: { runningSha: string | null; startedAt: s
     if (rows.length >= KONG_RELEASE_DETAILS) { more++; continue; }
     // KONG saying it carries the change, against files that say it does not, is a doubt and not an alarm.
     const proof = known === "falta" && !foreign && !change.reverted && !own?.mergedPullRequests.includes(change.pr) ? "falta" as const : "sin probar" as const;
-    rows.push({ pr: change.pr, mergedAt: foreign ? null : pull?.mergedAt ?? null, security: pull && !foreign ? pull.security : null, proof, before: !foreign && pull?.mergedAt && publishedAt ? Date.parse(pull.mergedAt) < Date.parse(publishedAt) - KONG_PUBLISH_MARGIN_MS : null });
+    rows.push({ pr: change.pr, tries: (tries.get(change.pr) ?? 0) + (input.tried.has(change.pr) ? 1 : 0), mergedAt: foreign ? null : pull?.mergedAt ?? null, security: pull && !foreign ? pull.security : null, proof, before: !foreign && pull?.mergedAt && publishedAt ? Date.parse(pull.mergedAt) < Date.parse(publishedAt) - KONG_PUBLISH_MARGIN_MS : null });
   }
   const proven = rows.filter(row => row.proof === "falta"), left = proven.filter(row => row.before === true), secure = left.filter(row => row.security), waiting = proven.filter(row => row.security && row.before !== true);
   const normal = left.filter(row => row.security === false), sure = pending.complete && !more && rows.every(row => row.security !== null && row.proof === "falta");
