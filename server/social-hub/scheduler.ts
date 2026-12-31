@@ -132,6 +132,7 @@ export class SocialHub {
   approve(id: string, by = "robert"): SocialPost {
     return this.mutate(id, (p) => {
       if (p.status !== "pending_approval") throw new Error(`No se puede aprobar un post en estado ${p.status}`);
+      if (this.expired(p)) throw new Error("El post venció (expiresAt) y no se publica tarde.");
       p.status = "scheduled";
       p.approvedBy = by;
     });
@@ -216,16 +217,37 @@ export class SocialHub {
     return best ?? start;
   }
 
+  private expired(p: SocialPost): boolean {
+    return p.expiresAt !== undefined && !(this.now().getTime() <= Date.parse(p.expiresAt));
+  }
+
+  /** Cancels waiting posts whose limit passed, so a pause or an outage never ends in a burst of old posts. */
+  expireStale(): number {
+    const state = this.opts.store.load();
+    const stale = state.posts.filter((p) => (p.status === "scheduled" || p.status === "pending_approval") && this.expired(p));
+    for (const p of stale) {
+      p.status = "cancelled";
+      for (const r of p.results) if (r.status !== "published") r.error = "expired";
+    }
+    if (stale.length) this.opts.store.save(state);
+    return stale.length;
+  }
+
   /** Publishes everything that is due. Safe to call from a cron every minute. */
   async runDue(): Promise<SocialPost[]> {
     if (this.running) return [];
     this.running = true;
     try {
+      this.expireStale();
       const nowIso = this.now().toISOString();
       const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso);
       const done: SocialPost[] = [];
       // A held legacy post must not stop unrelated clips or consume attempts.
-      for (const p of due) if (!mediaProblem(p.mediaUrls)) done.push(await this.publishNow(p.id));
+      for (const p of due) if (!mediaProblem(p.mediaUrls)) {
+        // Earlier uploads in this batch can take minutes: check the limit again right before each one.
+        if (this.expired(p)) this.expireStale();
+        else done.push(await this.publishNow(p.id));
+      }
       return done;
     } finally {
       this.running = false;
@@ -236,6 +258,7 @@ export class SocialHub {
     if (!this.opts.publishingEnabled) throw new Error("Publicación externa apagada (SOCIAL_HUB_PUBLISHING_ENABLED≠true).");
     const post = this.mutate(id, (p) => {
       if (p.status !== "scheduled" && p.status !== "partially_published") throw new Error(`Post en estado ${p.status}`);
+      if (this.expired(p)) throw new Error("El post venció (expiresAt) y no se publica tarde.");
       const issue = mediaProblem(p.mediaUrls);
       if (issue) throw new SocialHubValidationError([issue]);
       p.status = "publishing";

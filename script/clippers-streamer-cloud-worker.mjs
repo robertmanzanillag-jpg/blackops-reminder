@@ -21,6 +21,7 @@ import { METRICOOL_DISABLED, assertMetricoolEnabled } from '../shared/metricool-
 // read-only). Each run stops taking new clips after CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES (default 20).
 // Read-only previews never write state. Tracked render jobs use only their
 // own receipt namespace and never consume an approval or mutate cloudPublish.
+import { createStreamerHub, HUB_DAILY_CAP, HUB_HORIZON_MS } from './clippers-streamer-hub.mjs';
 import { createPublishingClient } from './social-publishing/provider.mjs';
 import { renderReceipts, renderFingerprint } from './clippers-render-receipts.mjs';
 import { createHash } from 'node:crypto';
@@ -136,7 +137,9 @@ function nextDay(day) { return new Date(Date.parse(`${day}T12:00:00Z`) + 24 * HO
  */
 export function nextSlot({ now, config, destination, index = 0, posts = [], skip = new Set(), skipDays = new Set() }) {
   const key = destinationKey(destination);
-  const mine = posts.filter(p => canonicalDestinationKey(p.destinationKey) === key && !['deferred', 'blocked', 'not_found'].includes(p.status));
+  // Direct publishing: only a post that was never sent frees its place. An uncertain or failed one keeps it.
+  const free = config.directPublish ? ['deferred'] : ['deferred', 'blocked', 'not_found'];
+  const mine = posts.filter(p => canonicalDestinationKey(p.destinationKey) === key && !free.includes(p.status));
   let day = localDay(new Date(now));
   for (let d = 0; d < 2; d++, day = nextDay(day)) {
     const sameDay = mine.filter(p => localDay(new Date(p.scheduledAt)) === day);
@@ -148,6 +151,7 @@ export function nextSlot({ now, config, destination, index = 0, posts = [], skip
       const minute = Math.min(59, m + index * config.staggerMinutes);
       const at = wallClockToIso(day, `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
       if (!at || Date.parse(at) < now + config.leadMinutes * 60_000) continue;
+      if (config.horizonMs && Date.parse(at) > now + config.horizonMs) continue;
       if (hours.has(localHour(at)) || skip.has(at)) continue;
       return at;
     }
@@ -326,6 +330,7 @@ export function laneTarget({ state, ledger, candidate, config, now }) {
     const weight = growthWeight(ledger?.growth, { destinationKey: key, creatorKey: candidate.creatorKey, streamKey: streamKeyOf(candidate) }, now);
     if (weight.killed) { tries.push('lane_creator_killed'); continue; }
     const plan = accountSchedule(ledger, destination, now);
+    if (config.directPublish) plan.cap = Math.min(plan.cap, config.dailyCap);
     const scheduledAt = nextSlot({ now, config: { ...config, slots: plan.slots, dailyCap: plan.cap }, destination, index: 0, posts: ledger?.posts ?? [] });
     if (!scheduledAt) { tries.push('no_free_slots'); continue; }
     const today = (ledger?.posts ?? []).filter(p => canonicalDestinationKey(p.destinationKey) === key && localDay(new Date(p.scheduledAt)) === localDay(new Date(scheduledAt)) && !['deferred', 'blocked', 'not_found'].includes(p.status)).length;
@@ -334,7 +339,8 @@ export function laneTarget({ state, ledger, candidate, config, now }) {
   const best = tries.filter(t => typeof t === 'object').sort((a, b) => a.today - b.today || Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))[0];
   if (!best) return { ok: false, reason: `lane_${tries.includes('lane_creator_killed') ? 'creator_killed' : tries.includes('destination_held') && !tries.includes('no_free_slots') ? 'destination_held' : 'no_free_slots'}:${lane.id}`, lane: lane.id };
   // Auto-publish only from Metricool account analytics of a growth pass < 36 h old; otherwise drafts.
-  const autoPublish = config.laneAutoPublish && autoPublishAllowed(best.plan.account, { evaluatedAt: ledger?.growth?.evaluatedAt ?? null, now, override: overrideApplies(config, best.destination, best.key) });
+  // Direct publishing has no drafts: a destination is used only when the owner listed it and it is connected.
+  const autoPublish = config.directPublish || config.laneAutoPublish && autoPublishAllowed(best.plan.account, { evaluatedAt: ledger?.growth?.evaluatedAt ?? null, now, override: overrideApplies(config, best.destination, best.key) });
   return { ok: true, lane: lane.id, language: lane.language, destination: best.destination, destinationKey: best.key, scheduledAt: best.scheduledAt, segment, streamKey: streamKeyOf(candidate),
     draft: !autoPublish, dailyLimit: best.plan.cap, slots: best.plan.slots, slotsSource: best.plan.source, killedHooks: killedHooks(ledger?.growth, best.key, now), breakout: best.weight.breakout };
 }
@@ -512,9 +518,9 @@ function priorStreamerRender(candidate, action, post, state, config, now) {
 }
 
 // ---------- pending_actions (existing table) ----------
-export function createApprovalLedger(query) {
+export function createApprovalLedger(query, { hub = false } = {}) {
   const base = createPendingActionsQueue(query);
-  if (METRICOOL_DISABLED) return {
+  if (METRICOOL_DISABLED && !hub) return {
     async statuses(owner, ids, evidence) {
       if (!evidence || !ids.length) return base.statuses(owner, ids);
       // Same scoped status read, projecting proof only for already executed
@@ -551,7 +557,7 @@ export function createApprovalLedger(query) {
           WHERE NOT EXISTS (SELECT 1 FROM existing) RETURNING id, status
         ) SELECT id, status FROM inserted UNION ALL SELECT id, status FROM existing LIMIT 1`,
         [owner, STREAMER_APPROVAL_ACTION, candidate.id, `Clip de @${String(candidate.handle).slice(0, 40)}: ${String(candidate.title).slice(0, 80)}`,
-          'Auto-aprobado por política (el streamer no prohíbe clips). Publicación sólo por la ruta Metricool existente.',
+          'Auto-aprobado por política (el streamer no prohíbe clips). Publicación sólo por la ruta configurada.',
           JSON.stringify({ candidateId: candidate.id, platform: candidate.platform, sourceUrl: candidate.sourceUrl, handle: candidate.handle, approvalMode: 'auto_approve_policy' }),
           `CLIPPERS_AUTO_APPROVE_ENABLED policy:${rule}`]);
       const row = r?.rows?.[0];
@@ -614,13 +620,25 @@ export function funnelSummary(report) {
 }
 
 export async function runCloudPublisher({ env = process.env, now = Date.now(), owner, store, approvals, metricool, stager, fetch: fetchImpl = globalThis.fetch,
-  download = downloadSource, render = renderVerticalClip, detectLanguage = detectSpeechLanguage, makeDir = makeWorkDir, outputDir = null, receipts = null, minIntervalMs = 0, clock = () => Date.now(), growthOnly = false }) {
+  download = downloadSource, render = renderVerticalClip, detectLanguage = detectSpeechLanguage, makeDir = makeWorkDir, outputDir = null, receipts = null, minIntervalMs = 0, clock = () => Date.now(), growthOnly = false, hub = null }) {
   // A growth-only pass (read-only analytics) runs even while publishing is off; the kill switch still stops it.
   const config = { ...cloudPublishConfig(env), ...(growthOnly ? { enabled: true } : {}), autoApprove: autoApproveConfig(env) };
-  if (METRICOOL_DISABLED) {
+  // The Social Hub is the only client that can write while Metricool is disabled. It arrives already checked
+  // (hub.ready), limited to its connected destinations. Without it this stays a render-only run.
+  const offline = METRICOOL_DISABLED && !hub;
+  if (offline) {
     metricool = null;
     stager = null;
     config.autoApprove.enabled = false;
+  }
+  if (hub) {
+    metricool = hub;
+    stager = { upload: async (file, name) => hub.upload(await readFile(file), name) };
+    Object.assign(config, { enabled: env.CLIPPERS_STREAMERS_CLOUD_ENABLED !== 'false' && env.CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED === 'true',
+      dryRun: false, missing: [], directPublish: true, horizonMs: HUB_HORIZON_MS,
+      // Total per account and New York day: automatic approvals, owner approvals, retries and uncertain sends together.
+      dailyCap: Math.min(HUB_DAILY_CAP, config.dailyCap, config.autoApprove.dailyCapPerAccount), lanesEnabled: true, destinations: hub.destinations });
+    if (config.enabled && !config.killSwitch && !config.destinations.length) return { report: { at: iso(now), status: 'hub_not_ready', heldReasons: [], errors: [], counts: {}, dryRun: false }, skipped: true };
   }
   const ns = STREAMER_STATE_NAMESPACE(owner);
   const ownerKeys = config.destinations.map(destinationKey); // owner standing-policy grants cover all of Robert's configured accounts
@@ -666,7 +684,11 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   };
 
   // 1) Reconcile uncertain writes (read-only; never resend) and collect 24-48 h analytics.
-  if (metricool && !config.missing.length) {
+  if (hub) {
+    try { await hub.reconcile({ posts: ledger0.posts, update, report }); }
+    catch (e) { return { report: { ...report, status: 'hub_unavailable', heldReasons: [`hub_read:${code(e)}`] }, skipped: true }; }
+  }
+  if (metricool && !hub && !config.missing.length) {
     for (const post of ledger0.posts) {
       if(post.origin==='owner_authorized_external_review')continue; // Manual reconciliation only for these distinct final-file receipts.
       try {
@@ -763,7 +785,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   }
 
   // 1c) Gradual release of queued copies for destinations whose hold cleared (pacing via nextSlot + preflight).
-  if (canWrite) {
+  if (canWrite && !hub) {
     const c0 = cloudPublishOf(parseStreamerState(await store.read(ns)));
     const expired = c0.heldQueue.filter(q => now - Date.parse(q.queuedAt) > config.maxSourceAgeHours * HOUR).map(q => q.id);
     if (expired.length) await update((s, c) => { c.heldQueue = c.heldQueue.filter(q => !expired.includes(q.id)); });
@@ -850,7 +872,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   }
 
   // 2) Remove staged media once no write for that clip is still uncertain; sweep leftovers after 48 h.
-  if (stager && !config.dryRun) {
+  if (stager && !hub && !config.dryRun) {
     try {
       // Rights can expire while Facebook is still held. Recheck every queued source before deciding
       // which temporary public assets to retain, even when the release loop skipped that destination.
@@ -925,7 +947,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     .sort((a, b) => (b.w * (b.c.score + creatorBoostFor(learning, b.c.creatorKey))) - (a.w * (a.c.score + creatorBoostFor(learning, a.c.creatorKey)))).map(x => x.c);
   // Ordinary previews remain read-only. Only workflow runs opt into the
   // separate render history, never the publication state or approval queue.
-  const history = METRICOOL_DISABLED && config.dryRun && outputDir ? receipts : null;
+  const history = offline && config.dryRun && outputDir ? receipts : null;
   const known = history ? await history.known() : new Set();
   const fingerprint = clip => renderFingerprint(clip, config, whisperConfigured(env));
   const renderGate = (snapshot, clip) => publishGate(snapshot, clip, { now: clock(), blocklist: config.autoApprove.blocklist });
@@ -967,7 +989,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   // One Twitch client per run; channel languages fetched in batches only for clips whose language is unknown.
   const needsLanguage = c => config.lanesEnabled && routeCandidate(c, { creator: state.creators?.[c.creatorKey] ?? null, streamOwner: null }).reason === 'language_unknown';
   // Pending or revoked clips must never trigger a lookup or spend a render slot.
-  const mayLookUpLanguage = c => !METRICOOL_DISABLED || (
+  const mayLookUpLanguage = c => !offline || (
     c.approval?.status === 'approved' &&
     ['approved', 'executed'].includes(live.get(c.approval.pendingActionId)) &&
     !renderGate(state, c)
@@ -979,10 +1001,19 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   const canStart = report.status !== 'held_missing_secrets' && (config.dryRun || canWrite);
   for (const queued of canStart ? eligible : []) {
     let candidate = queued;
+    if (hub?.stopped) { report.heldReasons.push(hub.stopped); break; }
     if (processed >= config.clipsPerRun || tried >= config.clipsPerRun + 3) break;
     if (botBlocked && candidate.platform === 'youtube') continue; // one bot check is enough for this run
     if (clock() - runStartedAt > config.runDeadlineMs) { report.heldReasons.push('run_deadline_reached'); break; }
     const setClip = (patch) => update((s, c) => { c.clips[candidate.id] = { ...(c.clips[candidate.id] ?? { attempts: 0 }), ...patch, updatedAt: iso(clock()) }; });
+    if (hub) { // Never spend an approval on a clip that has no place in the next few hours.
+      const snapshot = cloudPublishOf(parseStreamerState(await store.read(ns)));
+      const open = config.destinations.some(d => { const plan = accountSchedule(snapshot, d, now);
+        return nextSlot({ now, config: { ...config, slots: plan.slots, dailyCap: Math.min(plan.cap, config.dailyCap) }, destination: d, posts: snapshot.posts }); });
+      if (!open) { report.heldReasons.push('no_free_slots'); break; }
+      const target = needsLanguage(candidate) ? null : laneTarget({ state, ledger: snapshot, candidate, config, now });
+      if (target && !target.ok) { report.heldReasons.push(target.reason); continue; }
+    }
     // Approval gate (live): only approved/executed rows publish. AUTO_PUBLISH rows are inserted as approved.
     let approval = live.get(candidate.approval?.pendingActionId);
     const unrequested = !candidate.approval?.pendingActionId && AUTO_APPROVABLE.has(candidate.approval?.status ?? 'not_requested');
@@ -1026,7 +1057,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       continue;
     }
     const gatedState = parseStreamerStateStrict(await store.read(ns));
-    if (METRICOOL_DISABLED) {
+    if (offline) {
       const latest = gatedState?.candidates.find(c => c.id === queued.id);
       if (!latest || latest.approval?.status !== 'approved' || fingerprint(latest) !== fingerprint(queued)) {
         report.heldReasons.push('render_approval_or_source_changed');
@@ -1137,7 +1168,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     if (config.lanesEnabled) {
       const freshLedger = cloudPublishOf(parseStreamerState(await store.read(ns)));
       lanePick = laneTarget({ state, ledger: freshLedger, candidate, config, now });
-      if (!lanePick.ok && String(lanePick.reason).startsWith('lane_destination_held:')) {
+      if (!hub && !lanePick.ok && String(lanePick.reason).startsWith('lane_destination_held:')) {
         // Every destination of this lane is on owner-action hold: pick as if unheld, render, queue that one copy.
         const heldPick = laneTarget({ state, ledger: { ...freshLedger, holds: {} }, candidate, config, now });
         if (heldPick.ok && isHeld(freshLedger, heldPick.destination)) { lanePick = heldPick; heldTargets = [{ destination: heldPick.destination, index: 0, lane: heldPick }]; }
@@ -1199,7 +1230,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       const beforeRenderState = parseStreamerStateStrict(await store.read(ns));
       const beforeRenderRights = renderGate(beforeRenderState, candidate);
       if (beforeRenderRights) { report.heldReasons.push(beforeRenderRights); report.counts.deferred++; await setClip({ status: 'deferred', reason: beforeRenderRights }); continue; }
-      if (METRICOOL_DISABLED && !(await mayRender(beforeRenderState, queued))) {
+      if (offline && !(await mayRender(beforeRenderState, queued))) {
         report.heldReasons.push('render_approval_or_source_changed');
         report.counts.deferred++;
         continue;
@@ -1207,7 +1238,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       rendered = await render({ sourceFile: source.file, workDir, duration: Math.min(source.cut.duration, config.clipSeconds, STREAMER_CLIP_MAX_SECONDS),
         hook: lanePick ? laneHook({ variant: hookVariant, title: candidate.title, name: creatorName, language: lanePick.language }) : hookText({ variant: hookVariant, title: candidate.title, handle: candidate.handle }),
         credit: creditText(candidate), peakFirst: !!lanePick, env, language: lanePick?.language ?? 'en' });
-      if (METRICOOL_DISABLED && config.dryRun) {
+      if (offline && config.dryRun) {
         // Recheck even for a manual preview with no receipt history. An owner
         // may withdraw approval, edit the source or revoke rights during rendering.
         const check = parseStreamerStateStrict(await store.read(ns));
@@ -1248,7 +1279,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       await setClip({ ...base, status: 'staged', mediaAsset: asset });
       // A fresh render cannot revive an old queue binding on a different account or with another hash.
       await update((s, c) => { c.heldQueue = c.heldQueue.filter(q => q.candidateId !== candidate.id || q.status !== 'held_rights'); });
-      if (!await verifyPublicMedia(asset.url, fetchImpl)) throw new Error('PUBLIC_MEDIA_UNREACHABLE');
+      if (!await (hub ? hub.mediaReachable(asset.url) : verifyPublicMedia(asset.url, fetchImpl))) throw new Error('PUBLIC_MEDIA_UNREACHABLE');
       let scheduled = 0, pending = 0, gateBlocked = null, dropReason = null;
       for (const p of plan) {
         if (gateBlocked) break;
@@ -1261,6 +1292,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
           item.byteLength=Number.isSafeInteger(rendered.sizeBytes)?rendered.sizeBytes:null;
           item.segment??=sourceSegment(candidate,{start:(source.cut?.start??0)+(rendered.cutStart??0)});
           item.streamKey??=streamKeyOf(candidate);
+          if (hub) item.via = 'social_hub';
           if (autoInfo) item.autoApproval = { rule: autoInfo.rule };
           if (!lanePick) item.draft = true; // lanes off: single account, owner approves every post
           // Fresh gate + durable "pending_write" BEFORE the write (a crash can never authorise a resend).
@@ -1270,6 +1302,8 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
             if (autoInfo && autoApprovedToday(c.posts, item.destinationKey, localDay(new Date(at)), localDay) >= config.autoApprove.dailyCapPerAccount) return 'auto_approve_daily_cap';
             const prior = c.posts.find(x => x.id === item.id);
             if (prior && prior.status !== 'deferred') return 'already_attempted';
+            if (hub && c.posts.filter(x => x.id !== item.id && x.status !== 'deferred' && canonicalDestinationKey(x.destinationKey) === item.destinationKey &&
+              localDay(new Date(x.scheduledAt)) === localDay(new Date(at))).length >= config.dailyCap) return 'daily_cap';
             if (lanePick) { // One video file / source segment -> one account (checked and claimed atomically).
               const others = mediaEntriesOf({ ...c, posts: c.posts.filter(x => x.id !== item.id) }).filter(e => isProtectedMediaClaim(e)||!(e.candidateId === candidate.id && e.destinationKey === item.destinationKey));
               const conflict = mediaConflict(others, { segment: item.segment, mediaSha256: item.mediaSha256, candidateId: candidate.id, destinationKey: item.destinationKey });
@@ -1350,7 +1384,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       }
       // Metricool copied the media once the receipt is verified: remove the public staging asset now.
       let mediaAsset = asset;
-      if (stagedAssetRemovable(cloudPublishOf(parseStreamerState(await store.read(ns))), candidate.id, asset.url, clock())) {
+      if (!hub && stagedAssetRemovable(cloudPublishOf(parseStreamerState(await store.read(ns))), candidate.id, asset.url, clock())) {
         await stager.remove(asset.id).then(() => { mediaAsset = null; report.counts.assetsRemoved++; }).catch(e => report.errors.push(`asset_remove:${code(e)}`));
       }
       const queuedOnly = !scheduled && !pending && !gateBlocked && heldTargets.length > 0;
@@ -1373,7 +1407,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
         attempts: e?.diagnostics?.attempts ?? (e?.detail ? [{ step: 'render', error: code(e), exitCode: e.exitCode ?? null, detail: e.detail }] : []) }].slice(-10);
       // Never delete while a write for this clip may have been accepted (fail closed if the ledger is unreadable).
       const raw = asset ? await store.read(ns).catch(() => undefined) : undefined;
-      if (asset && raw !== undefined && stagedAssetRemovable(cloudPublishOf(parseStreamerState(raw)), candidate.id, asset.url, clock())) {
+      if (!hub && asset && raw !== undefined && stagedAssetRemovable(cloudPublishOf(parseStreamerState(raw)), candidate.id, asset.url, clock())) {
         await stager.remove(asset.id).then(() => { asset = null; }).catch(() => undefined);
       }
       await setClip({ status: 'failed', attempts: (ledger.clips[candidate.id]?.attempts ?? 0) + 1, reason: code(e), mediaAsset: asset ?? null });
@@ -1404,7 +1438,9 @@ async function main() {
   const config = cloudPublishConfig(process.env);
   const growthOnly = args.includes('--growth-only');
   if (METRICOOL_DISABLED && growthOnly) { console.log('::notice::METRICOOL_DISABLED'); return; }
-  if (!config.enabled && !growthOnly) { console.log('::notice::Streamer cloud publisher is off (set CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED=true).'); return; }
+  const hubMode = args.includes('--hub');
+  if (hubMode && process.env.CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED !== 'true') { console.log('::notice::Social Hub publishing is off (CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED).'); return; }
+  if (!config.enabled && !growthOnly && !hubMode) { console.log('::notice::Streamer cloud publisher is off (set CLIPPERS_STREAMER_CLOUD_PUBLISH_ENABLED=true).'); return; }
   if (config.killSwitch) { console.log('::notice::Streamer cloud publisher kill switch is on (CLIPPERS_STREAMER_CLOUD_KILL_SWITCH=true).'); return; }
   if (!process.env.DATABASE_URL?.trim() || !process.env.DEFAULT_USER_ID?.trim()) { console.log('::notice::Streamer cloud publisher skipped: OFFICE_DATABASE_URL / OFFICE_OWNER_ID not available.'); return; }
   const { getCouncilStore, createCouncilPool } = await import('../server/agent-council-store.ts');
@@ -1423,6 +1459,17 @@ async function main() {
     console.log(JSON.stringify({confirmed}));
     return;
   }
+  let hub = null;
+  if (hubMode) {
+    const blockers = [];
+    try {
+      hub = createStreamerHub({ url: process.env.SOCIAL_HUB_URL, token: process.env.SOCIAL_HUB_AGENT_TOKEN });
+      blockers.push(...await hub.ready(config.destinations, { tiktokAudited: process.env.CLIPPERS_TIKTOK_AUDIT_APPROVED === 'true' }));
+    } catch (e) { hub = null; blockers.push(code(e)); }
+    // Keys and codes only: this log is public.
+    console.log(JSON.stringify({ hubReady: hub?.destinations.map(destinationKey) ?? [], blockers }));
+    if (!hub?.destinations.length) { console.log('::notice::Streamer clips were not published: no clipper account is ready. No approval was used.'); return; }
+  }
   const pool = await createCouncilPool('streamers-cloud');
   const query = async (sql, values) => { const client = await pool.connect(); try { return await client.query(sql, values); } finally { client.release(); } };
   let metricool = null, stager = null;
@@ -1430,13 +1477,13 @@ async function main() {
     try { metricool = createPublishingClient({ token: process.env.METRICOOL_USER_TOKEN.trim(), userId: process.env.METRICOOL_USER_ID.trim() }, { site: 'clippers-streamer-cloud-worker' }); }
     catch (e) { console.log(`::warning::Metricool adapter unavailable: ${code(e)}`); }
   } else if (!METRICOOL_DISABLED) console.log(`::notice::Missing secrets for publishing: ${config.missing.join(', ')}.`);
-  if (!config.dryRun && !growthOnly) {
+  if (!hub && !config.dryRun && !growthOnly) {
     try { stager = createGithubReleaseStager({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY }); }
     catch (e) { console.log(`::warning::Media staging unavailable: ${code(e)}`); }
   }
   const minIntervalMs = args.includes('--respect-interval') ? int(process.env.CLIPPERS_STREAMER_CLOUD_MIN_INTERVAL_MINUTES, 180, 30, 1440) * 60_000 : 0;
   const outIndex = args.indexOf('--dry-run-output');
-  const { report, skipped } = await runCloudPublisher({ env: process.env, owner, store, receipts, approvals: createApprovalLedger(query), metricool, stager,
+  const { report, skipped } = await runCloudPublisher({ env: process.env, owner, store, receipts, hub, approvals: createApprovalLedger(query, { hub: !!hub }), metricool, stager,
     outputDir: outIndex >= 0 ? path.resolve(args[outIndex + 1] ?? 'clippers-dry-run') : null, minIntervalMs, growthOnly });
   // Office evidence (Mac OFF): project the cloud ledger into clip_metrics + clip_report office source documents.
   if (!config.dryRun && process.env.CLIPPERS_OFFICE_SOURCES_SYNC !== 'false') {
