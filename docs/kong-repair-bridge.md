@@ -203,3 +203,21 @@ Phone screens are read from the row of `script/kong-screens.ts` (`["kong-screens
 runs that could look = critical. A screen KONG advertises and does not have yet is told in one daily report, once. Older than 7 hours or absent = "no medido".
 
 Critical alerts send a message; the rest go in the panel and the daily report.
+
+## Automatic reviewer (`KONG_AUTO_REVIEW_ENABLED`, off by default)
+
+Another AI may take the place of the person who reviews the factory's own KONG repairs. The owner still publishes;
+nothing merges, publishes or gets a standing approval from it. People in `KONG_REPAIR_REVIEW_ACTORS` keep working, and
+a "changes requested" review always stops it, also after a later plain comment.
+
+- `script/kong-auto-review.ts` runs in a job of its own, with a Claude model (the maker is OpenAI's) and without the
+  maker's key. Fixed rules decide first, free of charge (`refuseWithoutModel` and `script/kong-repair-rules.mjs`).
+- What a machine may repair and which checks it needs is a private list in KONG, read at KONG's live base commit, never
+  at the repair's. Missing, empty or unreadable = nothing is approved.
+- Then the model may only say no to what the rules accept. Unsure, malformed, cut, late or lost = not approved, never
+  asked again. It never reads the title, description, commit or comments of the pull request.
+- Money: the factory's Claude ledger and the monthly authority. 0.25 USD at most per question, one per run, three a day.
+- The approval is signed for one exact version and expires. Its message to the owner says that a machine reviewed it and
+  that nobody tried it by hand.
+
+The setup steps are in KONG's own documentation, not here.

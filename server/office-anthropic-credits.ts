@@ -34,7 +34,8 @@ export async function defaultOfficeClaudeApiAuthority(): Promise<OfficeClaudeApi
     unknown: async key => { await store.unknownApi(getSystemUserId(), key); } };
 }
 
-export function createCreditLimitedOfficeClaudeRun(options: { ledger: Ledger; pricing: Pricing; apiKey: string; now: () => Date; fetch?: typeof fetch; maxOutputTokens?: number; authority?: OfficeClaudeApiAuthority }) {
+export function createCreditLimitedOfficeClaudeRun(options: { ledger: Ledger; pricing: Pricing; apiKey: string; now: () => Date; fetch?: typeof fetch; maxOutputTokens?: number; authority?: OfficeClaudeApiAuthority;
+  /** Fixed instructions, apart from the message. */ system?: string; /** Refused before reserving when the worst case costs more. */ maximumCostMicroUsd?: number }) {
   const { ledger, pricing, now, authority } = options, transport = options.fetch ?? fetch;
   if (!/^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(options.apiKey)) throw Error("OFFICE_ANTHROPIC_CREDENTIAL_REQUIRED");
   if (![pricing.inputNanoUsdPerToken, pricing.outputNanoUsdPerToken].every(n => Number.isSafeInteger(n) && n > 0) || !Number.isFinite(Date.parse(pricing.validUntil))) throw Error("OFFICE_CREDIT_PRICING_INVALID");
@@ -44,12 +45,13 @@ export function createCreditLimitedOfficeClaudeRun(options: { ledger: Ledger; pr
     if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(executionId)) throw Error("OFFICE_CREDIT_ASSIGNMENT_REQUIRED");
     if (!prompt.trim() || Buffer.byteLength(prompt) > 65536) throw Error("OFFICE_ANTHROPIC_INPUT_INVALID");
     if (now().getTime() >= Date.parse(pricing.validUntil)) throw Error("OFFICE_CREDIT_PRICING_EXPIRED");
-    const body = JSON.stringify({ model: pricing.model, max_tokens: maxOutputTokens, messages: [{ role: "user", content: prompt }] });
+    const body = JSON.stringify({ model: pricing.model, max_tokens: maxOutputTokens, ...(options.system ? { system: options.system } : {}), messages: [{ role: "user", content: prompt }] });
     // Worst case without a paid count call: every prompt byte is a token (+ framing).
     const maxInput = Buffer.byteLength(body) + 1024;
     const rate = (inputTokens: number) => pricing.above && pricing.tierAboveInputTokens !== undefined && !(inputTokens <= pricing.tierAboveInputTokens) ? pricing.above : pricing;
     const reserveRate = rate(maxInput);
     const maximumMicroUsd = Math.max(1, Math.ceil((maxInput * reserveRate.inputNanoUsdPerToken + maxOutputTokens * reserveRate.outputNanoUsdPerToken) / 1000));
+    if (options.maximumCostMicroUsd !== undefined && !(maximumMicroUsd <= options.maximumCostMicroUsd)) throw Error("OFFICE_ANTHROPIC_COST_LIMIT");
     const key = `office-claude:${createHash("sha256").update(executionId).digest("hex")}`;
     const requestSha256 = createHash("sha256").update(JSON.stringify([pricing, body])).digest("hex");
     const apiKey = ANTHROPIC_API_KEY_PREFIX + createHash("sha256").update(JSON.stringify(["office-anthropic", key])).digest("hex");
