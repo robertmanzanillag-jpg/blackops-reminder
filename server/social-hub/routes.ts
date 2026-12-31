@@ -159,6 +159,7 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     await socialHubReady();
     let tokens: ReturnType<typeof loadTokens> = [];
     try { tokens = loadTokens(); } catch { tokens = []; }
+    res.set("X-Social-Hub-Features", "post-expiry");
     res.json(tokens.map((t) => ({ network: t.network, accountId: t.accountId, label: t.label })));
   });
   app.post("/social-hub-agent/media", express.raw({ type: () => true, limit: MEDIA_MAX_BYTES }), async (req, res) => {

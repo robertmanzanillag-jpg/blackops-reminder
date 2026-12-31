@@ -67,6 +67,8 @@ export interface SocialPostInput {
   targets: SocialPostTarget[];
   /** ISO datetime. Omit or "best" to let the hub pick the best time. */
   publishAt?: string | "best";
+  /** ISO datetime. Past it the post is cancelled instead of published late. Omit for no limit. */
+  expiresAt?: string;
   /** Who created it: "robert", "factory:<role>", "office:<agent>". */
   createdBy: string;
 }
@@ -123,6 +125,10 @@ export function validateSocialPost(input: SocialPostInput): string[] {
     if (input.mediaKind !== "none" && !cap[input.mediaKind]) problems.push(`${t.network}: no acepta ${input.mediaKind}.`);
     if (t.network === "reddit" && !t.options?.subreddit) problems.push("reddit: falta el subreddit.");
     if (t.network === "youtube" && !t.options?.title) problems.push("youtube: falta el título.");
+  }
+  if (input.expiresAt !== undefined) {
+    const end = Date.parse(input.expiresAt), start = Date.parse(input.publishAt ?? "");
+    if (!Number.isFinite(end) || !(end > start)) problems.push("expiresAt debe ser una fecha posterior a publishAt.");
   }
   if (input.mediaKind !== "none" && !input.mediaUrls.length) problems.push("Falta la URL del archivo.");
   return problems;

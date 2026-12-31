@@ -21,7 +21,7 @@ import { METRICOOL_DISABLED, assertMetricoolEnabled } from '../shared/metricool-
 // read-only). Each run stops taking new clips after CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES (default 20).
 // Read-only previews never write state. Tracked render jobs use only their
 // own receipt namespace and never consume an approval or mutate cloudPublish.
-import { createStreamerHub } from './clippers-streamer-hub.mjs';
+import { createStreamerHub, HUB_DAILY_CAP, HUB_HORIZON_MS } from './clippers-streamer-hub.mjs';
 import { createPublishingClient } from './social-publishing/provider.mjs';
 import { renderReceipts, renderFingerprint } from './clippers-render-receipts.mjs';
 import { createHash } from 'node:crypto';
@@ -137,7 +137,9 @@ function nextDay(day) { return new Date(Date.parse(`${day}T12:00:00Z`) + 24 * HO
  */
 export function nextSlot({ now, config, destination, index = 0, posts = [], skip = new Set(), skipDays = new Set() }) {
   const key = destinationKey(destination);
-  const mine = posts.filter(p => canonicalDestinationKey(p.destinationKey) === key && !['deferred', 'blocked', 'not_found'].includes(p.status));
+  // Direct publishing: only a post that was never sent frees its place. An uncertain or failed one keeps it.
+  const free = config.directPublish ? ['deferred'] : ['deferred', 'blocked', 'not_found'];
+  const mine = posts.filter(p => canonicalDestinationKey(p.destinationKey) === key && !free.includes(p.status));
   let day = localDay(new Date(now));
   for (let d = 0; d < 2; d++, day = nextDay(day)) {
     const sameDay = mine.filter(p => localDay(new Date(p.scheduledAt)) === day);
@@ -149,6 +151,7 @@ export function nextSlot({ now, config, destination, index = 0, posts = [], skip
       const minute = Math.min(59, m + index * config.staggerMinutes);
       const at = wallClockToIso(day, `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
       if (!at || Date.parse(at) < now + config.leadMinutes * 60_000) continue;
+      if (config.horizonMs && Date.parse(at) > now + config.horizonMs) continue;
       if (hours.has(localHour(at)) || skip.has(at)) continue;
       return at;
     }
@@ -327,6 +330,7 @@ export function laneTarget({ state, ledger, candidate, config, now }) {
     const weight = growthWeight(ledger?.growth, { destinationKey: key, creatorKey: candidate.creatorKey, streamKey: streamKeyOf(candidate) }, now);
     if (weight.killed) { tries.push('lane_creator_killed'); continue; }
     const plan = accountSchedule(ledger, destination, now);
+    if (config.directPublish) plan.cap = Math.min(plan.cap, config.dailyCap);
     const scheduledAt = nextSlot({ now, config: { ...config, slots: plan.slots, dailyCap: plan.cap }, destination, index: 0, posts: ledger?.posts ?? [] });
     if (!scheduledAt) { tries.push('no_free_slots'); continue; }
     const today = (ledger?.posts ?? []).filter(p => canonicalDestinationKey(p.destinationKey) === key && localDay(new Date(p.scheduledAt)) === localDay(new Date(scheduledAt)) && !['deferred', 'blocked', 'not_found'].includes(p.status)).length;
@@ -631,7 +635,9 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     metricool = hub;
     stager = { upload: async (file, name) => hub.upload(await readFile(file), name) };
     Object.assign(config, { enabled: env.CLIPPERS_STREAMERS_CLOUD_ENABLED !== 'false' && env.CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED === 'true',
-      dryRun: false, missing: [], directPublish: true, lanesEnabled: true, destinations: hub.destinations });
+      dryRun: false, missing: [], directPublish: true, horizonMs: HUB_HORIZON_MS,
+      // Total per account and New York day: automatic approvals, owner approvals, retries and uncertain sends together.
+      dailyCap: Math.min(HUB_DAILY_CAP, config.dailyCap, config.autoApprove.dailyCapPerAccount), lanesEnabled: true, destinations: hub.destinations });
     if (config.enabled && !config.killSwitch && !config.destinations.length) return { report: { at: iso(now), status: 'hub_not_ready', heldReasons: [], errors: [], counts: {}, dryRun: false }, skipped: true };
   }
   const ns = STREAMER_STATE_NAMESPACE(owner);
@@ -1000,6 +1006,14 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     if (botBlocked && candidate.platform === 'youtube') continue; // one bot check is enough for this run
     if (clock() - runStartedAt > config.runDeadlineMs) { report.heldReasons.push('run_deadline_reached'); break; }
     const setClip = (patch) => update((s, c) => { c.clips[candidate.id] = { ...(c.clips[candidate.id] ?? { attempts: 0 }), ...patch, updatedAt: iso(clock()) }; });
+    if (hub) { // Never spend an approval on a clip that has no place in the next few hours.
+      const snapshot = cloudPublishOf(parseStreamerState(await store.read(ns)));
+      const open = config.destinations.some(d => { const plan = accountSchedule(snapshot, d, now);
+        return nextSlot({ now, config: { ...config, slots: plan.slots, dailyCap: Math.min(plan.cap, config.dailyCap) }, destination: d, posts: snapshot.posts }); });
+      if (!open) { report.heldReasons.push('no_free_slots'); break; }
+      const target = needsLanguage(candidate) ? null : laneTarget({ state, ledger: snapshot, candidate, config, now });
+      if (target && !target.ok) { report.heldReasons.push(target.reason); continue; }
+    }
     // Approval gate (live): only approved/executed rows publish. AUTO_PUBLISH rows are inserted as approved.
     let approval = live.get(candidate.approval?.pendingActionId);
     const unrequested = !candidate.approval?.pendingActionId && AUTO_APPROVABLE.has(candidate.approval?.status ?? 'not_requested');
@@ -1288,6 +1302,8 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
             if (autoInfo && autoApprovedToday(c.posts, item.destinationKey, localDay(new Date(at)), localDay) >= config.autoApprove.dailyCapPerAccount) return 'auto_approve_daily_cap';
             const prior = c.posts.find(x => x.id === item.id);
             if (prior && prior.status !== 'deferred') return 'already_attempted';
+            if (hub && c.posts.filter(x => x.id !== item.id && x.status !== 'deferred' && canonicalDestinationKey(x.destinationKey) === item.destinationKey &&
+              localDay(new Date(x.scheduledAt)) === localDay(new Date(at))).length >= config.dailyCap) return 'daily_cap';
             if (lanePick) { // One video file / source segment -> one account (checked and claimed atomically).
               const others = mediaEntriesOf({ ...c, posts: c.posts.filter(x => x.id !== item.id) }).filter(e => isProtectedMediaClaim(e)||!(e.candidateId === candidate.id && e.destinationKey === item.destinationKey));
               const conflict = mediaConflict(others, { segment: item.segment, mediaSha256: item.mediaSha256, candidateId: candidate.id, destinationKey: item.destinationKey });

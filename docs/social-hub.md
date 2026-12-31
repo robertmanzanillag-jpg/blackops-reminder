@@ -26,6 +26,8 @@ Agents call in-process: `queueAgentSocialPost("factory:clippers", input)`.
 - `createdBy: "robert"` → `scheduled`. Agents → `pending_approval` unless brand is in `SOCIAL_HUB_AUTO_APPROVE_BRANDS`.
 - `partially_published` can be re-run with `publishNow`; already-published targets are skipped (no double post).
 
+- `expiresAt` (optional ISO): past it a waiting post is `cancelled` (`error: expired`) and never published late. Hubs that enforce it answer `X-Social-Hub-Features: post-expiry` on `GET /social-hub-agent/accounts`.
+
 **Receipts** (`results[]` per target): `network`, `accountId`, `status` (`pending|published|failed`), `externalId`, `url`, `error`, `attempts`. Retryable errors (429/5xx) retry up to 3 times; 4xx stop.
 
 ## Safety switches

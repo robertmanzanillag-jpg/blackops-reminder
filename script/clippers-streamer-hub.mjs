@@ -6,6 +6,11 @@ import { destinationKey, localDay, localHour } from './clippers-portfolio-metric
 const HOUR = 3_600_000;
 export const HUB_AGENT = 'clippers-streamers';
 export const HUB_BRAND = 'clippers-streamers'; // value to list in SOCIAL_HUB_AUTO_APPROVE_BRANDS on the hub
+export const HUB_DAILY_CAP = 3; // owner policy: per account and New York day, whatever approved the clip
+// The agent API cannot cancel a scheduled post, so a later prohibition, takedown or kill switch cannot recall it.
+// Clips are therefore scheduled at most this far ahead (one publishing window plus the minimum lead).
+export const HUB_HORIZON_MS = 4 * HOUR;
+export const HUB_MAX_DELAY_MS = HOUR; // after this the hub expires the post instead of publishing it late
 const LIVE = new Set(['scheduled', 'publishing', 'published', 'partially_published']);
 const VIA = 'social_hub';
 
@@ -23,6 +28,7 @@ export function createStreamerHub({ url, token, fetch: fetchImpl = globalThis.fe
     const r = await fetchImpl(base + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(120_000),
       headers: { ...(init.headers ?? {}), authorization: `Bearer ${String(token).trim()}` } });
     if (!r.ok) throw new Error(`hub_http_${r.status}`);
+    if (init.features) init.features.value = r.headers?.get('x-social-hub-features') ?? '';
     return r.json();
   };
   const post = (path, body) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -41,13 +47,16 @@ export function createStreamerHub({ url, token, fetch: fetchImpl = globalThis.fe
     destinations: [], stopped: null,
     /** Read-only. Returns the reasons that keep each destination (or the whole lane) from publishing. */
     async ready(destinations, { tiktokAudited = false } = {}) {
-      const connected = await call('/social-hub-agent/accounts');
+      const features = { value: '' };
+      const connected = await call('/social-hub-agent/accounts', { features });
       const rows = await own();
       const blockers = [];
       hub.destinations = [];
       accounts.clear();
       if (rows.some(p => p.status === 'pending_approval')) blockers.push('hub_brand_not_preapproved');
       if (rows.some(p => p.status === 'scheduled' && now() - Date.parse(p.publishAt) > 2 * HOUR)) blockers.push('hub_not_publishing');
+      // An older hub would accept the expiry field and ignore it.
+      if (!features.value.split(',').map(f => f.trim()).includes('post-expiry')) blockers.push('hub_update_required');
       const laneBlocked = blockers.length > 0;
       for (const d of destinations) {
         const key = destinationKey(d), account = hubAccountFor(d, connected);
@@ -75,20 +84,24 @@ export function createStreamerHub({ url, token, fetch: fetchImpl = globalThis.fe
     async preflight(destination, item) {
       const account = accountOf(destination);
       if (item.draft) throw new Error('hub_has_no_drafts');
-      const live = (await own()).filter(p => LIVE.has(p.status));
+      if (!(Date.parse(item.scheduledAt) - now() <= HUB_HORIZON_MS)) throw new Error('hub_slot_too_far_ahead');
+      const rows = await own();
+      const live = rows.filter(p => LIVE.has(p.status));
       const reject = detail => { throw Object.assign(new Error('metricool_slot_duplicate_or_daily_cap'), { detail }); };
       // One clip goes to one account: the same caption or file on any clipper account is a duplicate.
       if (live.some(p => p.caption === item.caption || p.mediaUrls?.includes(item.mediaUrl))) reject('slot_duplicate_content');
       const day = localDay(new Date(item.scheduledAt));
-      const same = live.filter(p => p.targets?.some(t => t.network === destination.network && t.accountId === account.accountId) && localDay(new Date(p.publishAt)) === day);
-      if (same.length >= Math.min(5, item.dailyLimit ?? 5)) reject('daily_cap');
+      // Failed and waiting posts count too: a failed response does not prove that nothing went out.
+      const same = rows.filter(p => p.status !== 'cancelled').filter(p => p.targets?.some(t => t.network === destination.network && t.accountId === account.accountId) && localDay(new Date(p.publishAt)) === day);
+      if (same.length >= Math.min(HUB_DAILY_CAP, item.dailyLimit ?? HUB_DAILY_CAP)) reject('daily_cap');
       if (same.some(p => localHour(p.publishAt) === localHour(item.scheduledAt))) reject('slot_duplicate');
     },
     async crossAccountPreflight() { /* preflight already reads every clipper account */ },
     async schedule(destination, item) {
       const account = accountOf(destination);
       const saved = await post('/social-hub-agent/posts', { agent: HUB_AGENT, brand: HUB_BRAND, caption: item.caption, mediaKind: 'video', mediaUrls: [item.mediaUrl],
-        targets: [{ network: destination.network, accountId: account.accountId }], publishAt: item.scheduledAt });
+        targets: [{ network: destination.network, accountId: account.accountId }], publishAt: item.scheduledAt,
+        expiresAt: new Date(Date.parse(item.scheduledAt) + HUB_MAX_DELAY_MS).toISOString() });
       if (saved?.status === 'pending_approval') hub.stopped = 'hub_brand_not_preapproved';
       return saved?.id && LIVE.has(saved.status) ? { id: saved.id, mediaUrl: null } : null;
     },

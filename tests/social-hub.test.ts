@@ -362,3 +362,29 @@ test("youtube scheduler: max 3 Shorts per channel per day (dailyCapReached)", as
   assert.equal(last.status, "failed");
   assert.match(last.results[0].error!, /dailyCapReached/);
 });
+
+test("posts past expiresAt are cancelled, not published in a burst; posts without it are unchanged", async () => {
+  let now = new Date("2026-02-01T00:00:00Z");
+  const sent: string[] = [];
+  const publish = (network: any) => ({ network, publish: async (p: any) => { sent.push(p.caption); now = new Date(now.getTime() + 40 * 60_000); return { externalId: "1" }; } });
+  const store = memorySocialHubStore();
+  const make = (publishingEnabled: boolean) => new SocialHub({ store, credentials: creds, publishingEnabled, now: () => now, autoApproveBrands: ["clips"], providers: { instagram: publish("instagram"), tiktok: publish("tiktok") } });
+  const off = make(false);
+  const targets = [{ network: "tiktok" as const, accountId: "2" }];
+  const add = (caption: string, publishAt: string, expiresAt?: string, brand = "clips") => off.create({ ...base, brand, targets, caption, publishAt, expiresAt, createdBy: "office:x" });
+  const old = [1, 2, 3].map((i) => add(`old${i}`, `2026-02-01T0${i}:00:00Z`, `2026-02-01T0${i + 1}:00:00Z`));
+  const waiting = add("waiting", "2026-02-01T01:00:00Z", "2026-02-01T02:00:00Z", "other");
+  add("plain", "2026-02-01T01:00:00Z");
+  const near = add("near", "2026-02-02T00:00:00Z", "2026-02-02T01:00:00Z");
+  const slow = add("slow", "2026-02-02T00:10:00Z", "2026-02-02T00:30:00Z");
+  now = new Date("2026-02-02T00:10:00Z");
+  assert.throws(() => off.approve(waiting.id), /venci/);
+  await assert.rejects(make(true).publishNow(old[0].id), /venci/);
+  const hub = make(true);
+  await hub.runDue();
+  assert.deepEqual(sent, ["plain", "near"]);
+  for (const p of [...old, waiting, slow]) assert.equal(hub.get(p.id)!.status, "cancelled");
+  assert.equal(hub.get(old[0].id)!.results[0].error, "expired");
+  assert.equal(hub.get(near.id)!.status, "published");
+  assert.ok(validateSocialPost({ ...base, targets, publishAt: "2026-02-02T00:00:00Z", expiresAt: "2026-02-01T00:00:00Z", createdBy: "x" }).length);
+});
