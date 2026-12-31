@@ -1,6 +1,7 @@
 name: Clippers streamers render (cloud)
 
-# Read approved clips only. No public staging or publishing. A private repository
+# The render job reads approved clips only: no public staging or publishing. One separate step publishes through the
+# Social Hub once a clipper account is connected (docs/clippers-streamer-pages.md). A private repository
 # keeps the videos for one day. Public previews expire with the runner and use separate receipts.
 on:
   workflow_run:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Render only. Publishing is unavailable."
+        description: "Render only. A manual run never publishes."
         type: boolean
         default: true
 
@@ -162,6 +163,31 @@ jobs:
           import { cloudPublishConfig } from './script/clippers-streamer-cloud-worker.mjs';
           if (METRICOOL_DISABLED !== true || !cloudPublishConfig({}).dryRun) process.exit(1);
           JS
+
+      # Direct route without Metricool: Social Hub -> network API. It checks the connected clipper accounts first and
+      # exits without approving, downloading or writing anything while none is ready.
+      # Off: CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED='false'. The lane kill switch also stops it.
+      # TikTok needs CLIPPERS_TIKTOK_AUDIT_APPROVED='true', set only after TikTok approves the app for public posts.
+      - name: Publish through the Social Hub
+        if: steps.gate.outputs.run == 'true' && github.event_name == 'workflow_run' && vars.CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED != 'false'
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+          SOCIAL_HUB_URL: ${{ vars.SOCIAL_HUB_URL || 'https://robplanner.replit.app' }}
+          SOCIAL_HUB_AGENT_TOKEN: ${{ secrets.SOCIAL_HUB_AGENT_TOKEN }}
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED: 'true'
+          CLIPPERS_TIKTOK_AUDIT_APPROVED: ${{ vars.CLIPPERS_TIKTOK_AUDIT_APPROVED || 'false' }}
+          CLIPPERS_AUTO_APPROVE_ENABLED: 'true'
+          CLIPPERS_AUTO_APPROVE_DAILY_CAP_PER_ACCOUNT: '3'
+          CLIPPERS_AUTO_APPROVE_BLOCKLIST: ${{ vars.CLIPPERS_AUTO_APPROVE_BLOCKLIST }}
+          CLIPPERS_STREAMER_CLOUD_KILL_SWITCH: ${{ vars.CLIPPERS_STREAMER_CLOUD_KILL_SWITCH || 'false' }}
+          CLIPPERS_STREAMER_CLOUD_DESTINATIONS: ${{ vars.CLIPPERS_STREAMER_CLOUD_DESTINATIONS }}
+          CLIPPERS_STREAMER_CLOUD_DAILY_PER_DESTINATION: ${{ vars.CLIPPERS_STREAMER_CLOUD_DAILY_PER_DESTINATION }}
+          CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES: '10'
+        run: node --import tsx script/clippers-streamer-cloud-worker.mjs --hub --respect-interval
 
       - name: Download and render live-approved clips
         id: render_clips
