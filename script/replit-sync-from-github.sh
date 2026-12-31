@@ -4,6 +4,7 @@
 #   bash script/replit-sync-from-github.sh            # dry run: report only
 #   bash script/replit-sync-from-github.sh --apply    # write clean merges
 # Never deletes files, never touches tests/, .env*, secrets or deployment config.
+# .replit is not copied either: at the end it lists which of its settings differ, by name and never by value.
 set -euo pipefail
 REPO="${SYNC_REPO:-https://github.com/robertmanzanillag-jpg/blackops-reminder.git}"
 BRANCH="${SYNC_BRANCH:-main}"
@@ -40,4 +41,32 @@ echo "----"
 echo "nuevos=$added actualizados=$clean combinados=$merged ya_iguales=$same conflictos=${#conflicts[@]}"
 for f in "${conflicts[@]}"; do echo "CONFLICTO (no se tocó): $f"; done
 for f in "${skipped[@]}"; do echo "OMITIDO: $f"; done
+# Names of the settings of a .replit file, one per line: "[section] NAME <fingerprint>". Values never leave this function.
+replit_settings() {
+  local section="(inicio)" line name rest
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      \#*|"") continue;;
+      \[*\]*) section="$line"; continue;;
+    esac
+    case "$line" in *=*) :;; *) continue;; esac
+    name="${line%%=*}"; name="${name//[[:space:]]/}"; rest="${line#*=}"
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || continue
+    printf '%s %s\t%s\n' "$section" "$name" "$(printf '%s' "$rest" | tr -d '[:space:]' | cksum | tr -d ' ')"
+  done | sort -u
+}
+if git show "$THEIRS:.replit" > "$work/replit-theirs" 2>/dev/null; then
+  replit_settings < "$work/replit-theirs" > "$work/set-theirs"
+  if [ -f .replit ]; then replit_settings < .replit > "$work/set-ours"; else : > "$work/set-ours"; fi
+  cut -f1 "$work/set-theirs" | sort -u > "$work/names-theirs"; cut -f1 "$work/set-ours" | sort -u > "$work/names-ours"
+  missing=$(comm -23 "$work/names-theirs" "$work/names-ours"); extra=$(comm -13 "$work/names-theirs" "$work/names-ours")
+  changed=$(comm -23 "$work/set-theirs" "$work/set-ours" | cut -f1 | sort -u | comm -12 - "$work/names-ours")
+  if [ -n "$missing$changed$extra" ]; then
+    echo "----"
+    echo "ATENCIÓN: .replit no se copia. Estos ajustes hay que ponerlos a mano en Replit, antes de publicar (aquí solo van los nombres):"
+    [ -n "$missing" ] && while IFS= read -r row; do echo "FALTA AQUÍ      $row"; done <<< "$missing"
+    [ -n "$changed" ] && while IFS= read -r row; do echo "VALOR DISTINTO  $row"; done <<< "$changed"
+    [ -n "$extra" ] && while IFS= read -r row; do echo "SOLO EN REPLIT  $row"; done <<< "$extra"
+  else echo ".replit: mismos ajustes que en GitHub."; fi
+fi
 [ "$APPLY" = 1 ] && echo "APLICADO desde $THEIRS" || echo "SIMULACIÓN: nada cambió. Repite con --apply para aplicar."

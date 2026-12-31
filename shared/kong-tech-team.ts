@@ -3,6 +3,7 @@
 // Every text is built from stored records: what was not measured is said to be "no medido".
 import { z } from "zod";
 import { isKongPublishReport, kongReportApproves } from "./kong-publish-report";
+import { KONG_PAID_SIGNAL } from "./kong-watch-signals";
 import { kongCrewExtras } from "./kong-crew";
 
 export const KONG_TECH_INTERVAL_MS = 30 * 60_000;
@@ -206,10 +207,10 @@ export function describeKongTechIncident(row: KongTechIncident): string {
     : row.kind === "pesado" ? `pesa demasiado (${last ? size(last.bytes) : "sin dato"}; antes ${size(target?.baseBytes || 0)})` : kongTechCodeText(last?.code || null);
   return `${target?.label || row.target}: ${what}. Afecta a ${target?.affects || "usuarios"}.${again}`;
 }
-const REPAIR: Record<string, string> = { queued: "en cola de reparación", blocked_insufficient_evidence: "frenada: la vigilancia ve el fallo desde fuera y no sabe en qué línea del código está", blocked_handoff_capacity: "esperando turno (máximo 3 a la vez)",
+const REPAIR: Record<string, string> = { queued: "en cola de reparación", blocked_insufficient_evidence: "lo tiene que ver una persona: la vigilancia ve el fallo desde fuera y KONG no registró en qué parte del código está", blocked_handoff_capacity: "esperando turno (máximo 3 a la vez)",
   blocked_no_github: "frenada: sin acceso confirmado a GitHub", blocked_operational_condition: "no es un fallo de código", handoff_created: "entregada al reparador", maker_claimed: "el reparador la tomó", maker_running: "reparando",
   maker_failed: "el reparador no pudo", maker_unknown: "resultado sin confirmar", held_stale_base: "frenada: el código cambió", awaiting_checker: "esperando pruebas", awaiting_independent_review: "en revisión independiente", awaiting_qareview: "esperando pruebas de la app",
-  awaiting_deployment: "lista: falta que publiques", merged_unconfirmed: "fusionada; no sé si ya está publicada", not_pending: "fusionada y ya no está entre lo pendiente de publicar; falta comprobar que lo arregló", journal_limit: "sin enviar: el registro de reparaciones llegó a su límite para el vigilante", verified: "arreglada y comprobada", superseded_old_branch: "anulada: era para una copia antigua del código", superseded_unclaimed: "reemplazada por un intento sobre el código actual", dispatch_unknown: "entrega sin confirmar", owner_only: "no es una reparación de código: necesita revisar el servidor o publicar", daily_limit: "esperando a mañana (límite diario)" };
+  awaiting_deployment: "lista: falta que publiques", merged_unconfirmed: "fusionada; no sé si ya está publicada", not_pending: "fusionada y ya no está entre lo pendiente de publicar; falta comprobar que lo arregló", journal_limit: "sin enviar: el registro de reparaciones llegó a su límite para el vigilante", verified: "arreglada y comprobada", came_back: "se arregló y se comprobó, pero volvió a fallar: lo tiene que ver una persona", superseded_old_branch: "anulada: era para una copia antigua del código", superseded_unclaimed: "reemplazada por un intento sobre el código actual", dispatch_unknown: "entrega sin confirmar", owner_only: "no es una reparación de código: necesita revisar el servidor o publicar", daily_limit: "esperando a mañana (límite diario)" };
 export const kongTechRepairText = (state: string | null | undefined) => state ? REPAIR[state] || state : "sin enviar a reparación";
 
 /** Latest 24 h against the 24 h before. Needs 6 good checks on each side; otherwise it is not claimed. */
@@ -227,6 +228,12 @@ const clock = (value: string | number) => new Date(value).toLocaleString("es", {
 /** Only what was observed. The latest check decides whether it is still failing. */
 const stillSeen = (state: KongTechState, row: KongTechIncident) => row.lastSeenAt === state.lastPassAt;
 const seenText = (row: KongTechIncident) => `Visto por primera vez: ${clock(row.openedAt)}. Última vez que falló: ${clock(row.lastSeenAt)}${row.unmeasuredGap ? ". Entre esas horas hubo ratos sin revisar" : ""} (hora de Miami).`;
+/** Nobody signs in or pays here; payments and the other cities have their own watches, and each is named until it measures. */
+export function kongTechOutside(measured: { payments?: "all" | "some" | null; cities?: boolean } = {}): string {
+  const names = [measured.payments === "all" ? "" : measured.payments === "some" ? "parte de los pagos" : "pagos", "inicio de sesión", measured.cities ? "" : "ciudades distintas de Miami"].filter(Boolean), last = names.pop()!, text = names.length ? `${names.join(", ")} ${last.startsWith("i") ? "e" : "y"} ${last}` : last;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+export const KONG_TECH_ONLY_MIAMI = kongTechOutside();
 /** What the watcher cannot see. Shown in the panel and in the report. */
 export function kongTechNotMeasured(state: KongTechState): string[] {
   return [
@@ -234,7 +241,7 @@ export function kongTechNotMeasured(state: KongTechState): string[] {
     ...(state.ops?.bugs ? [] : ["Los errores que registra KONG"]),
     ...(state.ready?.measured ? [] : [`Los cambios listos sin publicar${state.ready?.reason ? ` (${state.ready.reason})` : ""}`]),
     "Que cada pantalla se dibuje bien: solo se comprueba que la app y sus datos llegan",
-    "Pagos, inicio de sesión y ciudades distintas de Miami",
+    KONG_TECH_ONLY_MIAMI,
     ...state.lastSkipped.map(id => kongTechTarget(id)?.label || id).slice(0, 12).map(label => `${label} (no se pudo comprobar en la última revisión)`),
   ];
 }
@@ -307,7 +314,7 @@ export function kongTechUrgent(state: KongTechState, onlyCritical = false): Kong
 type Message = KongTechState["messages"][number];
 /** Same cause the watcher uses when nothing in KONG answers. */
 export const KONG_TECH_OUTAGE_GROUP = "critico:site:caido";
-const OWN_PLACE = [KONG_TECH_OUTAGE_GROUP, "seguridad:abierta"];
+const OWN_PLACE = [KONG_TECH_OUTAGE_GROUP, "seguridad:abierta", `v2:${KONG_PAID_SIGNAL}`];
 /** At most `urgentPerDay` urgent messages a day, then ONE summary, then silence until tomorrow. */
 export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice[], now: number, extra?: string[]): (KongTechNotice & { kind: "urgente" | "resumen" }) | null {
   const retry = (row: Message) => row.state === "unavailable" && now - Date.parse(row.at) >= 60 * 60_000, day = kongTechDay(now);
@@ -319,7 +326,7 @@ export function nextKongTechNotice(state: KongTechState, notices: KongTechNotice
   if (!pending.length) return null;
   // A message with no available channel was not delivered; anything else counts, also an unconfirmed one.
   // A full outage is always announced: it has its own place outside the daily maximum, once per episode.
-  // So is a private door left open (shared/kong-watch-view.ts).
+  // So is a private door left open (shared/kong-watch-view.ts), and somebody who paid and has no ticket.
   const outage = pending.find(item => OWN_PLACE.includes(item.group));
   if (outage) return { ...outage, kind: "urgente" };
   const used = state.messages.filter(row => row.kind === "urgente" && !OWN_PLACE.includes(row.group) && row.state !== "unavailable" && kongTechDay(row.at) === day).length;

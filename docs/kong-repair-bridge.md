@@ -134,7 +134,8 @@ missing or invalid branch stops new work. Off = previous behavior.
 - Set both values in the repository variables, in the BlackOps web and in KONG, which needs its own matching change.
   The web must also have `KONG_CLOUD_WORKER_ENABLED=true`, or its issues are addressed to the local subscription
   worker and the cloud maker skips them (`NOT_FOR_CLOUD_MAKER`). Re-pin `KONG_REPAIR_CHECKER_ENGINE_COMMIT` on both
-  sides to a commit that contains this lane.
+  sides to a commit that contains this lane. The BlackOps web, KONG and the GitHub repository variable must hold the same
+  commit: an issue handed off with another one is skipped by the cloud maker (`ENGINE_PIN_MISMATCH`).
 
 **Order.** Every reader of the repair journal needs this code BEFORE V2 is enabled anywhere: the BlackOps web
 (Replit), `kong-cloud-repairs.yml` (main) and the office worker (`OFFICE_SOURCE_REF`), plus KONG's matching change.
@@ -155,7 +156,7 @@ the journal unreadable to the older version and stops all KONG repairs. Never ed
 ## KONG's checks in the cloud (`KONG_API_CHECKS_ENABLED`, off by default)
 
 `script/kong-api-checks.ts` runs KONG's own pull request checks in a Claude Managed Agents sandbox: the published branch's
-tip first, then each new pull request head, one at a time, `KONG_API_CHECKS_PER_DAY` (20, at most 40).
+tip first, then each new pull request head, one at a time, `KONG_API_CHECKS_PER_DAY` (10, at most 40).
 
 - The commands are read from the published branch's workflow files when a run starts; a pull request cannot choose them.
 - The sandbox gets the exact commit as one file (`server/kong-check-source.ts`) and no credential: no GitHub token, no API
@@ -196,6 +197,10 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   there too; `kong-repair-release.ts` sends its own message unless a report names it or the next one still can (36 hours).
   Events, venues and promo tables failing together are an emergency; one of them alone waits for the night.
 - `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
+- `KONG_TECH_TEAM_WEB_ENABLED`: the same round inside the published web app. Without it the switches above do nothing in Replit: the web
+  only shows the panel. Everything about it, who wakes it and when it refuses: `docs/kong-round-clock.md`.
+- An incident follows KONG's own error, and its repair, only when one with a file and line has the same route, the same time and the same
+  answer, and there is one place only. Otherwise it says "lo tiene que ver una persona".
 
 Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).
 
@@ -230,6 +235,48 @@ Phone screens are read from the row of `script/kong-screens.ts` (`["kong-screens
 runs that could look = critical. A screen KONG advertises and does not have yet is told in one daily report, once. Older than 7 hours or absent = "no medido".
 
 Critical alerts send a message; the rest go in the panel and the daily report.
+
+### Every city (`KONG_WATCH_AREAS`, off by default, needs `KONG_TECH_WATCH_V2`)
+
+State: namespace `kong-watch-areas-v1`. Public GET requests only, no session and no AI. Each round reads the four public
+lists of 4 of the 24 cities and 3 images, one at a time with 1.5 s between them and 75 s at most: about 19 requests, and all
+the cities in six rounds (3 hours, half on peak nights). A city with a doubt is read again in the next round.
+
+- Told after two bad readings in a row. A list that is empty counts only where it had 3 or more before,
+  and is told one night: after it, empty is normal there. "No medido" when a
+  city, or the whole part, was not read. Urgent only for a whole city, places (venues, restaurants) and
+  agenda (events, tables) both; everything else waits for the nightly report. Readings under 5 minutes apart are one.
+- Content (the first page of events of each city, 40): already over, repeated, without photo, date or place, more than
+  150 km from the city, a price of 0 not marked as free or impossible for its currency, no new event in 5 days.
+- Images: does not load, over 3 MB, or over 6 s. One that refuses machines (401, 403, 429) is not judged, and
+  one whose event is over is forgotten.
+- Peak nights (Thursday to Sunday, 20:00 to 4:00 in Miami): a round in every visit of the office (15 minutes) instead of
+  every 30, two bad readings at most 45 minutes apart, and a city where nothing answers is asked twice before it counts.
+- Urgent messages of the other watches go out first, and the cities stop 150 s after the round began. In the report they
+  only take the space the other watches leave.
+- With the variable also set in the BlackOps web, the panel stops saying that only Miami is
+  measured.
+
+### KONG's own signals (`KONG_WATCH_SIGNALS`, off by default, needs `KONG_TECH_WATCH_V2`)
+
+Set it as a repository variable (watcher) and in the BlackOps web (panel). KONG may send an optional block `signals`, at the
+root of the operations snapshot or inside `techHealth`. Every value may be null = "no medido"; so are impossible numbers,
+dates in the future, a window other than 24 hours and a block older than 75 minutes (KONG answers with its last measurement). Unknown fields are ignored.
+`{ version: 1, generatedAt, readers: { whatsapp: { lastReadAt, state: "ok"|"stale"|"off", lastCheckAt?, downSince? }, cities: [{ market, lastSuccessAt, failing, overdue, jobs? }] },
+money: { windowHours: 24, paidWithoutTicket, paidWithoutTicketDays?, refundsWaitingOver24h, paidTwice, webhookFailures, oldestPendingMinutes },
+delivery: { windowHours: 24, codes|emails|push: { sent, failed } }, app: { windowHours: 24, versions: [{ platform, version, opens, crashes }] } }`
+
+- `sent` = accepted and `failed` = refused, apart from each other. `failing` and `overdue` count sources of a city, never the same one twice; without `jobs` a city has 8.
+  `lastReadAt` = the last message that came in, so it is never judged; `state` is KONG's verdict on the connection `lastCheckAt` its last proof and `downSince` when it stopped.
+  `paidWithoutTicketDays` = how far back unsolved ones are counted; without it, one day. `paidTwice` (equal purchases in a row, often a group) is only a line of the report. `platform` = ios, android or web; `version` = numbers and dots.
+- Two measurements with a different `generatedAt` confirm an alert; the same one read twice does not.
+- Critical: a payment without its ticket (sent at once, outside the daily maximum, and again when there are new ones, at most
+  once an hour) and the WhatsApp reader stopped for 24 hours (18 since it is seen, when KONG does not say since when). High:
+  refunds waiting over 24 hours, 3 failed payment notices, the reader off or stopped, a city with most
+  of its sources failing or late, 20 % of 20 or more deliveries failing (at least 5), and an app version that crashes in 2 % of
+  100 or more opens and twice as much as the ones before (5 % when there is nothing to compare).
+- State in its own row, `["kong-watch-signals-v1", owner]`. No text from KONG is kept or shown. These alerts never become an
+  incident, so nothing about payments can reach the repair journal.
 
 ## Automatic reviewer (`KONG_AUTO_REVIEW_ENABLED`, off by default)
 

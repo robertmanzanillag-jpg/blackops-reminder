@@ -132,7 +132,7 @@ export async function runKongApiChecks(deps: KongApiCheckDeps) {
   // 3. The next commit: what is about to be published first, then the newest pull requests.
   if (state.halted?.version === version) return { kongChecks: "halted" as const, code: state.halted.code };
   if (state.kept.length >= KEPT_MAX) return { kongChecks: "sessions_not_deleted" as const };
-  const day = new Date(now()).toISOString().slice(0, 10), limit = Math.min(40, Math.max(1, Number.parseInt(env.KONG_API_CHECKS_PER_DAY || "20", 10) || 20)), started = state.day === day ? state.started : 0;
+  const day = new Date(now()).toISOString().slice(0, 10), limit = Math.min(40, Math.max(1, Number.parseInt(env.KONG_API_CHECKS_PER_DAY || "10", 10) || 10)), started = state.day === day ? state.started : 0;
   if (marks !== "ok") return { kongChecks: marks }; if (started >= limit) return { kongChecks: "daily_limit" as const, started };
   const pendingRun = (sha: string) => { const row = state.done.find(item => item.sha === sha); return !row || (row.result === "error" && row.attempts < KONG_API_CHECK_ATTEMPTS && now() - Date.parse(row.at) >= KONG_API_CHECK_RETRY_MS); };
   const tip = (await github("GET", `git/ref/heads/${branch!.split("/").map(encodeURIComponent).join("/")}`)).object?.sha, pulls = await github("GET", `pulls?state=open&base=${encodeURIComponent(branch!)}&sort=updated&direction=desc&per_page=50`) as unknown as Json[];

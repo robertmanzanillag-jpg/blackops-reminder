@@ -2,6 +2,7 @@
 // verdicts and numbers.
 import { openKongWatchAlerts, type KongWatchAlert, type KongWatchState } from "./kong-watch-alerts";
 import { KONG_NUMBERS, type KongNumber } from "./kong-watch-numbers";
+import { KONG_PAID_SIGNAL, kongPaidNotice, kongSignalsReport } from "./kong-watch-signals";
 import { KONG_SCREENS_DEVICES, KONG_SCREENS_STALE_MS, KONG_SCREEN_IDS } from "./kong-screens";
 import { KONG_DEVICE_LABELS, KONG_SCREEN_LABELS, kongScreenCodeText, kongScreenGapText } from "./kong-watch-screens";
 import { kongTechDay, KONG_TECH_TIME_ZONE, type KongTechNotice } from "./kong-tech-team";
@@ -34,7 +35,8 @@ export function kongWatchNotices(state: KongWatchState, said: Said, now: number)
   return [
     ...(door && spent <= KONG_SECURITY_PER_DAY ? [{ ...door, now: door.now && !grouped, text: `KONG · URGENTE: seguridad\n${doors.map(row => `- ${row.text}`).join("\n")}\nLo comprobé dos veces. No guardé nada de lo que se ve ahí.${grouped ? "\nEs el último aviso de seguridad de hoy; lo que cambie sale en la oficina." : ""}` }] : []),
     ...(screen ? [{ ...screen, now: false, text: `KONG · URGENTE: pantallas en blanco\n${screens.slice(0, 8).map(row => `- ${row.text}`).join("\n")}` }] : []),
-    ...critical.filter(row => !doors.includes(row) && !screens.includes(row)).map(row => ({ key: `v2:${row.id}:${row.episode}${row.id.startsWith("publicacion:") ? `:${state.release?.sha.slice(0, 12) ?? ""}` : ""}`, group: `v2:${row.id}`, text: `KONG · URGENTE\n${row.text}` })),
+    ...critical.filter(row => row.id === KONG_PAID_SIGNAL).flatMap(row => kongPaidNotice(row, state.signals, said, now)),
+    ...critical.filter(row => !doors.includes(row) && !screens.includes(row) && row.id !== KONG_PAID_SIGNAL).map(row => ({ key: `v2:${row.id}:${row.episode}${row.id.startsWith("publicacion:") ? `:${state.release?.sha.slice(0, 12) ?? ""}` : ""}`, group: `v2:${row.id}`, text: `KONG · URGENTE\n${row.text}` })),
   ];
 }
 export const kongWatchCriticalLines = (state: KongWatchState) => openKongWatchAlerts(state).filter(row => row.severity === "critica" && seenNow(state, row)).map(row => row.text);
@@ -46,6 +48,16 @@ function releaseLine(release: KongWatchState["release"]): string | null {
   if (!waiting && !direct && !release.reason) return "Todo lo fusionado está publicado.";
   return `Fusionado y sin publicar: ${[waiting ? `${plural(waiting, "cambio", "cambios")} (${release.missing.slice(0, 5).map(row => `#${row.pr}`).join(", ")}${waiting > 5 ? "…" : ""})` : "", direct].filter(Boolean).join(" y ") || "no se sabe"}.${release.reason ? ` No está comprobado del todo: ${release.reason}.` : ""}`;
 }
+/** Room of the second watch in the nightly report. */
+export const KONG_WATCH_REPORT_MAX = 1700;
+const ALERTS_SHOWN = 8, ALERTS_MAX = 1200;
+const aboutMoney = (row: KongWatchAlert) => /^senal:(?:pago|devoluciones|avisos-pago)/.test(row.id);
+/** On a full night the ones about money always stay, the rest enter in their order while they fit, and what is left is counted. */
+function fitAlerts(rows: Array<{ row: KongWatchAlert; line: string }>): string[] {
+  const kept = new Set(rows.filter(item => aboutMoney(item.row))); let used = [...kept].reduce((sum, item) => sum + item.line.length + 1, 0);
+  for (const item of rows) if (!kept.has(item)) { if (kept.size >= ALERTS_SHOWN || used + item.line.length + 1 > ALERTS_MAX) break; kept.add(item); used += item.line.length + 1; }
+  return [...rows.filter(item => kept.has(item)).map(item => item.line), ...(kept.size < rows.length ? [`- y ${rows.length - kept.size} más`] : [])];
+}
 /** Extra lines for the report of the day. An alert counts for the day in which it was last seen, never for a later one. */
 export function kongWatchReport(state: KongWatchState, now: number, withRelease = true): { lines: string[]; news: boolean } {
   const today = kongTechDay(now), open = openKongWatchAlerts(state).filter(row => kongTechDay(row.seenAt) === today), { health, numbers, security, release, screens } = state;
@@ -53,15 +65,19 @@ export function kongWatchReport(state: KongWatchState, now: number, withRelease 
   const show = (name: KongNumber) => { const row = numbers!.values[name]; return row?.last7Days == null ? null : `${KONG_NUMBERS[name]} ${row.last7Days} (antes ${row.previous7Days ?? "sin dato"})`; };
   const totals = numbers ? (Object.keys(KONG_NUMBERS) as KongNumber[]).map(show).filter(Boolean) : [], failing = screens?.rows.filter(row => row.state === "failed").length ?? 0, looked = screens?.rows.filter(row => row.state !== "not_measured").length ?? 0;
   const gaps = state.gaps.filter(gap => gap.day === today).map(gap => gap.screen), files = security?.privateList ? "" : " Direcciones privadas: no medido.";
-  return { news: open.length > 0 || gaps.length > 0, lines: [
-    ...(open.length ? ["Avisos de hoy:", ...open.slice(0, 8).map(row => `- ${row.text}${seenNow(state, row) ? "" : ` (visto por última vez a las ${hour(row.seenAt)}; ${afterwards(row)})`}`)] : []),
+  const alerts = open.map(row => ({ row, line: `- ${row.text}${seenNow(state, row) ? "" : ` (visto por última vez a las ${hour(row.seenAt)}; ${afterwards(row)})`}` })), whole = alerts.map(item => item.line);
+  const rest = [
+    ...(state.signals ? kongSignalsReport(state.signals, now) : []),
     !health?.measured ? "Errores internos: no medido." : !health.judged ? "Errores internos: KONG arrancó hace poco; esa hora no se juzga." : `Errores internos en la última hora: ${health.errors} de ${health.requests} peticiones.`,
     totals.length ? `Últimos 7 días: ${totals.join("; ")}.` : "Números de la semana: no medido.",
     !results.length ? "Seguridad: no medido." : (exposed ? `Seguridad: ${plural(exposed, "puerta", "puertas")} de ${results.length} sin cerrar bien.` : unclear ? `Seguridad: ${results.length - unclear} de ${results.length} puertas cerradas; ${unclear} no se pudieron comprobar.` : `Seguridad: las ${results.length} puertas revisadas están cerradas.`) + files,
     !looked ? "Pantallas en el teléfono: no medido." : `Pantallas en el teléfono: ${failing ? `${failing} de ${looked} fallan` : `${looked} vistas, ninguna falla`}.`,
     ...(gaps.length ? [kongScreenGapText(gaps)] : []),
     withRelease ? releaseLine(release) : null,
-  ].filter((line): line is string => line !== null) };
+  ].filter((line): line is string => line !== null), head = open.length ? ["Avisos de hoy:"] : [], fits = (lines: string[]) => lines.join("\n").length <= KONG_WATCH_REPORT_MAX;
+  let lines = [...head, ...whole, ...rest];
+  if (whole.length > ALERTS_SHOWN || !fits(lines)) { const shown = [...head, ...fitAlerts(alerts)]; while (rest.length && !fits([...shown, ...rest])) rest.pop(); lines = [...shown, ...rest]; }
+  return { news: open.length > 0 || gaps.length > 0, lines };
 }
 
 export function kongWatchView(state: KongWatchState, now: number) {

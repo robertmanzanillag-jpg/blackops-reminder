@@ -7,6 +7,7 @@ import { kongNumbersStateSchema } from "./kong-watch-numbers";
 import { kongReleaseStateSchema } from "./kong-watch-release";
 import { kongScreenGapSchema, kongScreensViewSchema } from "./kong-watch-screens";
 import { kongSecurityStateSchema } from "./kong-watch-security";
+import type { KongSignalsState } from "./kong-watch-signals";
 
 export const KONG_WATCH_MAX_GAP_MS = 90 * 60_000;
 export type KongWatchSeverity = "critica" | "alta" | "media";
@@ -18,7 +19,8 @@ const alertSchema = z.object({ id: z.string().max(80), severity: z.enum(["critic
 export type KongWatchAlert = z.infer<typeof alertSchema>;
 export const kongWatchStateSchema = z.object({ version: z.literal(1), at: iso.nullable(), sha: z.string().nullable(), bootAt: iso.nullable(), alerts: z.array(alertSchema).max(80),
   health: kongHealthStateSchema.nullable(), numbers: kongNumbersStateSchema.nullable(), security: kongSecurityStateSchema.nullable(), release: kongReleaseStateSchema.nullable(), screens: kongScreensViewSchema.nullable(), gaps: z.array(kongScreenGapSchema).max(20) }).strict();
-export type KongWatchState = z.infer<typeof kongWatchStateSchema>;
+/** `signals` lives in a row of its own and is only added to the round being told. Absent = its switch is off. */
+export type KongWatchState = z.infer<typeof kongWatchStateSchema> & { signals?: KongSignalsState };
 export const emptyKongWatchState = (): KongWatchState => ({ version: 1, at: null, sha: null, bootAt: null, alerts: [], health: null, numbers: null, security: null, release: null, screens: null, gaps: [] });
 export const parseKongWatchState = (raw: string | null) => raw ? kongWatchStateSchema.parse(JSON.parse(raw)) : emptyKongWatchState();
 

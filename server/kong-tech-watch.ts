@@ -12,10 +12,10 @@ export function kongAppScripts(html: string): string[] | null {
   return found.length <= MAX_PIECES && found.some(isMainPiece) ? found : null;
 }
 const isMainPiece = (path: string) => /\/(?:index|entry)-[^/]*$/.test(path);
-class CheckError extends Error { constructor(readonly code: string) { super(code); } }
+export class CheckError extends Error { constructor(readonly code: string) { super(code); } }
 const bad = (code: string): never => { throw new CheckError(code); };
 
-async function readBody(response: Response): Promise<{ text: string; bytes: number }> {
+export async function readBody(response: Response): Promise<{ text: string; bytes: number }> {
   const reader = response.body?.getReader(); if (!reader) return bad("EMPTY");
   const decoder = new TextDecoder(); let text = "", bytes = 0;
   while (true) {

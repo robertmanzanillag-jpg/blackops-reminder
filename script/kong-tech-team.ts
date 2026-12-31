@@ -12,15 +12,9 @@ async function main() {
     console.log(`omitidos: ${pass.skipped.join(", ") || "ninguno"}\n\n${buildKongTechReport(state, pass.at).text}`);
     return;
   }
-  if (process.env.KONG_TECH_TEAM_ENABLED !== "true") { console.log(JSON.stringify({ kongTech: "disabled" })); return; }
-  // First, so the round sees a fresh reading. It never stops the round, and it runs even when no round is due.
-  try {
-    const [{ pullRepairSourcesInCloud }, { getKongRepairBridge }, { getCouncilStore }, { getSystemUserId }] = await Promise.all([import("../server/kong-repair-pull"), import("../server/kong-repair-runtime"), import("../server/agent-council-store"), import("../server/user-context")]);
-    console.log(JSON.stringify(await pullRepairSourcesInCloud(process.env, { bridge: getKongRepairBridge, store: getCouncilStore, owner: getSystemUserId() })));
-  } catch { console.log(JSON.stringify({ kongRead: "failed" })); }
-  const { configuredKongTechTeam, runKongTechTeam } = await import("../server/kong-tech-team");
-  const { state, ...counts } = await runKongTechTeam(await configuredKongTechTeam());
-  console.log(JSON.stringify({ kongTech: state, ...counts }));
+  // The same function and the same turn as the server's own clock (server/kong-round.ts): never the same round twice.
+  const { runConfiguredKongRound } = await import("../server/kong-round");
+  console.log(JSON.stringify(await runConfiguredKongRound(process.env, line => console.log(JSON.stringify(line)))));
 }
 main().then(() => process.exit(0), error => {
   const code = (error as { code?: unknown })?.code;

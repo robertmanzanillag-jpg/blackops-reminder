@@ -3,7 +3,7 @@
 // calls a paid model or creates a GitHub issue: the existing repair flow decides all of that.
 import { createHash, randomUUID } from "node:crypto";
 import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, keepKongTechMessages, kongTechTarget, kongTechUrgent, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
-  KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
+  KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, KONG_TECH_STALE_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
 import { kongTestsDropped, kongApiCheckAccounts, kongApiCheckNamespace, parseKongApiCheckState } from "@shared/kong-api-check";
 import { isKongPublishReport, kongPublishLines } from "@shared/kong-publish-report";
 import { readKongCloudCheck, readKongPublishChecks, type KongCloudChecks } from "./kong-publish-checks";
@@ -11,11 +11,16 @@ import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type Ko
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
 import type { KongPending, KongRelease } from "@shared/kong-watch-release";
-import { emptyKongWatchState, type KongWatchState } from "@shared/kong-watch-alerts";
-import { kongWatchCriticalLines, kongWatchNotices, kongWatchReport } from "@shared/kong-watch-view";
+import { emptyKongWatchState, parseKongWatchState, type KongWatchState } from "@shared/kong-watch-alerts";
+import { KONG_WATCH_REPORT_MAX, kongWatchCriticalLines, kongWatchNotices, kongWatchReport } from "@shared/kong-watch-view";
+import { joinKongReport, KONG_PEAK_INTERVAL_MS, kongAreasCriticalLines, kongAreasNotices, kongAreasReport, kongPeakHour, parseKongAreasState, type KongAreasState } from "@shared/kong-watch-areas";
+import { KONG_SIGNALS_PREFIX, kongSignalsNamespace } from "@shared/kong-watch-signals";
+import { kongAreasNamespace, kongWatchAreas, runKongAreas } from "./kong-watch-areas";
+import { kongPlaceOf } from "./kong-incident-place";
 import { createKongWatchGithub, type KongWatchGithub } from "./kong-watch-github";
 import { configuredKongDoors, probeKongDoors } from "./kong-watch-security";
-import { kongWasPublished, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
+import { kongWasPublished, kongWatchNamespace, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
+import { kongWatchSignals, parseKongSignalsState, saveKongSignals } from "./kong-watch-signals";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
 export const kongTechNamespace = (owner: string) => JSON.stringify(["kong-tech-team-v1", owner]);
@@ -28,7 +33,7 @@ export interface KongTechGithub {
 }
 export type KongTechDeps = {
   owner: string; store: RepairStore; env: Env; now: () => number; watch: () => Promise<KongTechPass>;
-  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; dailyNumbers?: KongDailyNumbers; release?: KongRelease | null; briefAt?: string | null;
+  readOps?: () => Promise<{ bugs: Array<{ summary: string; affectedUsers: number; occurrences: number }> | null; techHealth: KongTechHealth | null; dailyNumbers?: KongDailyNumbers; release?: KongRelease | null; signals?: unknown; briefAt?: string | null;
     agents?: Parameters<typeof readKongLegalChecks>[0]; legalChecks?: Parameters<typeof readKongLegalChecks>[2] }>;
   readAcademy?: () => Promise<KongTechOrg["academy"]>; lastReview?: () => Promise<string | null>;
   github?: KongTechGithub; bridge?: () => Promise<Bridge | undefined>;
@@ -36,11 +41,17 @@ export type KongTechDeps = {
   /** Has the release review approved this repair? Only then is it the owner's turn. */
   repairReviewed?: (key: string, prNumber: number) => Promise<boolean>;
   awaitingApproval?: () => Promise<number>;
+  /** Every city, its content and its images (KONG_WATCH_AREAS). */
+  readAreas?: (until: number) => Promise<KongAreasState>;
   /** Second watch only: absent while its flag is off. */
   watchGithub?: KongWatchGithub;
   probeDoors?: KongWatchRound["probeDoors"]; probeReady?: Parameters<typeof kongWasPublished>[0]["probe"]; sleep?: (ms: number) => Promise<void>;
   deliver?: (message: string, tag: string) => Promise<boolean>;
+  /** Measure nothing: only send what is already stored and due. */
+  storedOnly?: boolean;
 };
+/** The cities stop here, counted from the start of the round: the step that runs all this has five minutes. */
+const AREAS_UNTIL_MS = 150_000;
 const on = (env: Env, key: string) => env[key] === "true";
 const failure = (error: unknown) => { const code = (error as { code?: unknown })?.code; return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,50}$/.test(code) ? code : "UNAVAILABLE"; };
 
@@ -55,10 +66,10 @@ export function kongTechRepairPayload(row: KongTechIncident): KongRepairPayload 
 }
 
 /** The first watch alone keeps its text. With the second one: can KONG be published, then the day, always within the limit. */
-function buildReport(state: KongTechState, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number, first: string) {
+function buildReport(state: KongTechState, ran: "off" | "ran" | "failed", watched: KongWatchState, now: number, first: string, areas: string[] = []) {
   if (ran === "off") return buildKongTechReport(state, now);
   const report = buildKongTechReport(state, now, undefined, true);
-  const extra = (ran === "ran" ? kongWatchReport(watched, now, false).lines : ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."]).join("\n").slice(0, 1700);
+  const extra = joinKongReport(ran === "ran" ? kongWatchReport(watched, now, false).lines : ["La segunda vigilancia falló en la última revisión: errores internos, números, seguridad y publicación sin medir."], areas, KONG_WATCH_REPORT_MAX, 3796 - first.length - report.text.length);
   // He asked for one summary every night, also when there is nothing new.
   return { ...report, quiet: false, text: `${first}\n\n${report.text.slice(0, 3796 - first.length - extra.length).trimEnd()}\n\n${extra}` };
 }
@@ -70,6 +81,10 @@ function lateReport(stored: KongTechState["reports"][number] | undefined, day: s
 }
 
 const FINISHED = ["verified", "superseded_unclaimed", "superseded_old_branch"];
+/** Repaired and checked, and seen failing after that: the repair did not hold, and nobody may read that it is fixed. */
+export function kongCameBack(row: Pick<KongTechIncident, "open" | "lastSeenAt">, entry: { status: string; verifiedAt?: string }): boolean {
+  return entry.status === "verified" && row.open && (!entry.verifiedAt || Date.parse(row.lastSeenAt) > Date.parse(entry.verifiedAt));
+}
 /** "Falta que publiques" only when the change is positively among what is merged and not published. */
 function publicationState(entry: { status: string; prNumber?: number }, pending: Set<number> | null): string {
   if (entry.status !== "awaiting_deployment") return entry.status;
@@ -112,11 +127,58 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   // An unreadable state stops the round; it is never overwritten.
   const mutate = async (change: (state: KongTechState) => KongTechState | void) =>
     parseKongTechState(await deps.store.transact(namespace, async raw => { const state = parseKongTechState(raw); return JSON.stringify(kongTechStateSchema.parse(change(state) || state)); }));
+  // On peak nights every visit of the office is a round.
+  const areasOn = kongWatchAreas(deps.env), interval = areasOn && kongPeakHour(started) ? KONG_PEAK_INTERVAL_MS : KONG_TECH_INTERVAL_MS;
+  // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
+  let messages = 0;
+  const deliver = on(deps.env, "KONG_TECH_TEAM_MESSAGES_ENABLED") ? deps.deliver : undefined;
+  const send = async (choose: (current: KongTechState) => { key: string; group: string; text: string; kind: KongTechState["messages"][number]["kind"] } | null) => {
+    if (!deliver) return false;
+    const claim = randomUUID(); let item: ReturnType<typeof choose> = null;
+    await mutate(current => {
+      item = choose(current); if (!item) return;
+      const { key, group, kind } = item;
+      current.messages = [...current.messages.filter(row => row.key !== key), { key, group, kind, state: "sending" as const, claim, at: new Date(deps.now()).toISOString() }];
+      current.messages = keepKongTechMessages(current, deps.now());
+    });
+    const chosen = item as ReturnType<typeof choose>; if (!chosen) return false;
+    let result: "sent" | "unavailable" | "unknown" = "unknown";
+    try { result = await deliver(chosen.text, createHash("sha256").update(chosen.key).digest("hex").slice(0, 32)) ? "sent" : "unavailable"; } catch { /* unknown is never replayed */ }
+    if (result === "sent") messages++;
+    await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
+    return true;
+  };
+  const tellUrgent = async (watchV2: "off" | "ran" | "failed", watched: KongWatchState, areas: KongAreasState | null) => {
+    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => watchV2 === "off" ? nextKongTechNotice(current, kongTechUrgent(current), deps.now())
+      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...(areas ? kongAreasNotices(areas, current.messages) : []), ...kongTechUrgent(current, true)], deps.now(), [...kongWatchCriticalLines(watched), ...(areas ? kongAreasCriticalLines(areas) : [])]))) break;
+  };
+  const tellReport = async (stored: boolean) => {
+    // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
+    const day = kongTechReportDue(started);
+    if (day) await send(current => {
+      // Between rounds, only a report finished inside its own window: before 22:00 it still lacks the tests of each change.
+      if (stored && (!current.ready || kongTechReportDue(Date.parse(current.ready.checkedAt)) !== day)) return null;
+      const report = current.reports.find(item => item.day === day), prior = current.messages.find(row => row.key === `diario:${day}`);
+      if (!report || report.quiet || (prior && !(prior.state === "unavailable" && deps.now() - Date.parse(prior.at) >= 60 * 60_000))) return null;
+      return { key: `diario:${day}`, group: "diario", text: report.text, kind: "diario" };
+    });
+  };
+  // Whoever has messages on delivers, whoever measured: another runner may take every turn with its messages off.
+  const deliverStored = async () => {
+    if (!deliver) return messages;
+    const second = kongWatchV2(deps.env), watched: KongWatchState = second ? parseKongWatchState(await deps.store.read(kongWatchNamespace(deps.owner))) : emptyKongWatchState(), read = (key: string) => deps.store.read(key).catch(() => null);
+    // Told with the same data as the round that measured, so that the same case has the same name and is not told twice.
+    const signals = kongWatchSignals(deps.env) ? parseKongSignalsState(await read(kongSignalsNamespace(deps.owner))) : null; if (signals && signals.at === watched.at) watched.signals = signals; else watched.alerts = watched.alerts.filter(row => !row.id.startsWith(KONG_SIGNALS_PREFIX));
+    let areas: KongAreasState | null = null; if (areasOn) try { areas = parseKongAreasState(await read(kongAreasNamespace(deps.owner))); } catch { /* unreadable: nothing of the cities is told */ }
+    await tellUrgent(second ? "ran" : "off", watched, areas?.at && started - Date.parse(areas.at) <= KONG_TECH_STALE_MS ? areas : null); await tellReport(true);
+    return messages;
+  };
+  if (deps.storedOnly) return { state: "not_due" as const, messagesSent: await deliverStored() };
   let due = false;
-  await mutate(state => { due = !state.lastCheckAt || started - Date.parse(state.lastCheckAt) >= KONG_TECH_INTERVAL_MS; if (due) state.lastCheckAt = new Date(started).toISOString(); });
+  await mutate(state => { due = !state.lastCheckAt || started - Date.parse(state.lastCheckAt) >= interval; if (due) state.lastCheckAt = new Date(started).toISOString(); });
   // Between rounds, a publish is checked at once instead of waiting for its turn.
   const justPublished = !due && !!deps.probeReady && kongWatchV2(deps.env) && await kongWasPublished({ owner: deps.owner, store: deps.store, probe: deps.probeReady, sleep: deps.sleep });
-  if (!due) { if (!justPublished) return { state: "not_due" as const }; await mutate(state => { state.lastCheckAt = new Date(started).toISOString(); }); }
+  if (!due) { if (!justPublished) return { state: "not_due" as const, messagesSent: await deliverStored() }; await mutate(state => { state.lastCheckAt = new Date(started).toISOString(); }); }
 
   const pass = await deps.watch(), at = new Date(pass.at).toISOString();
   let state = await mutate(current => applyKongTechPass(current, pass));
@@ -124,15 +186,17 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   // Read-only context. Each source fails on its own and is then reported as not measured.
   let ops: KongTechOps = { checkedAt: at, ok: false, errorCode: "NOT_CONFIGURED", bugs: null, techHealth: null };
   let org: KongTechOrg = { checkedAt: at, kongRead: false, briefAt: null, legal: readKongLegalChecks([], started), legalAt: null, areas: {}, repairAt: null, reviewAt: await deps.lastReview?.().catch(() => null) ?? null, academy: await deps.readAcademy?.().catch(() => null) ?? null };
-  let health: KongTechHealth | null = null, numbers: KongDailyNumbers = null, release: KongRelease | null = null;
+  let health: KongTechHealth | null = null, numbers: KongDailyNumbers = null, release: KongRelease | null = null, ownSignals: unknown = null;
   if (deps.readOps) try {
     const read = await deps.readOps(), agents = read.agents || [], stamp = (value: string | null | undefined) => value ? new Date(value).toISOString() : null;
-    health = read.techHealth; numbers = read.dailyNumbers ?? null; release = read.release ?? null;
+    health = read.techHealth; numbers = read.dailyNumbers ?? null; release = read.release ?? null; ownSignals = read.signals ?? null;
     org = { ...org, kongRead: true, briefAt: stamp(read.briefAt), legal: readKongLegalChecks(agents, started, read.legalChecks), legalAt: stamp(agents.find(agent => agent.id === "legal_audit")?.lastRunAt), areas: readKongAreas(agents) };
     ops = { checkedAt: at, ok: true, errorCode: null, techHealth: null, bugs: read.bugs && { open: read.bugs.length, affectedUsers: read.bugs.reduce((sum, bug) => sum + bug.affectedUsers, 0),
       top: [...read.bugs].sort((a, b) => b.affectedUsers - a.affectedUsers || b.occurrences - a.occurrences).slice(0, 5).map(bug => bug.summary.slice(0, 200)) } };
   } catch (error) { ops = { ...ops, errorCode: failure(error) }; }
   state.ops = ops;
+  // Before the second watch, which reads that row. Its failure stops nothing.
+  if (kongWatchSignals(deps.env)) await saveKongSignals({ owner: deps.owner, store: deps.store, now: started, raw: ownSignals }).catch(() => undefined);
   const branch = kongReleaseBranch(deps.env), awaitingApproval = await deps.awaitingApproval?.().catch(() => null) ?? null;
   const ready: KongTechReady = { checkedAt: at, measured: false, reason: null, headSha: null, count: 0, changes: [], awaitingApproval, awaitingDeployment: [] };
   let pending: Set<number> | null = null;
@@ -149,7 +213,6 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   let watchV2: "off" | "ran" | "failed" = "off", watched: KongWatchState = emptyKongWatchState();
   let steps: KongPending["changes"] = [], tip: string | null = null;
   if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => ({ day: row.key.slice(7), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })), release, branch, github: deps.watchGithub, onPending: pending => { steps = pending.changes; tip = pending.headSha; } }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
-
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
   let entries = await bridge?.view().then(view => view.entries).catch(() => null) ?? null, sent = 0;
@@ -160,6 +223,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     let used = own.filter(entry => entry.receivedAt.slice(0, 10) === today).length, total = own.length;
     for (const row of openKongTechIncidents(state)) {
       if (row.target === "site") { links.set(row.cause, { state: "owner_only", key: null, sentAt: null, prNumber: null }); continue; }
+      // KONG recorded the same failure and knows where it is: that repair is followed, no second one is opened.
+      if (kongPlaceOf(row, entries)) continue;
       const payload = kongTechRepairPayload(row), key = repairKey(payload);
       // One open card per cause: a failure that comes and goes does not fill the journal shared with KONG's own errors.
       if (own.some(entry => entry.key === key || (entry.payload.sourceTaskId === payload.sourceTaskId && !FINISHED.includes(entry.status)))) continue;
@@ -178,8 +243,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   for (const row of state.incidents) {
     const mine = (entries || []).filter(item => item.payload.sourceTaskId === `vigilante:${row.cause}`);
     // An older card counts while it is unfinished; a finished one never explains a new episode.
-    const entry = mine.find(item => item.payload.generation === row.occurrences) || mine.filter(item => !FINISHED.includes(item.status)).at(-1);
-    if (entry) links.set(row.cause, { state: publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
+    const entry = kongPlaceOf(row, entries || []) || mine.find(item => item.payload.generation === row.occurrences) || mine.filter(item => !FINISHED.includes(item.status)).at(-1);
+    if (entry) links.set(row.cause, { state: kongCameBack(row, entry) ? "came_back" : publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
   }
   ready.awaitingDeployment = (entries || []).filter(entry => publicationState(entry, pending) === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
   // Tests are read once a report is due, only for what the second watch found pending, and never again after it went out.
@@ -192,48 +257,35 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   const first = kongPublishLines({ release: watched.release, failed: watchV2 === "failed", now: started, checks, approvals, together, dropped: kongTestsDropped(cloud?.state ?? null, watched.release?.sha ?? null, tip ?? null) }).join("\n").slice(0, 1700);
   const flow = await readFlow(deps, state, entries, at);
   org.repairAt = (entries || []).map(entry => entry.verifiedAt || "").sort().at(-1) || null;
-  state = await mutate(current => {
-    Object.assign(current, { ops, org, ready, flow });
-    for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
-    for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
+  // Written before the cities are read, with what is known of them, so that a round that dies there leaves its report.
+  let areas: KongAreasState | null = null; const cityLines = async (read: KongAreasState | null) => kongAreasReport(read ?? parseKongAreasState(await deps.store.read(kongAreasNamespace(deps.owner))), started);
+  let areaLines: string[] = areasOn ? await cityLines(null).catch(() => []) : [];
+  const keepReport = (current: KongTechState) => {
     const today = kongTechDay(started);
     if (reporting && reportDay !== today && current.reports.length) { const late = lateReport(current.reports.find(item => item.day === reportDay), reportDay!, started, first); current.reports = [...current.reports.filter(item => item.day !== reportDay), late].sort((a, b) => a.day.localeCompare(b.day)); }
     // With the second watch on, a report that went out stays as it was sent: what it said is what counts as told.
     if (watchV2 !== "off" && current.reports.some(item => item.day === today) && current.messages.some(row => row.key === `diario:${today}` && row.state !== "unavailable")) return;
-    current.reports = [...current.reports.filter(item => item.day !== today), buildReport(current, watchV2, watched, started, first)].slice(-KONG_TECH_BOUNDS.reports);
+    current.reports = [...current.reports.filter(item => item.day !== today), buildReport(current, watchV2, watched, started, first, areaLines)].slice(-KONG_TECH_BOUNDS.reports);
+  };
+  state = await mutate(current => {
+    Object.assign(current, { ops, org, ready, flow });
+    for (const row of current.incidents) { const link = links.get(row.cause); if (link) row.repair = link; }
+    for (const version of current.versions) version.changes ??= published.get(version.sha) ?? null;
+    keepReport(current);
   });
 
-  // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
-  let messages = 0;
-  if (on(deps.env, "KONG_TECH_TEAM_MESSAGES_ENABLED") && deps.deliver) {
-    const deliver = deps.deliver;
-    const send = async (choose: (current: KongTechState) => { key: string; group: string; text: string; kind: KongTechState["messages"][number]["kind"] } | null) => {
-      const claim = randomUUID(); let item: ReturnType<typeof choose> = null;
-      await mutate(current => {
-        item = choose(current); if (!item) return;
-        const { key, group, kind } = item;
-        current.messages = [...current.messages.filter(row => row.key !== key), { key, group, kind, state: "sending" as const, claim, at: new Date(deps.now()).toISOString() }];
-        current.messages = keepKongTechMessages(current, deps.now());
-      });
-      const chosen = item as ReturnType<typeof choose>; if (!chosen) return false;
-      let result: "sent" | "unavailable" | "unknown" = "unknown";
-      try { result = await deliver(chosen.text, createHash("sha256").update(chosen.key).digest("hex").slice(0, 32)) ? "sent" : "unavailable"; } catch { /* unknown is never replayed */ }
-      if (result === "sent") messages++;
-      await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
-      return true;
-    };
-    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => watchV2 === "off" ? nextKongTechNotice(current, kongTechUrgent(current), deps.now())
-      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...kongTechUrgent(current, true)], deps.now(), kongWatchCriticalLines(watched)))) break;
-    // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
-    const day = kongTechReportDue(started);
-    if (day) await send(current => {
-      const report = current.reports.find(item => item.day === day), prior = current.messages.find(row => row.key === `diario:${day}`);
-      if (!report || report.quiet || (prior && !(prior.state === "unavailable" && deps.now() - Date.parse(prior.at) >= 60 * 60_000))) return null;
-      return { key: `diario:${day}`, group: "diario", text: report.text, kind: "diario" };
-    });
+  await tellUrgent(watchV2, watched, null);
+  // Every city and its content, behind its own flag, once what is urgent has gone out. With KONG itself down there is nothing
+  // to add; a round that is already long leaves them for the next one; and a failure here stops nothing.
+  if (areasOn) {
+    const down = pass.checks.filter(check => !check.ok).length >= Math.max(1, pass.checks.length * 0.6), until = started + AREAS_UNTIL_MS;
+    try { areas = down || deps.now() >= until ? null : await deps.readAreas?.(until) ?? null; areaLines = await cityLines(areas); } catch { areaLines = ["La vigilancia por ciudades falló en la última revisión: ciudades y fotos sin medir."]; }
+    state = await mutate(current => { keepReport(current); });
+    if (areas) await tellUrgent(watchV2, watched, areas);
   }
+  await tellReport(false);
   return { state: "ran" as const, checks: pass.checks.length, failed: pass.checks.filter(check => !check.ok).length, skipped: pass.skipped.length, open: openKongTechIncidents(state).length,
-    repairsSent: sent, messagesSent: messages, watchV2, notMeasured: [...(ops.ok ? [] : ["ops"]), ...(ready.measured ? [] : ["ready"])], blockers: flow.blockers.map(item => item.code) };
+    repairsSent: sent, messagesSent: messages, watchV2, ...(areasOn ? { areas: areas ? "ran" as const : "not_measured" as const } : {}), notMeasured: [...(ops.ok ? [] : ["ops"]), ...(ready.measured ? [] : ["ready"])], blockers: flow.blockers.map(item => item.code) };
 }
 
 /** GET-only client for the fixed private KONG repository. */
@@ -262,14 +314,16 @@ export function createKongTechGithub(token: string, request: typeof fetch = fetc
 }
 
 /** The office wiring: council store, read-only KONG snapshot, repair journal and the existing owner channel. */
-export async function configuredKongTechTeam(env: NodeJS.ProcessEnv = process.env): Promise<KongTechDeps> {
+/** `limited`: the round's own store, which stops writing when its time is over (server/kong-round.ts). */
+export async function configuredKongTechTeam(env: NodeJS.ProcessEnv = process.env, limited?: RepairStore): Promise<KongTechDeps> {
   const [{ getCouncilStore }, { getSystemUserId }, { runKongTechWatch }] = await Promise.all([import("./agent-council-store"), import("./user-context"), import("./kong-tech-watch")]);
-  const owner = getSystemUserId(), store = await getCouncilStore(), githubToken = env.KONG_FACTORY_GITHUB_TOKEN?.trim();
+  const owner = getSystemUserId(), store = limited ?? await getCouncilStore(), githubToken = env.KONG_FACTORY_GITHUB_TOKEN?.trim();
   return { owner, store, env, now: Date.now, watch: () => runKongTechWatch(),
     ...(env.KONG_OFFICE_READ_TOKEN ? { readOps: async () => (await import("./office-kong")).readOfficeKongTech() } : {}),
     ...(githubToken ? { github: createKongTechGithub(githubToken), ...(kongWatchV2(env) ? { watchGithub: createKongWatchGithub(githubToken) } : {}) } : {}),
     probeReady: async () => (await import("./kong-tech-watch")).readKongReady(),
     probeDoors: doors => probeKongDoors(doors),
+    ...(kongWatchAreas(env) ? { readAreas: until => runKongAreas({ owner, store, now: Date.now, until }) } : {}),
     bridge: async () => (await import("./kong-repair-runtime")).getKongRepairBridge(),
     pull: async () => (await import("./kong-repair-pull")).readRepairPullStatus(store, owner, Date.now()),
     awaitingApproval: async () => { const raw = await store.read(JSON.stringify(["kong-mirror-reports-v1", owner])); return raw ? (JSON.parse(raw).entries as Array<{ status?: string }>).filter(entry => entry.status === "carded").length : 0; },

@@ -12,8 +12,8 @@ import { FACTORY_OPENAI_REQUEST_REJECTED_PATTERN, readOpenAiCacheUsage } from ".
 
 const limit = 250_000; // microUSD per repair
 const endpoint = "https://api.openai.com/v1/responses";
-async function runtime() {
-  const env = process.env, token = env.OPENAI_API_KEY;
+async function runtime(env: NodeJS.ProcessEnv) {
+  const token = env.OPENAI_API_KEY;
   if (env.KONG_CLOUD_WORKER_ENABLED !== "true" || !token || !/^sk-[A-Za-z0-9_-]{20,300}$/.test(token))
     throw Error("KONG_CLOUD_DISABLED");
   const path = env.OPENAI_SHARED_CREDIT_CONFIG;
@@ -39,19 +39,19 @@ async function runtime() {
   return { price, ledger, invoke, expires, token, remaining: Number(remaining) };
 }
 
-export async function kongCloudBudgetReady(): Promise<boolean> {
+export async function kongCloudBudgetReady(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   try {
-    const {price, remaining} = await runtime();
+    const {price, remaining} = await runtime(env);
     return factoryTextMaximumMicroUsd(price, 1024, 8192, true) <= Math.min(remaining, limit);
   } catch { return false; }
 }
 
 type Input = { key: string; prompt: string; signal: AbortSignal };
-export async function generateKongPatch(input: Input): Promise<string> {
+export async function generateKongPatch(input: Input, env: NodeJS.ProcessEnv = process.env): Promise<string> {
   input.signal.throwIfAborted();
   if (!input.key.trim() || input.key.length > 512 || !input.prompt.trim() || Buffer.byteLength(input.prompt) > 240000)
     throw Error("KONG_CLOUD_INPUT_INVALID");
-  const {price, ledger, invoke, expires, token} = await runtime().catch(() => { throw Error("KONG_CLOUD_BUDGET_UNAVAILABLE"); });
+  const {price, ledger, invoke, expires, token} = await runtime(env).catch(() => { throw Error("KONG_CLOUD_BUDGET_UNAVAILABLE"); });
   const key = "kong:" + apiEvidenceHash(input.key);
   const body = JSON.stringify({model: price.model, input: input.prompt, store: false, stream: false, tools: [],
     max_output_tokens: 8192, service_tier: "default"});
