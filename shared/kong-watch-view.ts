@@ -47,7 +47,7 @@ function releaseLine(release: KongWatchState["release"]): string | null {
   return `Fusionado y sin publicar: ${[waiting ? `${plural(waiting, "cambio", "cambios")} (${release.missing.slice(0, 5).map(row => `#${row.pr}`).join(", ")}${waiting > 5 ? "…" : ""})` : "", direct].filter(Boolean).join(" y ") || "no se sabe"}.${release.reason ? ` No está comprobado del todo: ${release.reason}.` : ""}`;
 }
 /** Extra lines for the report of the day. An alert counts for the day in which it was last seen, never for a later one. */
-export function kongWatchReport(state: KongWatchState, now: number): { lines: string[]; news: boolean } {
+export function kongWatchReport(state: KongWatchState, now: number, withRelease = true): { lines: string[]; news: boolean } {
   const today = kongTechDay(now), open = openKongWatchAlerts(state).filter(row => kongTechDay(row.seenAt) === today), { health, numbers, security, release, screens } = state;
   const results = security?.day === today ? security.results : [], unclear = results.filter(row => row.verdict === "no medida").length, exposed = results.filter(row => row.verdict === "abierta" || row.verdict === "dudosa").length;
   const show = (name: KongNumber) => { const row = numbers!.values[name]; return row?.last7Days == null ? null : `${KONG_NUMBERS[name]} ${row.last7Days} (antes ${row.previous7Days ?? "sin dato"})`; };
@@ -60,7 +60,7 @@ export function kongWatchReport(state: KongWatchState, now: number): { lines: st
     !results.length ? "Seguridad: no medido." : (exposed ? `Seguridad: ${plural(exposed, "puerta", "puertas")} de ${results.length} sin cerrar bien.` : unclear ? `Seguridad: ${results.length - unclear} de ${results.length} puertas cerradas; ${unclear} no se pudieron comprobar.` : `Seguridad: las ${results.length} puertas revisadas están cerradas.`) + files,
     !looked ? "Pantallas en el teléfono: no medido." : `Pantallas en el teléfono: ${failing ? `${failing} de ${looked} fallan` : `${looked} vistas, ninguna falla`}.`,
     ...(gaps.length ? [kongScreenGapText(gaps)] : []),
-    releaseLine(release),
+    withRelease ? releaseLine(release) : null,
   ].filter((line): line is string => line !== null) };
 }
 

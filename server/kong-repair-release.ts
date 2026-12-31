@@ -78,11 +78,13 @@ export function evaluateKongRelease(input: Evidence): ReleaseDecision {
 }
 
 type Delivery = (message:string,tag:string)=>Promise<boolean>;
-type Saved = ReleaseDecision & {claim?:string; lastAttempt?:number};
+type Hold = (prNumber:number,since:number)=>boolean;
+/** `reviewedAt`: when this exact version was first seen as reviewed. */
+type Saved = ReleaseDecision & {claim?:string; lastAttempt?:number; reviewedAt?:number};
 const namespace = (owner:string,key:string) => JSON.stringify(["kong-release-review-v1",owner,key]);
 
 export async function recordKongRelease(store: Pick<RepairStore,"transact">, owner:string, key:string,
-  decision:ReleaseDecision, files:Change[], deliver?:Delivery):Promise<ReleaseDecision> {
+  decision:ReleaseDecision, files:Change[], deliver?:Delivery, hold?:Hold):Promise<ReleaseDecision> {
   const id=namespace(owner,key), claim=randomUUID();
   const recorded:Saved = JSON.parse(await store.transact(id,async raw=>{
     const previous:Saved | null = raw ? JSON.parse(raw) : null;
@@ -95,7 +97,8 @@ export async function recordKongRelease(store: Pick<RepairStore,"transact">, own
       next.lastAttempt=previous.lastAttempt;
       next.claim=previous.claim;
     }
-    if (deliver && decision.reviewed && (decision.state==="needs_approval" || decision.automaticApproval) &&
+    if (decision.reviewed) next.reviewedAt=(same && previous?.reviewed && previous.reviewedAt) || decision.observedAt;
+    if (deliver && decision.reviewed && !hold?.(decision.prNumber,next.reviewedAt!) && (decision.state==="needs_approval" || decision.automaticApproval) &&
         (next.notification==="disabled" || (next.notification==="unavailable" && decision.observedAt-(next.lastAttempt||0)>=3600000))) {
       next.notification="sending"; next.claim=claim; next.lastAttempt=decision.observedAt;
     }
@@ -152,11 +155,11 @@ export async function readKongReleaseDecision(key:string):Promise<ReleaseDecisio
   const [{getSystemUserId},{getCouncilStore}]=await Promise.all([import("./user-context"),import("./agent-council-store")]);
   const raw=await (await getCouncilStore()).read(namespace(getSystemUserId(),key));
   if (!raw) return null;
-  const {claim,lastAttempt,...decision}=JSON.parse(raw) as Saved;
+  const {claim,lastAttempt,reviewedAt,...decision}=JSON.parse(raw) as Saved;
   return decision;
 }
 
-async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver?:Delivery) {
+async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver?:Delivery,hold?:Hold) {
   const [{getGitHubClient},{readProof}]=await Promise.all([import("./github-client"),import("./kong-repair-runtime")]);
   const github=await getGitHubClient(), [owner,name]=repo.split("/"), branch=kongRepairBranch();
   const prNumber=entry.prNumber!, scope={owner,repo:name}, pull={...scope,pull_number:prNumber};
@@ -188,7 +191,16 @@ async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver
   const decision=evaluateKongRelease({key:entry.key,prNumber,head,approvedBase:base,linked,liveBase:ref.data.object.sha,
     parent:commit.data.parents.length===1?commit.data.parents[0].sha:"",draft:pr.draft!==false,changedFiles:pr.changed_files,
     files,checks,qaReviewer,proof,now:Date.now()});
-  return recordKongRelease(store,ownerId,entry.key,decision,files,deliver);
+  return recordKongRelease(store,ownerId,entry.key,decision,files,deliver,hold);
+}
+
+/** One summary a night: a reviewed repair waits for the report that names it. Unreadable = it is told on its own. */
+export async function readNightlyHold(store:Pick<RepairStore,"read">,owner:string,now:number):Promise<(prNumber:number,since:number)=>boolean> {
+  try {
+    const [{kongTechNamespace},{parseKongTechState,kongNightlyHolds}]=await Promise.all([import("./kong-tech-team"),import("@shared/kong-tech-team")]);
+    const state=parseKongTechState(await store.read(kongTechNamespace(owner)));
+    return (prNumber,since)=>kongNightlyHolds(state,prNumber,since,now);
+  } catch {return ()=>false;}
 }
 
 // Invoked only by the explicit cloud job. GET/status/verification code paths
@@ -206,6 +218,7 @@ export async function runKongReleaseWorker() {
   const store=await getCouncilStore();
   const deliver:Delivery|undefined=process.env.KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED==="true"
     ? (message,tag)=>ownerDelivery(owner,message,tag):undefined;
+  const hold=await readNightlyHold(store,owner,Date.now());
   const candidates=(await bridge.view()).entries.filter(entry=>entry.prNumber && entry.issueUrl && entry.approvedBaseSha &&
     /^kong-repair:[a-f0-9]{64}$/.test(entry.key) && entry.status.startsWith("awaiting_"));
   const decisions=[];
@@ -213,7 +226,7 @@ export async function runKongReleaseWorker() {
   const start=(Math.floor(Date.now()/1800000)*5)%Math.max(1,candidates.length);
   for (const entry of [...candidates.slice(start),...candidates.slice(0,start)].slice(0,5)) {
     try {
-      const {prNumber,state,reason,classification,notification}=await review(entry,owner,store,deliver);
+      const {prNumber,state,reason,classification,notification}=await review(entry,owner,store,deliver,hold);
       decisions.push({prNumber,state,reason,classification,notification});
     } catch {decisions.push({prNumber:entry.prNumber,state:"hold",reason:"release_evidence_unavailable"});}
   }

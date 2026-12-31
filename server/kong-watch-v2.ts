@@ -20,6 +20,8 @@ export const latestKongStart = (previous: string | null, current: string | null)
 
 export type KongWatchRound = { owner: string; store: RepairStore; now: number; sha: string | null; bootAt: string | null; health: KongTechHealth | null; numbers: KongDailyNumbers;
   release: KongRelease | null; branch: string | null; github?: KongWatchGithub;
+  /** The steps read from the branch in this round, for the nightly report. */
+  onPending?: (pending: KongPending) => void;
   /** Absent = the doors are not measured in this round. */
   probeDoors?: (doors: KongDoor[]) => Promise<KongDoorResult[]>; doors: { doors: KongDoor[]; privateList: boolean }; reportsSent: Array<{ day: string; text: string }> };
 /** True when KONG runs another version, or started again, since the last round of this watch. Waits a little while it is starting. */
@@ -43,7 +45,7 @@ async function readRelease(round: KongWatchRound, before: KongWatchState, starte
   const running = round.sha ?? before.sha, { github, branch } = round, pulls = new Map<number, KongPull>(), proofs = new Map<number, KongProof>(), tried = new Set<number>(), asked = new Set<number>();
   let pending: KongPending | null = null, reason = !github ? "sin acceso de lectura al código de KONG" : !branch ? "falta indicar qué rama se publica" : !running ? "KONG no dijo qué versión tiene publicada" : null;
   if (github && branch && running) try {
-    pending = await github.pending(running, branch);
+    pending = await github.pending(running, branch); round.onPending?.(pending);
     const known = new Map(before.release?.sha === running ? before.release.missing.map(row => [row.pr, row]) : []), inside = new Set(before.release?.sha === running ? before.release.inside : []);
     const open = pending.related ? pending.changes.filter(row => !inside.has(row.pr)).slice(0, KONG_RELEASE_DETAILS) : [];
     for (const change of open) { const old = known.get(change.pr); if (old?.security != null) pulls.set(change.pr, { base: branch, mergedAt: old.mergedAt, security: old.security }); if (old?.proof === "falta") proofs.set(change.pr, "falta"); }

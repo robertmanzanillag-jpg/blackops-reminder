@@ -34,7 +34,7 @@ test("KONG repair dialog shows owner repair evidence and refreshes only with GET
 
   const now = Date.now();
   const minute = 60_000;
-  const signalAt = new Date(now - 29.5 * minute).toISOString();
+  const signalAt = new Date(now - 44.5 * minute).toISOString();
   const payload = {
     readiness: { bridgeEnabled: true, enginePinned: true, signingConfigured: true },
     pull: { lastSuccessfulSourceReadAt: signalAt, lastHttpStatus: 200, errorCode: "NONE" },
@@ -119,10 +119,9 @@ test("KONG repair dialog shows owner repair evidence and refreshes only with GET
   } };
   await refresh.click();
   await panel.getByText("Conexión verificada · En espera", { exact: false }).waitFor();
-  // Source contact still expires at 30m, while a maker's 30m schedule has a
-  // separately bounded 45m evidence window. Neither can extend cached time.
+  // Source and maker each have their own bounded 45m evidence window. Neither can extend cached time.
   reply = { status: 200, data: { ...payload,
-    pull: { ...payload.pull, lastSuccessfulSourceReadAt: new Date(now - 31 * minute).toISOString() },
+    pull: { ...payload.pull, lastSuccessfulSourceReadAt: new Date(now - 46 * minute).toISOString() },
     maker: { ...payload.maker, lastSuccessfulPollAt: new Date(now - 31 * minute).toISOString() },
   } };
   await refresh.click();await panel.getByText("Sin lectura reciente verificada", { exact: true }).waitFor();

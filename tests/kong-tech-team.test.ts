@@ -185,10 +185,10 @@ test("urgent messages go once per episode; a lost acknowledgement is never sent 
 });
 
 test("one daily report at the end of the day, and silence when nothing happened", async () => {
-  const quiet = round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true" } }); quiet.advance(11.5 * 3_600_000); await quiet.run();
-  assert.equal(kongTechReportDue(T0 + 11.5 * 3_600_000), "2026-12-30"); assert.equal(quiet.sent.length, 0); assert.equal(quiet.state().reports[0].quiet, true);
+  const quiet = round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true" } }); quiet.advance(12.5 * 3_600_000); await quiet.run();
+  assert.equal(kongTechReportDue(T0 + 12.5 * 3_600_000), "2026-12-30"); assert.equal(quiet.sent.length, 0); assert.equal(quiet.state().reports[0].quiet, true);
   const github = { branchHead: async () => SHA2, changes: async () => ({ count: 1, headSha: SHA2, changes: [{ pr: 7, title: "Mapa más rápido" }], complete: true }) };
-  const busy = round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true", KONG_RELEASE_BRANCH: "release/x" }, deps: { github } }); busy.advance(11 * 3_600_000 + 60_000);
+  const busy = round({ env: { KONG_TECH_TEAM_MESSAGES_ENABLED: "true", KONG_RELEASE_BRANCH: "release/x" }, deps: { github } }); busy.advance(12 * 3_600_000 + 60_000);
   for (let index = 0; index < 8; index++) { await busy.run(); busy.advance(HALF); }
   assert.equal(busy.sent.length, 1); assert.match(busy.sent[0], /Listo y sin publicar: 1 cambio\. Cambios #7\./);
   assert.equal(kongTechReportDue(Date.parse("2026-12-31T05:30:00Z")), "2026-12-30"); assert.equal(kongTechReportDue(Date.parse("2026-12-31T17:00:00Z")), null);
