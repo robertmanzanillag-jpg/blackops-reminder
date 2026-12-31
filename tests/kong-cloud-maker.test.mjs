@@ -83,6 +83,7 @@ test('disabled, untrusted, stale, sensitive and claimed sources do not spend',as
     const x=fixture(); mutate(x); await x.run(); assert.deepEqual(x.log,[]);
   }
   const x=fixture('server/checkout.ts'); await x.run(); assert.deepEqual(x.log,[]);
+  for(const path of ['client/screens/LoginScreen.tsx','client/screens/WalletScreen.tsx','server/refundTotals.ts','shared/OrderCard.ts','client/screens/misCompras.tsx']) { const y=fixture(path); assert.equal((await y.run()).skipped.FILE_NOT_ALLOWED,2,path); assert.deepEqual(y.log,[]); }
 });
 test('ambiguous execution and unsafe or malformed output are held',async()=>{
   for(const [answer,state] of [[null,'maker_unknown'],['not json','maker_failed'],[JSON.stringify({...patch,after:'const x = ('}),'maker_failed'],
