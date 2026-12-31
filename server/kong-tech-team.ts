@@ -11,11 +11,11 @@ import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type Ko
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
 import type { KongPending, KongRelease } from "@shared/kong-watch-release";
-import { emptyKongWatchState, type KongWatchState } from "@shared/kong-watch-alerts";
+import { emptyKongWatchState, parseKongWatchState, type KongWatchState } from "@shared/kong-watch-alerts";
 import { kongWatchCriticalLines, kongWatchNotices, kongWatchReport } from "@shared/kong-watch-view";
 import { createKongWatchGithub, type KongWatchGithub } from "./kong-watch-github";
 import { configuredKongDoors, probeKongDoors } from "./kong-watch-security";
-import { kongWasPublished, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
+import { kongWasPublished, kongWatchNamespace, kongWatchV2, runKongWatchV2, type KongWatchRound } from "./kong-watch-v2";
 import { kongReleaseBranch, kongRepairBranchOrNull, kongRepairLaneV2 } from "./kong-release-lane";
 
 export const kongTechNamespace = (owner: string) => JSON.stringify(["kong-tech-team-v1", owner]);
@@ -112,11 +112,50 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   // An unreadable state stops the round; it is never overwritten.
   const mutate = async (change: (state: KongTechState) => KongTechState | void) =>
     parseKongTechState(await deps.store.transact(namespace, async raw => { const state = parseKongTechState(raw); return JSON.stringify(kongTechStateSchema.parse(change(state) || state)); }));
+  // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
+  const deliverDue = async (watchV2: "off" | "ran" | "failed", watched: KongWatchState, stored: boolean) => {
+    let messages = 0;
+    if (!on(deps.env, "KONG_TECH_TEAM_MESSAGES_ENABLED") || !deps.deliver) return messages;
+    const deliver = deps.deliver;
+    const send = async (choose: (current: KongTechState) => { key: string; group: string; text: string; kind: KongTechState["messages"][number]["kind"] } | null) => {
+      const claim = randomUUID(); let item: ReturnType<typeof choose> = null;
+      await mutate(current => {
+        item = choose(current); if (!item) return;
+        const { key, group, kind } = item;
+        current.messages = [...current.messages.filter(row => row.key !== key), { key, group, kind, state: "sending" as const, claim, at: new Date(deps.now()).toISOString() }];
+        current.messages = keepKongTechMessages(current, deps.now());
+      });
+      const chosen = item as ReturnType<typeof choose>; if (!chosen) return false;
+      let result: "sent" | "unavailable" | "unknown" = "unknown";
+      try { result = await deliver(chosen.text, createHash("sha256").update(chosen.key).digest("hex").slice(0, 32)) ? "sent" : "unavailable"; } catch { /* unknown is never replayed */ }
+      if (result === "sent") messages++;
+      await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
+      return true;
+    };
+    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => watchV2 === "off" ? nextKongTechNotice(current, kongTechUrgent(current), deps.now())
+      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...kongTechUrgent(current, true)], deps.now(), kongWatchCriticalLines(watched)))) break;
+    // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
+    const day = kongTechReportDue(started);
+    if (day) await send(current => {
+      // Between rounds, only a report finished inside its own window: before 22:00 it still lacks the tests of each change.
+      if (stored && (!current.ready || kongTechReportDue(Date.parse(current.ready.checkedAt)) !== day)) return null;
+      const report = current.reports.find(item => item.day === day), prior = current.messages.find(row => row.key === `diario:${day}`);
+      if (!report || report.quiet || (prior && !(prior.state === "unavailable" && deps.now() - Date.parse(prior.at) >= 60 * 60_000))) return null;
+      return { key: `diario:${day}`, group: "diario", text: report.text, kind: "diario" };
+    });
+    return messages;
+  };
+  // Whoever has messages on delivers, whoever measured: another runner may take every turn with its messages off.
+  const deliverStored = async () => {
+    if (!on(deps.env, "KONG_TECH_TEAM_MESSAGES_ENABLED") || !deps.deliver) return 0;
+    const second = kongWatchV2(deps.env);
+    return deliverDue(second ? "ran" : "off", second ? parseKongWatchState(await deps.store.read(kongWatchNamespace(deps.owner))) : emptyKongWatchState(), true);
+  };
   let due = false;
   await mutate(state => { due = !state.lastCheckAt || started - Date.parse(state.lastCheckAt) >= KONG_TECH_INTERVAL_MS; if (due) state.lastCheckAt = new Date(started).toISOString(); });
   // Between rounds, a publish is checked at once instead of waiting for its turn.
   const justPublished = !due && !!deps.probeReady && kongWatchV2(deps.env) && await kongWasPublished({ owner: deps.owner, store: deps.store, probe: deps.probeReady, sleep: deps.sleep });
-  if (!due) { if (!justPublished) return { state: "not_due" as const }; await mutate(state => { state.lastCheckAt = new Date(started).toISOString(); }); }
+  if (!due) { if (!justPublished) return { state: "not_due" as const, messagesSent: await deliverStored() }; await mutate(state => { state.lastCheckAt = new Date(started).toISOString(); }); }
 
   const pass = await deps.watch(), at = new Date(pass.at).toISOString();
   let state = await mutate(current => applyKongTechPass(current, pass));
@@ -203,35 +242,7 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     current.reports = [...current.reports.filter(item => item.day !== today), buildReport(current, watchV2, watched, started, first)].slice(-KONG_TECH_BOUNDS.reports);
   });
 
-  // Owner messages: claimed before sending, so a lost acknowledgement is never sent twice.
-  let messages = 0;
-  if (on(deps.env, "KONG_TECH_TEAM_MESSAGES_ENABLED") && deps.deliver) {
-    const deliver = deps.deliver;
-    const send = async (choose: (current: KongTechState) => { key: string; group: string; text: string; kind: KongTechState["messages"][number]["kind"] } | null) => {
-      const claim = randomUUID(); let item: ReturnType<typeof choose> = null;
-      await mutate(current => {
-        item = choose(current); if (!item) return;
-        const { key, group, kind } = item;
-        current.messages = [...current.messages.filter(row => row.key !== key), { key, group, kind, state: "sending" as const, claim, at: new Date(deps.now()).toISOString() }];
-        current.messages = keepKongTechMessages(current, deps.now());
-      });
-      const chosen = item as ReturnType<typeof choose>; if (!chosen) return false;
-      let result: "sent" | "unavailable" | "unknown" = "unknown";
-      try { result = await deliver(chosen.text, createHash("sha256").update(chosen.key).digest("hex").slice(0, 32)) ? "sent" : "unavailable"; } catch { /* unknown is never replayed */ }
-      if (result === "sent") messages++;
-      await mutate(current => { const row = current.messages.find(entry => entry.claim === claim); if (row) row.state = result; });
-      return true;
-    };
-    for (let index = 0; index < KONG_TECH_BOUNDS.urgentPerDay + 1; index++) if (!await send(current => watchV2 === "off" ? nextKongTechNotice(current, kongTechUrgent(current), deps.now())
-      : nextKongTechNotice(current, [...kongWatchNotices(watched, current.messages, deps.now()), ...kongTechUrgent(current, true)], deps.now(), kongWatchCriticalLines(watched)))) break;
-    // The stored report was written during its own day; a late delivery never mixes in what happened afterwards.
-    const day = kongTechReportDue(started);
-    if (day) await send(current => {
-      const report = current.reports.find(item => item.day === day), prior = current.messages.find(row => row.key === `diario:${day}`);
-      if (!report || report.quiet || (prior && !(prior.state === "unavailable" && deps.now() - Date.parse(prior.at) >= 60 * 60_000))) return null;
-      return { key: `diario:${day}`, group: "diario", text: report.text, kind: "diario" };
-    });
-  }
+  const messages = await deliverDue(watchV2, watched, false);
   return { state: "ran" as const, checks: pass.checks.length, failed: pass.checks.filter(check => !check.ok).length, skipped: pass.skipped.length, open: openKongTechIncidents(state).length,
     repairsSent: sent, messagesSent: messages, watchV2, notMeasured: [...(ops.ok ? [] : ["ops"]), ...(ready.measured ? [] : ["ready"])], blockers: flow.blockers.map(item => item.code) };
 }

@@ -134,7 +134,8 @@ missing or invalid branch stops new work. Off = previous behavior.
 - Set both values in the repository variables, in the BlackOps web and in KONG, which needs its own matching change.
   The web must also have `KONG_CLOUD_WORKER_ENABLED=true`, or its issues are addressed to the local subscription
   worker and the cloud maker skips them (`NOT_FOR_CLOUD_MAKER`). Re-pin `KONG_REPAIR_CHECKER_ENGINE_COMMIT` on both
-  sides to a commit that contains this lane.
+  sides to a commit that contains this lane. The BlackOps web, KONG and the GitHub repository variable must hold the same
+  commit: an issue handed off with another one is skipped by the cloud maker (`ENGINE_PIN_MISMATCH`).
 
 **Order.** Every reader of the repair journal needs this code BEFORE V2 is enabled anywhere: the BlackOps web
 (Replit), `kong-cloud-repairs.yml` (main) and the office worker (`OFFICE_SOURCE_REF`), plus KONG's matching change.
@@ -196,6 +197,15 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   there too; `kong-repair-release.ts` sends its own message unless a report names it or the next one still can (36 hours).
   Events, venues and promo tables failing together are an emergency; one of them alone waits for the night.
 - `KONG_RELEASE_BRANCH`: also needed to list what is merged and not published.
+- `KONG_TECH_TEAM_WEB_ENABLED`: the same round inside the published web app (`server/kong-tech-team-web.ts`), at start and
+  every 15 minutes while it is awake. Without it the switches above do nothing in Replit: the web only shows the panel. It
+  needs `REPLIT_DEPLOYMENT=1`, so the editor's copy, which has another database, never sends anything. Code is read with
+  Replit's GitHub connection when `KONG_FACTORY_GITHUB_TOKEN` is absent.
+  The web and the cloud job may both be on: the round, each message and each handoff are claimed in the shared row before
+  acting (`tests/kong-tech-team-web.test.ts`). That holds only with the same database and the same `DEFAULT_USER_ID`.
+  Whoever has messages on delivers what is stored and due, also when the other one measured. Keep messages on in one side
+  only (Replit).
+  Autoscale runs only while a request keeps it awake: this uses that time, it does not promise the 22:00 report by itself.
 
 Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).
 

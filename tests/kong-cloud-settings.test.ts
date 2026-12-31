@@ -23,3 +23,7 @@ test("the web knows the published branch and the cloud maker, the lane and a pin
   let pinned: Buffer | null = null; try { pinned = execFileSync("git", ["show", `${env.KONG_REPAIR_CHECKER_ENGINE_COMMIT}:script/kong-repair-subscription-worker.mjs`], { stdio: ["ignore", "pipe", "ignore"] }); } catch { /* not in this checkout */ }
   if (pinned) assert.ok(pinned.equals(await readFile(new URL("../script/kong-repair-subscription-worker.mjs", import.meta.url))));
 });
+test("the web's rounds, incidents and nightly report are switched on for the published app only", async () => {
+  const sections = (await read(".replit")).split(/^(?=\[)/m), names = ["KONG_TECH_TEAM_WEB_ENABLED", "KONG_TECH_TEAM_REPAIRS_ENABLED", "KONG_TECH_TEAM_MESSAGES_ENABLED"];
+  for (const name of names) assert.deepEqual(sections.filter(part => part.includes(`${name} = "true"`)).map(part => part.split("\n")[0]), ["[userenv.production]"], name);
+});
