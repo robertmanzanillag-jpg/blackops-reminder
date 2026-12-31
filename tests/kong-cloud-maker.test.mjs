@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {REPOSITORY,BASE_BRANCH,canonicalJson} from '../script/kong-repair-subscription-worker.mjs';
 import {runKongCloudOnce} from '../script/kong-cloud-maker.mjs';
+import {REVIEW_RULES_FILE} from '../script/kong-repair-rules.mjs';
 import {failureCode,failingFrame,syntax} from '../script/kong-cloud-worker.ts';
 test('worker diagnostics expose only known codes and repository locations',()=>{
   const opaque=Object.assign(Error('private issue contents'),{code:'private connection information'});
@@ -46,7 +47,7 @@ function fixture(path='shared/math.ts') {
     issues:{createComment:async({body})=>log.push(body)}
   };
   const opts={env:{KONG_CLOUD_WORKER_ENABLED:'true',KONG_REPAIR_CHECKER_ENGINE_COMMIT:pin},github,ready:async()=>true,syntax,
-    generate:async({prompt,key:input})=>{assert.equal(input,key);assert.ok(prompt.includes(before));log.push('generate');return JSON.stringify(patch);}};
+    generate:async({prompt,key:input})=>{assert.equal(input,key);assert.ok(prompt.includes(before));log.prompt=prompt;assert.ok(Buffer.byteLength(prompt)<12000);log.push('generate');return JSON.stringify(patch);}};
   return {opts,log,refs,issue,key,github,run:()=>runKongCloudOnce(opts)};
 }
 
@@ -58,6 +59,15 @@ test('cloud claims one generation, validates a patch and re-reads the draft',asy
   assert.match(log.at(-1),/kong-repair-maker:/);
   assert.equal((await run()).state,'no_eligible_work');
   assert.equal(log.length,5);
+});
+test('the strict rules are in the prompt only with the reviewer on and for a listed file',async()=>{
+  const listed='shared/exampleList.ts';
+  const good=JSON.stringify({version:1,files:[listed],checks:{'Example proof':'.github/workflows/a.yml','Production build':'.github/workflows/a.yml'},proof:'Example proof'});
+  for(const [path,flag,strict,list=good] of [[listed,'true',false,''],[listed,'true',false,'{'],[listed,'true',true],[listed,undefined,false],[listed,'false',false],['shared/math.ts','true',false],['shared/math.ts',undefined,false]]) {
+    const x=fixture(path), read=x.github.repos.getContent; x.opts.env.KONG_AUTO_REVIEW_ENABLED=flag;
+    x.github.repos.getContent=async args=>{if(args.path!==REVIEW_RULES_FILE)return read(args);assert.equal(args.ref,base);assert.equal(flag,'true','not even asked with the reviewer off');if(!list)missing();return {data:{content:Buffer.from(list).toString('base64')}};}; await x.run().catch(()=>{});
+    assert.ok(x.log.prompt,path); assert.equal(/A strict checker refuses the draft/.test(x.log.prompt),strict,path+flag); assert.equal(/only keys, values and entries/.test(x.log.prompt),strict);
+  }
 });
 test('disabled, untrusted, stale, sensitive and claimed sources do not spend',async()=>{
   for(const mutate of [

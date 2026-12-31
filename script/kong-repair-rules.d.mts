@@ -1,0 +1,10 @@
+export const REVIEW_RULES_FILE: string;
+export type ReviewRules = { files: string[]; checks: Record<string, string>; proof: string };
+export function readReviewRules(text: unknown): ReviewRules | null;
+export function sourceTouchesArea(path: string, text: string, files: string[]): boolean;
+export function speaks(text: string): boolean;
+export function namedByError(message: string): string | null;
+export function plainRoute(route: string): boolean;
+export function sourceChangeProblem(path: string, before: string, after: string, files: string[]): string | null;
+export function repairTestProblem(text: string, path: string, before?: string): string | null;
+export function withoutTitles(patch: string): string;

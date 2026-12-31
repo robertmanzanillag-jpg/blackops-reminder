@@ -11,6 +11,8 @@ import { withKongCloudCheck } from "@shared/kong-publish-report";
 import { readKongMarks } from "./kong-watch-github";
 import { fenceUnclaimedRepair } from "./kong-repair-refresh";
 import { trustedProductionQaSources, parentCheckerReceipt, effectiveCommitStatusesPass, freshMakerHealth, MAKER_HEALTH_MAX_AGE_MS } from "./kong-repair-proof";
+import { autoReviewReceipt, KONG_AUTO_REVIEWER } from "./kong-auto-review-receipt";
+import { standingReviews } from "./kong-repair-reviews";
 import { createSharedOpenAiCreditLedger, type SharedCreditState } from "./shared-openai-credit-ledger";
 
 async function paidState(): Promise<"available" | "blocked_unknown_credit" | "unavailable"> {
@@ -86,18 +88,21 @@ export async function readProof(entry: RepairEntry, prNumber: number): Promise<R
     github.paginate(github.repos.listCommitStatusesForRef, { owner, repo, ref: pr.head.sha, per_page: 100 }),
   ]);
   const latestReviews = new Map<string, typeof reviews[number]>();
-  for (const review of reviews) latestReviews.set(review.user?.login || "", review);
+  for (const review of standingReviews(reviews)) latestReviews.set(review.user?.login || "", review);
   const effectiveReviews = [...latestReviews.values()];
   const reviewActors = new Set((process.env.KONG_REPAIR_REVIEW_ACTORS || "").split(",").map(value => value.trim()).filter(Boolean));
   const approved = effectiveReviews.find(review => review.state === "APPROVED" && review.commit_id === pr.head.sha && review.user?.login !== pr.user?.login &&
     reviewActors.has(review.user?.login || "") && ["OWNER", "MEMBER", "COLLABORATOR"].includes(review.author_association || ""));
   const readyResponse = await fetch("https://kongnightlife.com/api/ready", { redirect: "error", signal: AbortSignal.timeout(10000), headers: { "Cache-Control": "no-cache" } });
   const ready = readyResponse.ok ? await readyResponse.json() : null;
-  const parentChecked = await parentCheckerReceipt({ key: entry.key, sourceDigest: entry.sourceDigest, sourceTaskId: entry.payload.sourceTaskId, baseSha: entry.approvedBaseSha,
-    engineSourceCommit: entry.engineSourceCommit, headSha: pr.head.sha, prNumber, now: Date.now() }, async (repository, suffix) => {
+  const readKong = async (repository: string, suffix: string) => {
     if (![KONG_REPAIR_REPOSITORY, "robertmanzanillag-jpg/blackops-reminder"].includes(repository)) throw Error("REPAIR_RECEIPT_REPOSITORY_INVALID");
     return (await github.request({ method: "GET", url: `https://api.github.com/repos/${repository}/${suffix}` })).data;
-  });
+  };
+  const parentChecked = await parentCheckerReceipt({ key: entry.key, sourceDigest: entry.sourceDigest, sourceTaskId: entry.payload.sourceTaskId, baseSha: entry.approvedBaseSha,
+    engineSourceCommit: entry.engineSourceCommit, headSha: pr.head.sha, prNumber, now: Date.now() }, readKong);
+  const autoReviewed = await autoReviewReceipt({ repairKey: entry.key, sourceDigest: entry.sourceDigest || "", sourceTaskId: entry.payload.sourceTaskId, prNumber, headSha: pr.head.sha, baseSha: entry.approvedBaseSha || "",
+    baseBranch: pr.base.ref, engineSourceCommit: entry.engineSourceCommit === process.env.KONG_REPAIR_CHECKER_ENGINE_COMMIT ? entry.engineSourceCommit || "" : "" }, process.env, Date.now(), readKong);
   let regressionPassed = false, regressionRunId: number | undefined;
   for (const comment of [...comments].reverse()) {
     if (!["OWNER", "MEMBER", "COLLABORATOR"].includes(comment.author_association || "")) continue;
@@ -126,7 +131,7 @@ export async function readProof(entry: RepairEntry, prNumber: number): Promise<R
   }
   const cloud = await cloudCheck(github, pr.head.sha), cloudChecked = cloud === "success" && withKongCloudCheck("few", checks, cloud) === "ok";
   return { repository: KONG_REPAIR_REPOSITORY, headSha: pr.head.sha, mergeSha: pr.merge_commit_sha, merged: !!pr.merged,
-    maker: pr.user?.login || "", checker: parentChecked ? "trusted-parent-independent-checker" : approved?.user?.login || null, checkerHeadSha: parentChecked || approved ? pr.head.sha : null,
+    maker: pr.user?.login || "", checker: parentChecked ? "trusted-parent-independent-checker" : approved?.user?.login || (autoReviewed ? KONG_AUTO_REVIEWER : null), autoReviewed, checkerHeadSha: parentChecked || approved || autoReviewed ? pr.head.sha : null,
     cloudChecked, checksPassed: (cloudChecked || (cloud !== "failure" && checks.length > 0 && checks.every(check => check.head_sha === pr.head.sha && check.status === "completed" && check.conclusion === "success"))) &&
       !effectiveReviews.some(review => review.state === "CHANGES_REQUESTED") && effectiveCommitStatusesPass(statuses.filter(status => status.context !== KONG_API_CHECK_CONTEXT)),
     appQaPassed: regressionPassed, deployedSha: typeof ready?.sourceSha === "string" ? ready.sourceSha : null,

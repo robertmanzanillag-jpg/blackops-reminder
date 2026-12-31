@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { RepairEntry, RepairProof, RepairStore } from "./kong-repair-bridge";
 import { kongRepairBranch } from "./kong-release-lane";
+import { standingReviews } from "./kong-repair-reviews";
 
 const repo = "robertmanzanillag-jpg/kong-nightlife";
 const sha = /^[0-9a-f]{40}$/;
@@ -18,7 +19,7 @@ export type ReleaseDecision = {
   state: "hold" | "needs_approval";
   reason: string; reviewed: boolean; headSha: string; baseSha: string; prNumber: number;
   automaticApproval: boolean; deployment: "unavailable"; notification: Notice;
-  observedAt: number;
+  observedAt: number; autoReviewed?: boolean;
 };
 
 // Cloud maker produces one replacement and one new test. Default to manual
@@ -67,9 +68,12 @@ export function evaluateKongRelease(input: Evidence): ReleaseDecision {
   if (!p.checksPassed || (!p.cloudChecked && (!input.checks.every(c=>c.head_sha===input.head && c.status==="completed" && c.conclusion==="success") ||
       !input.checks.some(c=>c.app?.slug==="github-actions" && c.name==="Production build"))))
     return {...decision,reason:"tested_build_required"};
-  if (!input.qaReviewer || input.qaReviewer.toLowerCase()===p.maker.toLowerCase())
-    return {...decision,reason:"independent_app_qa_required"};
+  const personQa=!!input.qaReviewer && input.qaReviewer.toLowerCase()!==p.maker.toLowerCase();
+  // Another AI may take the person's place. Its receipt is signed for this exact head; it
+  // never gives a standing approval: the owner always decides, whatever the size of the change.
+  if (!personQa && p.autoReviewed!==true) return {...decision,reason:"independent_app_qa_required"};
   decision.reviewed=true;
+  if (!personQa) return {...decision,autoReviewed:true,state:"needs_approval",reason:"robert_approval_required"};
   if (decision.classification === "major") return {...decision,state:"needs_approval",reason:"robert_approval_required"};
   if (input.draft) return {...decision,reason:"draft_pr"};
   // Standing permission covers only verified simple fixes. There's no reviewed
@@ -113,7 +117,8 @@ export async function recordKongRelease(store: Pick<RepairStore,"transact">, own
     "https://github.com/"+repo+"/pull/"+recorded.prNumber,
     "Versión revisada "+recorded.headSha+" · base "+recorded.baseSha,
     files.length+" archivos modificados. "+names.join(", "),
-    "Compilación y pruebas de producción, revisión independiente y App QA aprobadas para esta versión.",
+    recorded.autoReviewed ? "Compilación y pruebas aprobadas. La revisó otra IA (Claude), no una persona, y nadie la probó a mano." :
+      "Compilación y pruebas de producción, revisión independiente y App QA aprobadas para esta versión.",
     "Riesgo: "+(recorded.automaticApproval?"cambio visual limitado.":"requiere revisar el alcance en la solicitud."),
     "No se ha publicado. Para descartarlo, cierra la solicitud sin combinarla.",
   ].join("\n");
@@ -176,7 +181,7 @@ async function review(entry:RepairEntry,ownerId:string,store:RepairStore,deliver
   const pr=latest.data;
   const authorized=new Set((process.env.KONG_REPAIR_REVIEW_ACTORS||"").split(",").map(s=>s.trim().toLowerCase()).filter(Boolean));
   const byActor=new Map<string,typeof reviews[number]>();
-  for (const item of reviews) byActor.set(item.user?.login?.toLowerCase()||"",item);
+  for (const item of standingReviews(reviews)) byActor.set(item.user?.login?.toLowerCase()||"",item);
   // A GitHub review, not an issue comment or a substring like "not passed".
   // The signer attests to the new regression and all five required QA scouts.
   const qaReviewer=[...byActor.entries()].find(([login,item])=>authorized.has(login) &&
