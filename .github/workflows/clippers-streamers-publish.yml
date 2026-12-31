@@ -168,7 +168,11 @@ jobs:
       # exits without approving, downloading or writing anything while none is ready.
       # Off: CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED='false'. The lane kill switch also stops it.
       # TikTok needs CLIPPERS_TIKTOK_AUDIT_APPROVED='true', set only after TikTok approves the app for public posts.
+      # A failure here never skips the render below; the last step reports it.
       - name: Publish through the Social Hub
+        id: hub_publish
+        continue-on-error: true
+        timeout-minutes: 8
         if: steps.gate.outputs.run == 'true' && github.event_name == 'workflow_run' && vars.CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED != 'false'
         env:
           NODE_ENV: production
@@ -186,7 +190,7 @@ jobs:
           CLIPPERS_STREAMER_CLOUD_KILL_SWITCH: ${{ vars.CLIPPERS_STREAMER_CLOUD_KILL_SWITCH || 'false' }}
           CLIPPERS_STREAMER_CLOUD_DESTINATIONS: ${{ vars.CLIPPERS_STREAMER_CLOUD_DESTINATIONS }}
           CLIPPERS_STREAMER_CLOUD_DAILY_PER_DESTINATION: ${{ vars.CLIPPERS_STREAMER_CLOUD_DAILY_PER_DESTINATION }}
-          CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES: '10'
+          CLIPPERS_STREAMER_CLOUD_RUN_DEADLINE_MINUTES: '5'
         run: node --import tsx script/clippers-streamer-cloud-worker.mjs --hub --respect-interval
 
       - name: Download and render live-approved clips
@@ -251,3 +255,9 @@ jobs:
           PREVIEW_COMPLETED: ${{ github.event.repository.private == false && steps.render_clips.outcome == 'success' }}
           RENDER_CONFIRMED: ${{ steps.render_clips.outcome == 'success' && steps.review_media.outcome == 'success' && steps.review_media.outputs.artifact-id != '' }}
         run: node --import tsx script/clippers-streamer-cloud-worker.mjs --finish-renders
+
+      - name: Report a failed Social Hub publication
+        if: always() && steps.hub_publish.outcome == 'failure'
+        run: |
+          echo "::error::The Social Hub publishing step failed. The render steps ran on their own; see that step's log."
+          exit 1
