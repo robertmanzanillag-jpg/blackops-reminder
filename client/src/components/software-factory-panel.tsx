@@ -125,7 +125,7 @@ export function SoftwareFactoryPanel() {
   const data = query.isError ? undefined : query.data;
   const fixedCents = Math.round(Number(fixed) * 100);
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button className="absolute bottom-3 left-3 z-[110] border border-cyan-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-software-factory">Fábrica de software</Button></DialogTrigger>
+    <DialogTrigger asChild><Button className="max-sm:h-9 max-sm:px-3 max-sm:text-xs border border-cyan-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-software-factory">Fábrica de software</Button></DialogTrigger>
     <DialogContent className="z-[250] max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Fábrica de software</DialogTitle>

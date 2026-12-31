@@ -47,7 +47,7 @@ export function OfficeVerificationPanel({ ownerId }: { ownerId: string }) {
 
   return <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
     <DialogPrimitive.Trigger asChild>
-      <Button className="absolute bottom-16 left-3 z-[110] border border-emerald-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-office-verification">Verificación y mejora</Button>
+      <Button className="max-sm:h-9 max-sm:px-3 max-sm:text-xs border border-emerald-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-office-verification">Verificación y mejora</Button>
     </DialogPrimitive.Trigger>
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-[240] bg-black/80" />

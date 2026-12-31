@@ -47,6 +47,7 @@ declare module 'three' {
     constructor(fov?: number, aspect?: number, near?: number, far?: number);
     aspect: number;
     updateProjectionMatrix(): void;
+    lookAt(x: number, y: number, z: number): void;
   }
   export class Fog { constructor(color: string | number, near?: number, far?: number); }
   export class HemisphereLight extends Object3D {
@@ -60,9 +61,24 @@ declare module 'three' {
   export class SphereGeometry extends BufferGeometry { constructor(radius?: number, widthSegments?: number, heightSegments?: number); }
   export class CylinderGeometry extends BufferGeometry { constructor(radiusTop?: number, radiusBottom?: number, height?: number, radialSegments?: number); }
   export class TorusGeometry extends BufferGeometry { constructor(radius?: number, tube?: number, radialSegments?: number, tubularSegments?: number); }
-  export class Material { dispose(): void; }
-  export class MeshStandardMaterial extends Material { constructor(parameters?: { color?: string | number; roughness?: number }); }
-  export class SpriteMaterial extends Material { constructor(parameters?: { map?: Texture; depthTest?: boolean }); }
+  export class Material { dispose(): void; opacity: number; visible: boolean; }
+  export class Color { constructor(color?: string | number); set(color: string | number): this; }
+  export class PointLight extends Object3D { constructor(color?: string | number, intensity?: number, distance?: number, decay?: number); color: Color; intensity: number; }
+  export class IcosahedronGeometry extends BufferGeometry { constructor(radius?: number, detail?: number); }
+  export class ConeGeometry extends BufferGeometry { constructor(radius?: number, height?: number, radialSegments?: number); }
+  export class CapsuleGeometry extends BufferGeometry { constructor(radius?: number, length?: number, capSegments?: number, radialSegments?: number); }
+  export class PlaneGeometry extends BufferGeometry { constructor(width?: number, height?: number); }
+  export class RingGeometry extends BufferGeometry { constructor(innerRadius?: number, outerRadius?: number, thetaSegments?: number); }
+  export class EdgesGeometry extends BufferGeometry { constructor(geometry: BufferGeometry, thresholdAngle?: number); }
+  export class QuadraticBezierCurve3 { constructor(a: Vector3, b: Vector3, c: Vector3); getPoint(t: number, target?: Vector3): Vector3; }
+  export class TubeGeometry extends BufferGeometry { constructor(path: QuadraticBezierCurve3, tubularSegments?: number, radius?: number, radialSegments?: number); }
+  export class MeshBasicMaterial extends Material { constructor(parameters?: { color?: string | number; map?: Texture; transparent?: boolean; opacity?: number; blending?: number; depthWrite?: boolean; toneMapped?: boolean }); color: Color; }
+  export class LineBasicMaterial extends Material { constructor(parameters?: { color?: string | number; transparent?: boolean; opacity?: number }); color: Color; }
+  export class LineSegments extends Object3D { constructor(geometry?: BufferGeometry, material?: Material); }
+  export const AdditiveBlending: number;
+  export const ACESFilmicToneMapping: number;
+  export class MeshStandardMaterial extends Material { constructor(parameters?: { color?: string | number; roughness?: number; metalness?: number; flatShading?: boolean; emissive?: string | number; emissiveIntensity?: number }); color: Color; emissive: Color; emissiveIntensity: number; }
+  export class SpriteMaterial extends Material { constructor(parameters?: { map?: Texture; depthTest?: boolean; color?: string | number; transparent?: boolean; opacity?: number; blending?: number; depthWrite?: boolean }); color: Color; }
   export class Mesh extends Object3D { constructor(geometry?: BufferGeometry, material?: Material); }
   export class Sprite extends Object3D { constructor(material?: SpriteMaterial); }
   export class Texture { colorSpace: string; dispose(): void; }
@@ -74,6 +90,8 @@ declare module 'three' {
   export class WebGLRenderer {
     constructor(parameters?: { canvas?: HTMLCanvasElement; antialias?: boolean; alpha?: boolean; powerPreference?: WebGLPowerPreference });
     outputColorSpace: string;
+    toneMapping: number;
+    toneMappingExposure: number;
     info: { render: { calls: number } };
     setPixelRatio(value: number): void;
     setClearColor(color: string | number): void;
@@ -96,4 +114,8 @@ declare module 'three/addons/controls/OrbitControls.js' {
     removeEventListener(type: 'change', listener: () => void): void;
     dispose(): void;
   }
+}
+declare module 'three/addons/geometries/RoundedBoxGeometry.js' {
+  import { BufferGeometry } from 'three';
+  export class RoundedBoxGeometry extends BufferGeometry { constructor(width?: number, height?: number, depth?: number, segments?: number, radius?: number); }
 }

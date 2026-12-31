@@ -49,7 +49,7 @@ export function OfficeRosterPanel() {
 
   return <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
     <DialogPrimitive.Trigger asChild>
-      <Button className="absolute bottom-28 left-3 z-[110] border border-sky-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-office-roster">Todos los agentes</Button>
+      <Button className="max-sm:h-9 max-sm:px-3 max-sm:text-xs border border-sky-200/30 bg-slate-950 text-white hover:bg-slate-800" data-testid="open-office-roster">Todos los agentes</Button>
     </DialogPrimitive.Trigger>
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-[200] bg-black/60" />

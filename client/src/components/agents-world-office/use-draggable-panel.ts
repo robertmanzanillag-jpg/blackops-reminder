@@ -16,6 +16,10 @@ const MARGIN = 8;
  * bottom-right chat launcher live there. 4.5rem = 72 px.
  */
 export const PANEL_BOTTOM_RESERVE = 72;
+/** Set on the panels' container by the page: height taken by its bottom-left buttons, which wrap on phones. */
+export const OFFICE_DOCK_RESERVE = "--office-dock-reserve";
+/** Sent on `window` when the toolbar or those buttons change size, so the panels measure again. */
+export const OFFICE_LAYOUT_EVENT = "office-layout";
 /** A dragged panel may be placed as low as this much height above the reserved band; it then scrolls. */
 export const PANEL_MIN_HEIGHT = 120;
 
@@ -88,6 +92,11 @@ function containerFrame(element: HTMLElement | null) {
   return { origin: { left: rect.left + parent.clientLeft, top: rect.top + parent.clientTop }, size: { width: parent.clientWidth, height: parent.clientHeight } };
 }
 
+function bottomReserve(element: HTMLElement | null) {
+  const dock = element ? Number.parseFloat(getComputedStyle(element).getPropertyValue(OFFICE_DOCK_RESERVE)) : NaN;
+  return Math.max(PANEL_BOTTOM_RESERVE, Number.isFinite(dock) ? dock : 0);
+}
+
 export function useDraggablePanel(id: string) {
   const ref = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<PanelOffset | null>(() => (typeof window === "undefined" ? null : readStored(id)));
@@ -100,7 +109,7 @@ export function useDraggablePanel(id: string) {
   };
   const clampToContainer = useCallback((next: PanelOffset) => {
     const box = ref.current?.getBoundingClientRect();
-    return clampPanelPosition(next, { width: box?.width ?? 320, height: box?.height ?? 200 }, visibleArea(), PANEL_BOTTOM_RESERVE);
+    return clampPanelPosition(next, { width: box?.width ?? 320, height: box?.height ?? 200 }, visibleArea(), bottomReserve(ref.current));
   }, []);
 
   // Cap the panel's height (CSS variable --float-avail) so its bottom edge always stays above the
@@ -109,17 +118,19 @@ export function useDraggablePanel(id: string) {
     const element = ref.current;
     if (!element) return;
     const measure = () => {
-      const next = availablePanelHeight(element.offsetTop, visibleArea());
+      const next = availablePanelHeight(element.offsetTop, visibleArea(), bottomReserve(element));
       setAvailable(current => (current === next ? current : next));
     };
     measure();
     window.addEventListener("resize", measure);
+    window.addEventListener(OFFICE_LAYOUT_EVENT, measure);
     window.addEventListener("scroll", measure, true);
     const parent = element.offsetParent;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     if (parent) observer?.observe(parent);
     return () => {
       window.removeEventListener("resize", measure);
+      window.removeEventListener(OFFICE_LAYOUT_EVENT, measure);
       window.removeEventListener("scroll", measure, true);
       observer?.disconnect();
     };
