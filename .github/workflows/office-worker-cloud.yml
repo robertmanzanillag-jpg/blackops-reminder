@@ -224,8 +224,18 @@ jobs:
           KONG_REPAIR_LANE_V2: ${{ vars.KONG_REPAIR_LANE_V2 || 'false' }}
           KONG_RELEASE_BRANCH: ${{ vars.KONG_RELEASE_BRANCH }}
           KONG_REPAIR_BRIDGE_ENABLED: 'true'
-          # Read-only use here: what is merged and not yet published in the private KONG repository.
+          # Reading here: what is merged and not yet published in the private KONG repository.
           KONG_FACTORY_GITHUB_TOKEN: ${{ secrets.KONG_FACTORY_GITHUB_TOKEN }}
+          # Repairs without the web awake. KONG's errors are always read; 'false' switches that off.
+          KONG_REPAIR_PULL_ENABLED: ${{ vars.KONG_REPAIR_PULL_ENABLED || 'true' }}
+          # Off unless the variable is 'true'. On: opens one private KONG issue per repair (three a day, three at once).
+          KONG_REPAIR_HANDOFF_ENABLED: ${{ vars.KONG_REPAIR_HANDOFF_ENABLED || 'false' }}
+          KONG_REPAIR_CHECKER_ENGINE_COMMIT: ${{ vars.KONG_REPAIR_CHECKER_ENGINE_COMMIT }}
+          KONG_CLOUD_WORKER_ENABLED: ${{ vars.KONG_CLOUD_WORKER_ENABLED || 'false' }}
+          KONG_REPAIR_SOURCE_ACTORS: ${{ vars.KONG_REPAIR_SOURCE_ACTORS }}
+          KONG_REPAIR_REVIEW_ACTORS: ${{ vars.KONG_REPAIR_REVIEW_ACTORS }}
+          # The same secret as above, under the name the repair bridge reads, and only while the handoff is on.
+          GITHUB_TOKEN: ${{ vars.KONG_REPAIR_HANDOFF_ENABLED == 'true' && secrets.KONG_FACTORY_GITHUB_TOKEN || '' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           if [ ! -f script/kong-tech-team.ts ]; then echo "kong tech team absent in the office source"; exit 0; fi
@@ -429,7 +439,7 @@ jobs:
   clips-dispatch:
     if: >-
       github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
-      vars.BLACKROOM_CLOUD_CLIPS_ENABLED == 'true' &&
+      (vars.BLACKROOM_CLOUD_CLIPS_ENABLED == 'true' || vars.KONG_CLOUD_WORKER_ENABLED == 'true') &&
       (inputs.target == '' || inputs.target == 'auto')
     concurrency:
       group: blackroom-clips-dispatch
@@ -440,6 +450,7 @@ jobs:
       actions: write
     steps:
       - name: Dispatch Black Room cloud clips every 3 h
+        if: vars.BLACKROOM_CLOUD_CLIPS_ENABLED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -453,3 +464,21 @@ jobs:
           fi
           gh api -X POST "repos/$REPO/actions/workflows/blackroom-cloud-clips.yml/dispatches" -f ref=main -f 'inputs[dry_run]=false'
           echo "clips: dispatched (previous run: ${last:-none})"
+
+      - name: Dispatch the KONG repairs every half hour
+        # GitHub drops most ticks of that workflow's own schedule (it really ran every 4 to 9 hours). Same workflow, same
+        # caps: one repair per run, three handoffs a day and the credit ledger. Its concurrency group stops overlaps.
+        if: ${{ !cancelled() && vars.KONG_CLOUD_WORKER_ENABLED == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          last="$(gh api "repos/$REPO/actions/workflows/kong-cloud-repairs.yml/runs?per_page=1" --jq '.workflow_runs[0].created_at // ""')"
+          now="$(date -u +%s)"
+          if [ -n "$last" ] && [ $(( now - $(date -u -d "$last" +%s) )) -lt $(( 25 * 60 )) ]; then
+            echo "kong repairs: last run $last is recent; not dispatching"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/workflows/kong-cloud-repairs.yml/dispatches" -f ref=main
+          echo "kong repairs: dispatched (previous run: ${last:-none})"
