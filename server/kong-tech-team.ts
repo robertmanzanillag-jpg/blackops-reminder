@@ -4,8 +4,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { applyKongTechPass, buildKongTechReport, describeKongTechIncident, kongTechDay, kongTechReportDue, kongTechStateSchema, keepKongTechMessages, kongTechTarget, kongTechUrgent, nextKongTechNotice, openKongTechIncidents, parseKongTechState, readKongAreas, readKongLegalChecks,
   KONG_TECH_BOUNDS, KONG_TECH_INTERVAL_MS, type KongTechChange, type KongTechFlow, type KongTechIncident, type KongTechOps, type KongTechOrg, type KongTechPass, type KongTechReady, type KongTechState } from "@shared/kong-tech-team";
+import { kongTestsDropped, kongApiCheckAccounts, kongApiCheckNamespace, parseKongApiCheckState } from "@shared/kong-api-check";
 import { isKongPublishReport, kongPublishLines } from "@shared/kong-publish-report";
-import { readKongPublishChecks } from "./kong-publish-checks";
+import { readKongCloudCheck, readKongPublishChecks, type KongCloudChecks } from "./kong-publish-checks";
 import { KONG_REPAIR_REPOSITORY, repairKey, type createKongRepairBridge, type KongRepairPayload, type RepairStore } from "./kong-repair-bridge";
 import type { KongTechHealth } from "@shared/kong-watch-health";
 import type { KongDailyNumbers } from "@shared/kong-watch-numbers";
@@ -146,8 +147,8 @@ export async function runKongTechTeam(deps: KongTechDeps) {
 
   // Second watch, behind its own flag. Its failure never stops the first one.
   let watchV2: "off" | "ran" | "failed" = "off", watched: KongWatchState = emptyKongWatchState();
-  let steps: KongPending["changes"] = [];
-  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => ({ day: row.key.slice(7), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })), release, branch, github: deps.watchGithub, onPending: pending => { steps = pending.changes; } }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
+  let steps: KongPending["changes"] = [], tip: string | null = null;
+  if (kongWatchV2(deps.env)) try { watched = await runKongWatchV2({ owner: deps.owner, store: deps.store, now: started, sha: pass.sha, bootAt: pass.bootAt ?? null, health, numbers, probeDoors: deps.probeDoors, doors: configuredKongDoors(deps.env), reportsSent: state.messages.filter(row => row.kind === "diario" && row.state !== "unavailable").map(row => ({ day: row.key.slice(7), text: state.reports.find(report => `diario:${report.day}` === row.key)?.text ?? "" })), release, branch, github: deps.watchGithub, onPending: pending => { steps = pending.changes; tip = pending.headSha; } }); watchV2 = "ran"; } catch { watchV2 = "failed"; }
 
   // Incidents → existing repair journal. That flow keeps its evidence rules, capacity, budget and review.
   const bridge = await deps.bridge?.().catch(() => undefined);
@@ -183,9 +184,12 @@ export async function runKongTechTeam(deps: KongTechDeps) {
   ready.awaitingDeployment = (entries || []).filter(entry => publicationState(entry, pending) === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
   // Tests are read once a report is due, only for what the second watch found pending, and never again after it went out.
   const reportDay = kongTechReportDue(started), reporting = watchV2 !== "off" && !!reportDay && !state.messages.some(row => row.key === `diario:${reportDay}` && row.state !== "unavailable");
-  const checks = reporting && watched.release?.measured ? await readKongPublishChecks(deps.watchGithub, steps.filter(step => watched.release!.missing.some(row => row.pr === step.pr)), branch, deps.now) : null, approvals: number[] = [];
+  // KONG's checks in the cloud (server/kong-api-checks.ts). Off = as if they did not exist. On = all of it together must have been run too.
+  const cloud: KongCloudChecks | null = reporting && on(deps.env, "KONG_API_CHECKS_ENABLED") ? await deps.store.read(kongApiCheckNamespace(deps.owner)).then(raw => ({ state: parseKongApiCheckState(raw), accounts: kongApiCheckAccounts(deps.env) }), () => null).catch(() => null) : null;
+  const wanted = reporting && on(deps.env, "KONG_API_CHECKS_ENABLED"), together = wanted ? (tip ? await readKongCloudCheck(deps.watchGithub, cloud, tip) : null) ?? "error" as const : null;
+  const checks = reporting && watched.release?.measured ? await readKongPublishChecks(deps.watchGithub, steps.filter(step => watched.release!.missing.some(row => row.pr === step.pr)), branch, deps.now, cloud) : null, approvals: number[] = [];
   if (watchV2 !== "off" && deps.repairReviewed) for (const entry of (entries || []).filter(item => item.prNumber && item.status.startsWith("awaiting_") && item.status !== "awaiting_deployment").slice(-10)) if (await deps.repairReviewed(entry.key, entry.prNumber!).catch(() => false)) approvals.push(entry.prNumber!);
-  const first = kongPublishLines({ release: watched.release, failed: watchV2 === "failed", now: started, checks, approvals }).join("\n").slice(0, 1700);
+  const first = kongPublishLines({ release: watched.release, failed: watchV2 === "failed", now: started, checks, approvals, together, dropped: kongTestsDropped(cloud?.state ?? null, watched.release?.sha ?? null, tip ?? null) }).join("\n").slice(0, 1700);
   const flow = await readFlow(deps, state, entries, at);
   org.repairAt = (entries || []).map(entry => entry.verifiedAt || "").sort().at(-1) || null;
   state = await mutate(current => {
