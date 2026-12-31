@@ -243,3 +243,16 @@ Con `CLIPPERS_AUTO_APPROVE_ENABLED=true` el publicador cloud aprueba sin revisi�
 - `CLIPPERS_AUTO_APPROVE_DAILY_CAP_PER_ACCOUNT` (defecto 3) — tope de posts auto-aprobados por cuenta y día.
 - `CLIPPERS_AUTO_APPROVE_BLOCKLIST` — lista negra manual: `creatorKey` (`twitch:<id>`, `youtube:<channelId>`) o `creatorGroupId`, separados por comas.
 - Auditoría: `cloudPublish.autoApprovals` (regla, evidencia revisada, fila `pending_actions` marcada `approved_by=clippers-auto-approve-policy`).
+
+## Publicación directa por el Social Hub (sin Metricool)
+
+El paso `Publish through the Social Hub` de `clippers-streamers-publish.yml` (`--hub`) aprueba por política y programa en el Social Hub. Antes de tocar nada comprueba las cuentas; si ninguna está lista sale sin aprobar, descargar ni escribir, así que no se acumulan clips viejos. Sigue mandando el límite de antigüedad de la fuente, el tope de 3 auto-aprobados por cuenta y día, las prohibiciones, los takedowns, la lista negra y `CLIPPERS_STREAMER_CLOUD_KILL_SWITCH`.
+
+Para que publique hacen falta:
+
+1. La cuenta clipper conectada en `/social-hub`. TikTok se reconoce por `@usuario` exacto y Facebook por el id de la página; una cuenta de otra marca nunca coincide.
+2. TikTok: la auditoría de la app aprobada y `CLIPPERS_TIKTOK_AUDIT_APPROVED=true` (variable, no secreto). Sin auditoría TikTok sólo admite publicaciones privadas y el paso se detiene. El dominio del hub también debe estar verificado en TikTok.
+3. En el servidor del hub: `SOCIAL_HUB_AUTO_APPROVE_BRANDS` incluye `clippers-streamers`, `SOCIAL_HUB_PUBLISHING_ENABLED=true` y `SOCIAL_HUB_SCHEDULER=on`.
+4. Facebook de Clipwave Miami sólo entra si se lista en `CLIPPERS_STREAMER_CLOUD_DESTINATIONS`. El hub no tiene borradores: listarla aquí equivale a publicar directo, sin la puerta de mediana de 1k que usaba Metricool.
+
+Bloqueos en el log: `account_not_connected`, `tiktok_audit_pending`, `hub_brand_not_preapproved`, `hub_not_publishing`, `recent_failures`. Apagar: `CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED=false`. El interruptor detiene ejecuciones nuevas; lo ya programado se cancela en el panel del hub. `published` en TikTok significa que TikTok aceptó el envío, no que el video ya sea visible.
