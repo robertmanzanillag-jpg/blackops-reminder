@@ -86,6 +86,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           KONG_CLOUD_WORKER_ENABLED: 'true'
           KONG_CLOUD_RELEASE_REVIEW_ENABLED: 'true'
+          KONG_API_CHECKS_ENABLED: ${{ vars.KONG_API_CHECKS_ENABLED || 'false' }}
           KONG_RELEASE_OWNER_BINDING: ${{ vars.KONG_RELEASE_OWNER_BINDING }}
           KONG_CLOUD_OWNER_NOTIFICATIONS_ENABLED: 'true'
           KONG_CLOUD_REPAIR_KEY: ${{ inputs.repair_key }}
