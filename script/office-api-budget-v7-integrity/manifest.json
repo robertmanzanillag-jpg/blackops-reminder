@@ -63,7 +63,7 @@
     },
     {
       "path": "server/office-anthropic-credits.ts",
-      "sha256": "2e609b91b24c78948d5d1a92291cb0b782a4c816d763f84f3f9d67a34610f13a"
+      "sha256": "f1ab55944a5a0ef8a36b76e896de7fd9157596f27a0179f3075137d78422180a"
     },
     {
       "path": "server/office-execution.ts",
