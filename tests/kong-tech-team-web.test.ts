@@ -80,3 +80,40 @@ test("only the published app with its switch starts rounds", async () => {
   assert.equal(startConfiguredKongTechTeam(on, async () => { runs++; }), true); assert.equal(startConfiguredKongTechTeam(on, async () => { runs++; }), false);
   await new Promise(setImmediate); assert.equal(runs, 1); stopConfiguredKongTechTeam();
 });
+
+/** 21:00 to 09:00 in Miami, both every 15 minutes, with the job always first: it takes every turn. */
+async function wholeNight(jobMessages: boolean, failing: string[] = []) {
+  const f = runners(failing), counts = { job: 0, web: 0 }; f.clock.now = NIGHT - 61 * 60_000;
+  const quiet = { env: { ...f.make("job").env, KONG_TECH_TEAM_MESSAGES_ENABLED: String(jobMessages) } }, times: number[] = [];
+  for (let index = 0; index < 48; index++) {
+    if ((await runKongTechTeam(f.make("job", quiet))).state === "ran") counts.job++;
+    f.clock.now += 60_000; const before = f.sent.length;
+    if ((await runKongTechTeam(guardKongTechRound(f.make("web")))).state === "ran") counts.web++;
+    if (f.sent.length > before) times.push(f.clock.now);
+    f.clock.now += 14 * 60_000;
+  }
+  return { ...f, counts, times };
+}
+test("the job measures all night with its messages off: the web still sends the 22:00 report, once", async () => {
+  const f = await wholeNight(false);
+  assert.deepEqual(f.counts, { job: 24, web: 0 }); assert.equal(f.sent.length, 1); assert.match(f.sent[0], /^web: /);
+  assert.equal(new Date(f.times[0]).toISOString(), "2026-12-31T03:01:00.000Z");
+  assert.deepEqual(f.state().messages.map(row => [row.key, row.state]), [["diario:2026-12-30", "sent"]]);
+});
+test("urgent notices found by a runner with its messages off are sent by the other one, once", async () => {
+  const f = await wholeNight(false, ["events", "venues", "promo-tables"]), messages = f.state().messages;
+  assert.equal(f.counts.web, 0); assert.ok(messages.some(row => row.kind === "urgente")); assert.equal(messages.filter(row => row.kind === "diario").length, 1);
+  assert.equal(f.sent.length, messages.length); assert.ok(f.sent.every(text => text.startsWith("web: ")));
+});
+test("with both senders on, a whole night gives exactly one report", async () => {
+  assert.equal((await wholeNight(true)).sent.length, 1);
+  // Also when both deliver the same stored report at the same instant.
+  const f = runners(), off = { env: { ...f.make("job").env, KONG_TECH_TEAM_MESSAGES_ENABLED: "false" } }; await runKongTechTeam(f.make("job", off)); f.clock.now += 60_000;
+  const both = await Promise.all([runKongTechTeam(f.make("job")), runKongTechTeam(guardKongTechRound(f.make("web")))]);
+  assert.deepEqual(both.map(row => row.state), ["not_due", "not_due"]); assert.equal(f.sent.length, 1);
+});
+test("a report written before 22:00 waits for the round that finishes it", async () => {
+  const f = runners(), off = { env: { ...f.make("job").env, KONG_TECH_TEAM_MESSAGES_ENABLED: "false" } }; f.clock.now = NIGHT - 5 * 60_000; await runKongTechTeam(f.make("job", off));
+  f.clock.now = NIGHT; await runKongTechTeam(f.make("web")); assert.equal(f.sent.length, 0);
+  f.clock.now += HALF; await runKongTechTeam(f.make("job", off)); await runKongTechTeam(f.make("web")); assert.equal(f.sent.length, 1);
+});

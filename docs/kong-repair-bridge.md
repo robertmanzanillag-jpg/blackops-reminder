@@ -203,6 +203,8 @@ council namespace `kong-tech-team-v1`. Screen: "Equipo técnico de KONG" in the 
   Replit's GitHub connection when `KONG_FACTORY_GITHUB_TOKEN` is absent.
   The web and the cloud job may both be on: the round, each message and each handoff are claimed in the shared row before
   acting (`tests/kong-tech-team-web.test.ts`). That holds only with the same database and the same `DEFAULT_USER_ID`.
+  Whoever has messages on delivers what is stored and due, also when the other one measured. Keep messages on in one side
+  only (Replit).
   Autoscale runs only while a request keeps it awake: this uses that time, it does not promise the 22:00 report by itself.
 
 Optional root field of KONG's operations snapshot, absent today: `legalChecks` (checkType, passed, ranAt).

@@ -26,8 +26,9 @@ async function webRound() {
   let token = process.env.KONG_FACTORY_GITHUB_TOKEN?.trim();
   // Replit's GitHub connection, the one the handoff already uses. Without it the report says "no medido".
   if (!token) try { token = ((await (await (await import("./github-client")).getGitHubClient()).auth()) as { token?: string }).token; } catch { /* not connected */ }
-  const { state, ...counts } = await runKongTechTeam(guardKongTechRound(await configuredKongTechTeam({ ...process.env, ...(token ? { KONG_FACTORY_GITHUB_TOKEN: token } : {}) })));
-  if (state !== "not_due") console.log(JSON.stringify({ kongTech: state, ...counts }));
+  const result = await runKongTechTeam(guardKongTechRound(await configuredKongTechTeam({ ...process.env, ...(token ? { KONG_FACTORY_GITHUB_TOKEN: token } : {}) })));
+  const { state, ...counts } = result;
+  if (state !== "not_due" || ("messagesSent" in result && result.messagesSent)) console.log(JSON.stringify({ kongTech: state, ...counts }));
 }
 
 let stopLoop: (() => void) | undefined;
