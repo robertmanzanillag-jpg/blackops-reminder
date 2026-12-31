@@ -1,14 +1,19 @@
 // GET-only reader of the private KONG repository for the second watch. Built only when KONG_TECH_WATCH_V2 is on.
 import { isSecurityChange, isUndo, type KongChangeFiles, type KongPending, type KongPull } from "@shared/kong-watch-release";
+import { KONG_API_CHECK_CONTEXT } from "@shared/kong-api-check";
 import type { KongCheckRun } from "@shared/kong-publish-report";
 import { KONG_REPAIR_REPOSITORY } from "./kong-repair-bridge";
 
+export type KongMark = { context: string; state: string; creator: string | null; at: string };
+export const readKongMarks = (rows: unknown): KongMark[] => { if (!Array.isArray(rows)) throw Error("GITHUB_READ_INVALID"); return rows.map(row => ({ context: String(row?.context), state: String(row?.state), creator: typeof row?.creator?.login === "string" ? row.creator.login : null, at: String(row?.created_at) })); };
 export interface KongWatchGithub {
   /** What `to` (a branch or a commit) has after `running`. */
   pending(running: string, to: string): Promise<KongPending>;
   pull(number: number): Promise<KongPull>;
   /** Name and tests of a merged pull request, for the nightly report. */
-  checks?(number: number): Promise<{ title: string; base: string; mergeSha: string | null; /** null = GitHub says this access has no permission to read them. */ runs: KongCheckRun[] | null; total: number; statuses: Array<{ state: string }> | null; statusTotal: number }>;
+  checks?(number: number): Promise<{ title: string; head: string; base: string; mergeSha: string | null; /** null = GitHub says this access has no permission to read them. */ runs: KongCheckRun[] | null; total: number; statuses: Array<{ state: string }> | null; statusTotal: number }>;
+  /** Marks of a commit with who wrote them, newest first. */
+  marks?(sha: string): Promise<KongMark[]>;
   /** The files that differ between `parent` and `merged`, with their content id in the four commits. */
   files(commits: { parent: string; merged: string; running: string; head: string }): Promise<KongChangeFiles>;
 }
@@ -76,12 +81,15 @@ export function createKongWatchGithub(token: string, request: typeof fetch = fet
     async checks(number) {
       const pull = await get(`pulls/${number}`), head = pull?.head?.sha;
       if (pull?.number !== number || typeof pull.title !== "string" || typeof pull.base?.ref !== "string" || !SHA.test(head)) throw Error("GITHUB_READ_INVALID");
+      // The mark of our own cloud check is judged apart (shared/kong-api-check.ts).
+      const cloud = (row: { context?: unknown }) => row.context === KONG_API_CHECK_CONTEXT;
       const found = await allowed(`commits/${head}/check-runs?filter=latest&per_page=100`);
       const status = await allowed(`commits/${head}/status?per_page=100`);
       if (status && (!Array.isArray(status.statuses) || !Number.isSafeInteger(status.total_count) || status.sha !== head)) throw Error("GITHUB_READ_INVALID");
       if (found && (!Array.isArray(found.check_runs) || !Number.isSafeInteger(found.total_count) || found.check_runs.some((run: { head_sha?: unknown }) => run.head_sha !== head))) throw Error("GITHUB_READ_INVALID");
-      return { title: pull.title, base: pull.base.ref, mergeSha: pull.merged_at && SHA.test(pull.merge_commit_sha) ? pull.merge_commit_sha : null, statusTotal: status?.total_count ?? 0, statuses: !status ? null : status.statuses.map((row: { state?: unknown }) => ({ state: String(row.state) })), total: found?.total_count ?? 0, runs: !found ? null : found.check_runs.map((run: KongCheckRun) => ({ name: String(run.name), status: String(run.status), conclusion: run.conclusion ?? null })) };
+      return { title: pull.title, head, base: pull.base.ref, mergeSha: pull.merged_at && SHA.test(pull.merge_commit_sha) ? pull.merge_commit_sha : null, statusTotal: (status?.total_count ?? 0) - (status?.statuses.filter(cloud).length ?? 0), statuses: !status ? null : status.statuses.filter((row: { context?: unknown }) => !cloud(row)).map((row: { state?: unknown }) => ({ state: String(row.state) })), total: found?.total_count ?? 0, runs: !found ? null : found.check_runs.map((run: KongCheckRun) => ({ name: String(run.name), status: String(run.status), conclusion: run.conclusion ?? null })) };
     },
+    marks: async sha => readKongMarks(await get(`commits/${sha}/statuses?per_page=100`)),
     async files({ parent, merged, running, head }) {
       const out = { parent: new Map<string, string>(), merged: new Map<string, string>(), running: new Map<string, string>(), head: new Map<string, string>() }, empty: Folder = new Map(); let read = 0;
       const walk = async (prefix: string, ids: Array<string | null>) => {

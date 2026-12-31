@@ -64,8 +64,8 @@ export function evaluateKongRelease(input: Evidence): ReleaseDecision {
       input.parent !== input.approvedBase) return {...decision,reason:"production_base_changed"};
   if (!p.maker || !p.checker || p.checker.toLowerCase()===p.maker.toLowerCase() || p.checkerHeadSha !== input.head)
     return {...decision,reason:"independent_review_required"};
-  if (!p.checksPassed || !input.checks.every(c=>c.head_sha===input.head && c.status==="completed" && c.conclusion==="success") ||
-      !input.checks.some(c=>c.app?.slug==="github-actions" && c.name==="Production build"))
+  if (!p.checksPassed || (!p.cloudChecked && (!input.checks.every(c=>c.head_sha===input.head && c.status==="completed" && c.conclusion==="success") ||
+      !input.checks.some(c=>c.app?.slug==="github-actions" && c.name==="Production build"))))
     return {...decision,reason:"tested_build_required"};
   if (!input.qaReviewer || input.qaReviewer.toLowerCase()===p.maker.toLowerCase())
     return {...decision,reason:"independent_app_qa_required"};
