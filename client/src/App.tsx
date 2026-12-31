@@ -24,6 +24,7 @@ const CeoDashboardPage = lazy(() => import("@/pages/ceo-dashboard"));
 const AutomationManagerPage = lazy(() => import("@/pages/automation-manager"));
 const ToolsPage = lazy(() => import("@/pages/tools"));
 const AgentsOfficePage = lazy(() => import("@/pages/agents-office"));
+const KongCrewPage = lazy(() => import("@/pages/kong-crew"));
 const AgentChatPage = lazy(() => import("@/pages/agent-chat"));
 const RevenueEnginePage = lazy(() => import("@/pages/revenue-engine-simple"));
 const RevenueEngineAdvancedPage = lazy(() => import("@/pages/revenue-engine"));
@@ -57,6 +58,7 @@ type AuthMe = {
 };
 
 function AuthenticatedRouter() {
+  const [path] = useLocation();
   const { data: auth, isLoading, isError: authError, refetch: retryAuth } = useQuery<AuthMe>({
     queryKey: ["auth-me"],
     queryFn: async () => {
@@ -103,7 +105,7 @@ function AuthenticatedRouter() {
 
   return (
     <>
-      <div className="fixed right-3 top-3 z-50 flex items-center gap-2 rounded-lg border border-white/10 bg-black/80 px-2 py-1 text-xs text-zinc-300 backdrop-blur">
+      <div className={`${path === "/agents-office/kong" ? "absolute" : "fixed"} right-3 top-3 z-50 flex items-center gap-2 rounded-lg border border-white/10 bg-black/80 px-2 py-1 text-xs text-zinc-300 backdrop-blur`}>
         <span className="max-w-[160px] truncate">{auth.user?.username || auth.user?.id}</span>
         {auth.usingDevFallback && <span className="rounded border border-amber-400/30 px-1.5 py-0.5 text-amber-200">dev</span>}
         {auth.sessionBacked && (
@@ -129,6 +131,7 @@ function AuthenticatedRouter() {
           <Route path="/tools" component={ToolsPage} />
           <Route path="/agents-office" component={AgentsOfficePage} />
           <Route path="/agents-office/panel" component={AgentsOfficePage} />
+          <Route path="/agents-office/kong" component={KongCrewPage} />
           <Route path="/agent-chat" component={AgentChatPage} />
           <Route path="/revenue-engine/advanced" component={RevenueEngineAdvancedPage} />
           <Route path="/revenue-engine" component={RevenueEnginePage} />

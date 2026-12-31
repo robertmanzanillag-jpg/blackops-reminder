@@ -1432,6 +1432,7 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
               {workspace.isOwner && <Link href="/agents-office/panel" className="rounded-xl bg-cyan-100 px-3 py-2 text-xs font-bold text-slate-950 shadow-xl shadow-black/30 hover:bg-white" data-testid="office-open-central-panel">
                 Panel completo
               </Link>}
+              {workspace.isOwner && <Link href="/agents-office/kong" className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white shadow-xl shadow-black/30 hover:bg-violet-500" data-testid="open-kong-crew">Equipo de KONG</Link>}
               {workspace.isOwner && <OfficeRepairsPanel />}
               {workspace.isOwner && <AgentVitalityButton />}
               {workspace.isOwner && <div data-testid="office-kong-repairs-slot">

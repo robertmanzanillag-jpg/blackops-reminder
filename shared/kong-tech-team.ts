@@ -3,6 +3,7 @@
 // Every text is built from stored records: what was not measured is said to be "no medido".
 import { z } from "zod";
 import { isKongPublishReport, kongReportApproves } from "./kong-publish-report";
+import { kongCrewExtras } from "./kong-crew";
 
 export const KONG_TECH_INTERVAL_MS = 30 * 60_000;
 export const KONG_TECH_STALE_MS = 2 * 60 * 60_000;
@@ -395,6 +396,7 @@ export function kongTechView(state: KongTechState, now: number) {
       return { id: target.id, label: target.label, ok: last?.ok ?? null, ms: last?.ok ? last.ms : null, bytes: last?.ok && target.baseBytes ? last.b : null, detail: last && !last.ok ? kongTechCodeText(last.c) : null, p95: today?.p95 ?? null, trend: kongTechTrend(state, target.id, now) }; }),
     recovered: state.incidents.flatMap(row => row.episodes.map(item => ({ id: row.cause, label: kongTechTarget(row.target)?.label || row.target, kind: row.kind, times: row.occurrences, closedAt: item.closedAt, ...item.learning }))).sort((a, b) => b.closedAt.localeCompare(a.closedAt)).slice(0, 10),
     ready: state.ready, flow: state.flow, bugs: state.ops?.bugs || null, techHealth: state.ops?.techHealth || null, notMeasured: kongTechNotMeasured(state), report: state.reports.at(-1) || null,
+    crew: kongCrewExtras(state),
   };
 }
 export type KongTechView = NonNullable<ReturnType<typeof kongTechView>>;
