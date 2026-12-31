@@ -33,7 +33,7 @@ export function KongInvitationsPanel() {
     finally { setSaving(false); }
   };
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button className="absolute bottom-14 left-3 z-[110] border border-lime-200/30 bg-slate-950 text-white" data-testid="open-kong-invitations">Invitaciones a DJs</Button></DialogTrigger>
+    <DialogTrigger asChild><Button className="max-sm:h-9 max-sm:px-3 max-sm:text-xs border border-lime-200/30 bg-slate-950 text-white" data-testid="open-kong-invitations">Invitaciones a DJs</Button></DialogTrigger>
     <DialogContent className="max-h-[85vh] overflow-y-auto border-lime-200/20 bg-slate-950 text-white">
       <DialogTitle>Invitaciones a DJs · KONG</DialogTitle>
       <DialogDescription>Coordinador local externo, con la misma carrera y vida de la empresa. Apps Script conserva el único envío autorizado. Esta oficina recibe resultados; no ejecuta ni duplica el correo.</DialogDescription>

@@ -1,5 +1,6 @@
 import { CompanyOffice } from "@/components/company-office/company-office";
 import { SoftwareFactoryPanel } from "@/components/software-factory-panel";
+import { OFFICE_DOCK_RESERVE, OFFICE_LAYOUT_EVENT } from "@/components/agents-world-office/use-draggable-panel";
 import { OfficeRepairsPanel } from "@/components/office-repairs-panel";
 import { KongInvitationsPanel } from "@/components/kong-invitations-panel";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1065,20 +1066,25 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
   const handoffKey = ownerOfficeStorageKey(OFFICE_GITHUB_HANDOFF_KEY, ownerId);
   const officeMapRef = useRef<HTMLDivElement | null>(null);
   const primaryToolbarRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const toolbar = primaryToolbarRef.current;
     const map = officeMapRef.current;
     if (!toolbar || !map) return;
 
-    const alignAcademy = () => {
-      // Both are positioned relative to the same section. The toolbar wraps on phones.
+    const dock = dockRef.current;
+    const alignPanels = () => {
+      // All are positioned relative to the same section. The toolbar and the bottom buttons wrap on phones.
       map.style.setProperty("--office-mobile-tools-bottom", `${toolbar.offsetTop + toolbar.offsetHeight}px`);
+      map.style.setProperty(OFFICE_DOCK_RESERVE, `${dock ? dock.offsetHeight + 24 : 0}px`);
+      window.dispatchEvent(new Event(OFFICE_LAYOUT_EVENT));
     };
-    alignAcademy();
-    const observer = new ResizeObserver(alignAcademy);
+    alignPanels();
+    const observer = new ResizeObserver(alignPanels);
     observer.observe(toolbar);
+    if (dock) observer.observe(dock);
     return () => observer.disconnect();
-  }, []);
+  }, [workspace.isOwner]);
   // Agent-chat thread per popup contact: later messages continue the same conversation.
   const agentChatThreadsRef = useRef<Record<string, string>>({});
   const [selectedAgent, setSelectedAgent] = useState<Agent>(agents[0]);
@@ -1367,11 +1373,14 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
     <div className="h-screen overflow-hidden bg-[#05060a] text-foreground">
       <section className="relative h-full overflow-hidden bg-black bg-[linear-gradient(90deg,rgba(148,163,184,0.035)_1px,transparent_1px),linear-gradient(rgba(148,163,184,0.035)_1px,transparent_1px)] bg-[size:64px_64px,64px_64px]">
         <OfficeConnectionsPanel />
-        {workspace.isOwner && <SoftwareFactoryPanel />}
-        {workspace.isOwner && <KongInvitationsPanel />}
-        {workspace.isOwner && <OfficeVerificationPanel ownerId={ownerId} />}
-        {workspace.isOwner && <OfficeRosterPanel />}
-        {workspace.isOwner && <OfficeJournalPanel />}
+        {/* Bottom-left buttons in one wrapping row group: none covers another, and the floating panels end above it. */}
+        {workspace.isOwner && <div ref={dockRef} data-testid="office-dock" className="pointer-events-none absolute bottom-3 left-3 right-3 z-[110] flex flex-wrap items-center gap-2 sm:right-auto sm:max-w-[365px] [&>button]:pointer-events-auto">
+          <SoftwareFactoryPanel />
+          <KongInvitationsPanel />
+          <OfficeVerificationPanel ownerId={ownerId} />
+          <OfficeRosterPanel />
+          <OfficeJournalPanel />
+        </div>}
         <div className="absolute left-5 top-5 z-[95]">
           <Link href="/">
             <Button variant="ghost" size="icon" className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03]" data-testid="button-back-home">
@@ -1421,13 +1430,13 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
 
         <div ref={primaryToolbarRef} className="pointer-events-none absolute left-4 right-4 top-[112px] z-[75] flex items-start justify-start gap-4 sm:left-20 sm:right-40 sm:top-5 lg:right-40 lg:items-center lg:justify-between [&_button]:pointer-events-auto [&_a]:pointer-events-auto [&_input]:pointer-events-auto">
             {/* Decorative search box: hidden below 1024px so the view toggle and the KONG buttons fit on screen. */}
-            <div className="hidden h-12 min-w-[260px] flex-1 items-center gap-3 rounded-2xl border border-white/10 bg-[#0c1018]/90 px-4 text-sm text-slate-400 shadow-xl shadow-black/30 backdrop-blur xl:flex xl:max-w-[620px]">
+            <div className="hidden h-12 min-w-[260px] flex-1 items-center gap-3 rounded-2xl border border-white/10 bg-[#0c1018]/90 px-4 text-sm text-slate-400 shadow-xl shadow-black/30 backdrop-blur min-[1700px]:flex min-[1700px]:max-w-[620px]">
               <Sparkles className="h-4 w-4 text-cyan-200" />
               <span>Type a command or search...</span>
               <span className="ml-auto rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px]">⌘ K</span>
             </div>
             {/* On phones the row starts under the account and "Trabajo real" controls and wraps to the left. */}
-            <div className="flex min-w-0 flex-wrap items-center justify-start gap-2 lg:shrink-0 lg:justify-end">
+            <div className="flex min-w-0 flex-wrap items-center justify-start gap-2 max-sm:gap-1.5 max-sm:rounded-xl max-sm:bg-[#05060a]/90 lg:ml-auto lg:justify-end max-sm:[&_:is(a,button):not(dialog_*)]:h-9 max-sm:[&_:is(a,button):not(dialog_*)]:px-2 max-sm:[&_:is(a,button):not(dialog_*)]:text-[11px] max-sm:[&_a]:inline-flex max-sm:[&_a]:items-center">
               {/* Only the 3D office remains (Edificio and Clasica were removed); the full panel lists everyone by section. */}
               {workspace.isOwner && <Link href="/agents-office/panel" className="rounded-xl bg-cyan-100 px-3 py-2 text-xs font-bold text-slate-950 shadow-xl shadow-black/30 hover:bg-white" data-testid="office-open-central-panel">
                 Panel completo

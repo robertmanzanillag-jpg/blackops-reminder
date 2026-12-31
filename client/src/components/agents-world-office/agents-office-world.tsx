@@ -781,10 +781,10 @@ const CENTRAL_PANEL_PATH = "/agents-office/panel";
 // --float-avail (set by useDraggablePanel) so they never reach the bottom band holding the
 // "Fábrica de software" button and a bottom-right chat launcher, even when dragged or when their
 // content grows: they scroll instead.
-const FLOAT_LEFT = "absolute left-3 top-[220px] sm:top-36 lg:top-24 max-h-[var(--float-avail,calc(100%-220px-4.5rem))] sm:max-h-[var(--float-avail,calc(100%-9rem-4.5rem))] lg:max-h-[var(--float-avail,calc(100%-6rem-4.5rem))]";
+const FLOAT_LEFT = "absolute left-3 top-[max(220px,calc(var(--office-mobile-tools-bottom,0px)_+_0.75rem))] sm:top-[max(9rem,calc(var(--office-mobile-tools-bottom,0px)_+_0.75rem))] lg:top-[max(6rem,calc(var(--office-mobile-tools-bottom,0px)_+_0.75rem))] max-h-[var(--float-avail,calc(100%-220px-4.5rem))] sm:max-h-[var(--float-avail,calc(100%-9rem-4.5rem))] lg:max-h-[var(--float-avail,calc(100%-6rem-4.5rem))]";
 // Phones and tablets: just under the folded controls pill (top 220 px / 144 px). lg:top-28 keeps the right column
-// clear of the "Trabajo real" toggle (top-16, z-110).
-const FLOAT_RIGHT = "absolute right-3 top-[272px] sm:top-[196px] lg:top-28";
+// clear of the "Trabajo real" toggle (top-16, z-110). Both columns start lower when the toolbar wraps to more rows.
+const FLOAT_RIGHT = "absolute right-3 top-[max(272px,calc(var(--office-mobile-tools-bottom,0px)_+_4rem))] sm:top-[max(196px,calc(var(--office-mobile-tools-bottom,0px)_+_4rem))] lg:top-[max(7rem,calc(var(--office-mobile-tools-bottom,0px)_+_0.75rem))]";
 
 type DragHandleProps = ReturnType<typeof useDraggablePanel>["handleProps"] & { onDoubleClick: () => void };
 function FloatingPanel({ panelId, as = "section", className, children, ...rest }: { panelId: string; as?: "section" | "aside"; className: string; children: (handle: DragHandleProps) => ReactNode } & Omit<HTMLAttributes<HTMLElement>, "children" | "className">) {
