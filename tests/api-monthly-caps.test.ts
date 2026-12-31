@@ -86,5 +86,10 @@ test("source inventory: the reserve is display only and no OpenAI/Claude generat
   // Raw endpoints: every file here is a guarded transport or the free token-count endpoint. A new one needs review.
   assert.deepEqual(using(/https:\/\/api\.openai\.com/), ["server/ai-provider-credit-cooldown.ts", "server/factory-api-sdk.ts", "server/kong-cloud-budget.ts", "server/office-openai.ts",
     "server/software-factory-openai-count.ts", "server/software-factory-openai-transport.ts", "server/software-factory-openai.ts"]);
-  assert.deepEqual(using(/https:\/\/api\.anthropic\.com/), ["server/office-anthropic-credits.ts", "server/software-factory-anthropic.ts"]);
+  assert.deepEqual(using(/https:\/\/api\.anthropic\.com/), ["server/kong-api-checks.ts", "server/office-anthropic-credits.ts", "server/software-factory-anthropic.ts"]);
+  // Reviewed 2026-12-31: the only paid call there is a new session. It starts after the whole maximum is set aside in both budgets, with its own limit.
+  const checks = readFileSync("server/kong-api-checks.ts", "utf8"), paid = checks.split('claude("POST", "sessions",');
+  assert.equal(paid.length, 2);
+  assert.match(paid[0], /if \(!await deps\.money\.hold\(key, KONG_API_CHECK_HOLD_MICRO_USD\)/); assert.match(paid[1].slice(0, 400), /budget: \{ type: "limit"/);
+  assert.match(readFileSync("server/kong-check-money.ts", "utf8"), /if \(!await authority\.reserve\(/);
 });
