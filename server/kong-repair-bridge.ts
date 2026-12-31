@@ -62,7 +62,8 @@ export type RepairJournal = z.infer<typeof journalSchema>;
 export type RepairEntry = RepairJournal["entries"][number];
 export type RepairProof = { repository: typeof KONG_REPAIR_REPOSITORY; headSha: string; mergeSha: string | null; merged: boolean;
   maker: string; checker: string | null; checkerHeadSha: string | null; /** Signed receipt of the automatic reviewer for this exact head. */ autoReviewed?: boolean; checksPassed: boolean; appQaPassed: boolean;
-  deployedSha: string | null; deploymentReady: boolean; regressionPassed: boolean; regressionRunId?: number; observedAt: number };
+  deployedSha: string | null; deploymentReady: boolean; regressionPassed: boolean; regressionRunId?: number; observedAt: number;
+  /** KONG's three checks passed on this exact head in our cloud sandbox (server/kong-api-checks.ts). */ cloudChecked?: boolean };
 export interface RepairStore { read(owner: string): Promise<string | null>; transact(owner: string, change: (raw: string | null) => Promise<string>): Promise<string> }
 const namespace = (owner: string) => JSON.stringify(["kong-software-repairs-v1", owner]);
 function parseJournal(raw: string | null, owner: string): RepairJournal {

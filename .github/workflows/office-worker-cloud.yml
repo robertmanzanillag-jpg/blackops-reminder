@@ -216,6 +216,7 @@ jobs:
           DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
           KONG_OFFICE_READ_TOKEN: ${{ secrets.KONG_OFFICE_READ_TOKEN }}
           KONG_TECH_TEAM_ENABLED: 'true'
+          KONG_API_CHECKS_ENABLED: ${{ vars.KONG_API_CHECKS_ENABLED || 'false' }}
           KONG_TECH_WATCH_V2: ${{ vars.KONG_TECH_WATCH_V2 || 'false' }}
           # Optional and private: which addresses must stay closed. Absent = not measured.
           KONG_WATCH_PRIVATE_DOORS: ${{ secrets.KONG_WATCH_PRIVATE_DOORS }}
@@ -244,6 +245,49 @@ jobs:
       - name: Remove private configuration
         if: always()
         run: rm -rf "$RUNNER_TEMP/office-config"
+
+  kong-checks:
+    # KONG's own tests, run in a Claude cloud sandbox: this job only starts one run or reads the one in progress, and the tests
+    # never run on this machine. Starts something only when KONG_API_CHECKS_ENABLED is 'true'; 'false' settles what is
+    # pending and stops. On its own, so that handing over the code never takes time from the office. Same trigger, read-only permission. Public logs: counts and fixed codes only.
+    if: >-
+      github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
+      vars.KONG_API_CHECKS_ENABLED != '' &&
+      inputs.target != 'factory'
+    concurrency:
+      group: kong-checks
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.OFFICE_SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start or read one run
+        env:
+          NODE_ENV: production
+          AGENT_COUNCIL_STORAGE: postgres
+          DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+          KONG_API_CHECKS_ENABLED: ${{ vars.KONG_API_CHECKS_ENABLED }}
+          KONG_API_CHECKS_PER_DAY: ${{ vars.KONG_API_CHECKS_PER_DAY || '20' }}
+          KONG_RELEASE_BRANCH: ${{ vars.KONG_RELEASE_BRANCH }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Opens the office's Claude ledger for this step only; its monthly cap is the office's own.
+          OFFICE_ANTHROPIC_FALLBACK_ENABLED: 'true'
+          OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD: ${{ vars.OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD }}
+          # Stays here: reads the exact commit, lists pull requests and writes the mark. The sandbox gets no credential.
+          KONG_FACTORY_GITHUB_TOKEN: ${{ secrets.KONG_FACTORY_GITHUB_TOKEN }}
+        run: |
+          if [ ! -f script/kong-api-checks.ts ]; then echo "kong checks absent in the office source"; exit 0; fi
+          node --import tsx script/kong-api-checks.ts
 
   notify:
     # Owner notification for the daily credit pacer, isolated in its own job so that issues: write is

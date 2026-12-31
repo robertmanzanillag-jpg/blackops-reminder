@@ -152,6 +152,33 @@ the journal unreadable to the older version and stops all KONG repairs. Never ed
 - That job reads and queues. To hand off from there too it needs `GITHUB_TOKEN`, `KONG_REPAIR_HANDOFF_ENABLED`,
   `KONG_REPAIR_CHECKER_ENGINE_COMMIT` and `KONG_CLOUD_WORKER_ENABLED` in its environment; otherwise the web does it.
 
+## KONG's checks in the cloud (`KONG_API_CHECKS_ENABLED`, off by default)
+
+`script/kong-api-checks.ts` runs KONG's own pull request checks in a Claude Managed Agents sandbox: the published branch's
+tip first, then each new pull request head, one at a time, `KONG_API_CHECKS_PER_DAY` (20, at most 40).
+
+- The commands are read from the published branch's workflow files when a run starts; a pull request cannot choose them.
+- The sandbox gets the exact commit as one file (`server/kong-check-source.ts`) and no credential: no GitHub token, no API
+  key. The code under test can read that commit and the list of commands, nothing else of ours.
+- Only pull requests of KONG's own repository are run, never of a fork.
+- The model (Haiku) only starts `script/kong-check-runner.py` and waits. The verdict comes from the platform's record of
+  that exact command. Every job gets a new user, a new home, a new copy and new processes; nothing passes to the next one.
+- Green = every step ended in zero, nothing failed or was skipped, and each job ran at least as many tests as the newest
+  measured published version that the pull request contains. Without one it needs updating and is not run.
+- Machine, network or time problems are "not run", not "failed": three tries, half an hour apart, then the commit is marked.
+- What the documentation does not promise is checked: no root = nothing runs and everything stops (`halted`) until this code
+  changes; a process that did not survive between commands = "not run"; each command lasts under two minutes; uploaded files
+  are deleted by us and leftovers are swept.
+- Money: 30 cents are reserved per run in the office's Claude ledger and the monthly authority; the session stops itself at
+  about 20. It is settled at the platform's list cost, never above the reservation and never as "unknown", so one odd run
+  cannot stop the other Claude calls of the office.
+- The result is a commit status with one fixed context. The nightly report and the release review believe it only when our
+  own record says the same and one of `KONG_REPAIR_SOURCE_ACTORS` wrote it. `KONG_FACTORY_GITHUB_TOKEN` needs "Commit
+  statuses: write".
+- The session of a failed run is kept for its log, three days at most; every other one is deleted when it ends.
+- To stop, set the variable to `false` (do not delete it): the next rounds stop the session, settle its cost and delete the
+  files and sessions, and start nothing new.
+
 ## KONG technical team
 
 `script/kong-tech-team.ts` runs inside `office-worker-cloud.yml`, at most once every 30 minutes, without AI. State:

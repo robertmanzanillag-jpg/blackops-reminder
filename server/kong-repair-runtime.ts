@@ -6,6 +6,9 @@ import { getSystemUserId } from "./user-context";
 import { kongReleaseBranch, kongRepairBranch, kongRepairLaneV2 } from "./kong-release-lane";
 import { z } from "zod";
 import { repairPullIsOver } from "./kong-repair-places";
+import { kongApiCheckAccounts, kongApiCheckNamespace, KONG_API_CHECK_CONTEXT, parseKongApiCheckState, trustedKongApiCheck } from "@shared/kong-api-check";
+import { withKongCloudCheck } from "@shared/kong-publish-report";
+import { readKongMarks } from "./kong-watch-github";
 import { fenceUnclaimedRepair } from "./kong-repair-refresh";
 import { trustedProductionQaSources, parentCheckerReceipt, effectiveCommitStatusesPass, freshMakerHealth, MAKER_HEALTH_MAX_AGE_MS } from "./kong-repair-proof";
 import { autoReviewReceipt, KONG_AUTO_REVIEWER } from "./kong-auto-review-receipt";
@@ -62,6 +65,15 @@ async function prepareHandoff(entry: RepairEntry) {
 }
 async function createHandoff(entry: RepairEntry) { return (await prepareHandoff(entry))(); }
 
+/** Only with KONG_API_CHECKS_ENABLED, our own record and a mark written by one of our accounts. */
+async function cloudCheck(github: Awaited<ReturnType<typeof import("./github-client")["getGitHubClient"]>>, sha: string) {
+  if (process.env.KONG_API_CHECKS_ENABLED !== "true") return null;
+  const [owner, repo] = KONG_REPAIR_REPOSITORY.split("/");
+  try {
+    const state = parseKongApiCheckState(await (await getCouncilStore()).read(kongApiCheckNamespace(getSystemUserId()))); if (!state.done.some(row => row.sha === sha)) return null;
+    return trustedKongApiCheck(state, sha, readKongMarks((await github.repos.listCommitStatusesForRef({ owner, repo, ref: sha, per_page: 100 })).data), kongApiCheckAccounts(process.env));
+  } catch { return null; }
+}
 export async function readProof(entry: RepairEntry, prNumber: number): Promise<RepairProof> {
   const { getGitHubClient } = await import("./github-client");
   const github = await getGitHubClient(), [owner, repo] = KONG_REPAIR_REPOSITORY.split("/");
@@ -117,10 +129,11 @@ export async function readProof(entry: RepairEntry, prNumber: number): Promise<R
     } catch { regressionPassed = false; }
     break;
   }
+  const cloud = await cloudCheck(github, pr.head.sha), cloudChecked = cloud === "success" && withKongCloudCheck("few", checks, cloud) === "ok";
   return { repository: KONG_REPAIR_REPOSITORY, headSha: pr.head.sha, mergeSha: pr.merge_commit_sha, merged: !!pr.merged,
     maker: pr.user?.login || "", checker: parentChecked ? "trusted-parent-independent-checker" : approved?.user?.login || (autoReviewed ? KONG_AUTO_REVIEWER : null), autoReviewed, checkerHeadSha: parentChecked || approved || autoReviewed ? pr.head.sha : null,
-    checksPassed: checks.length > 0 && checks.every(check => check.head_sha === pr.head.sha && check.status === "completed" && check.conclusion === "success") &&
-      !effectiveReviews.some(review => review.state === "CHANGES_REQUESTED") && effectiveCommitStatusesPass(statuses),
+    cloudChecked, checksPassed: (cloudChecked || (cloud !== "failure" && checks.length > 0 && checks.every(check => check.head_sha === pr.head.sha && check.status === "completed" && check.conclusion === "success"))) &&
+      !effectiveReviews.some(review => review.state === "CHANGES_REQUESTED") && effectiveCommitStatusesPass(statuses.filter(status => status.context !== KONG_API_CHECK_CONTEXT)),
     appQaPassed: regressionPassed, deployedSha: typeof ready?.sourceSha === "string" ? ready.sourceSha : null,
     deploymentReady: ready?.status === "ready", regressionPassed, regressionRunId, observedAt: Date.now() };
 }
