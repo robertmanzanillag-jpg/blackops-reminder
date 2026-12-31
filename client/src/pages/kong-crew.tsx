@@ -10,7 +10,7 @@ import { KONG_CREW_DOT } from "@/components/kong-crew/kong-crew-text";
 const Stage = lazy(() => import("@/components/kong-crew/kong-crew-stage"));
 const Detail = lazy(() => import("@/components/kong-tech-team-section").then(module => ({ default: module.KongTechTeamSection })));
 const endpoint = "/api/kong-tech-team";
-type Answer = { enabled: boolean; view: KongCrewInput["view"] | null; watch?: KongCrewInput["watch"]; signals?: unknown };
+type Answer = { enabled: boolean; view: KongCrewInput["view"] | null; watch?: KongCrewInput["watch"]; signals?: unknown; areas?: KongCrewInput["areas"]; differs?: string[] };
 const focus = "outline-none focus-visible:ring-2 focus-visible:ring-white";
 const quiet = `min-h-11 rounded-full px-3 text-sm text-[#c4bfd2] underline decoration-[#5d5870] underline-offset-4 ${focus}`;
 const SEVERITY = { critica: "Crítico", alta: "Alto", media: "Menor" } as const;
@@ -104,7 +104,7 @@ export default function KongCrewPage() {
   const [now, setNow] = useState(() => Date.now()), [selected, setSelected] = useState<KongCrewId | null>(null), [paused, setPaused] = useState(false), [asList, setAsList] = useState(false), [no3d, setNo3d] = useState(false), reduced = useReducedMotion();
   useEffect(() => { setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, [query.dataUpdatedAt]);
   const data = query.isError ? undefined : query.data, view = data?.view;
-  const crew = useMemo(() => view ? buildKongCrew({ view, watch: data?.watch, signals: data?.signals }, now) : null, [view, data, now]);
+  const crew = useMemo(() => view ? buildKongCrew({ view, watch: data?.watch, signals: data?.signals, areas: data?.areas, differs: data?.differs }, now) : null, [view, data, now]);
   const list = crew && <PostList posts={crew.posts} onSelect={setSelected} />;
   return <main className="min-h-screen bg-black text-white [color-scheme:dark]" data-testid="kong-crew">
     <div className="mx-auto max-w-xl">

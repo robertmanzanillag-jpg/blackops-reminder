@@ -3,6 +3,7 @@
 import { KONG_TECH_STALE_MS, KONG_TECH_TIME_ZONE, kongTechDay, kongTechRepairText, type KongTechState, type KongTechView } from "./kong-tech-team";
 import { isKongPublishReport, plainKongTitle } from "./kong-publish-report";
 import { KONG_SCREENS_STALE_MS } from "./kong-screens";
+import type { KongAreasView } from "./kong-watch-areas";
 import type { KongWatchView } from "./kong-watch-view";
 
 const HOUR = 3_600_000;
@@ -54,7 +55,7 @@ function readSignals(raw: unknown): Signals | "unreadable" | null {
   return { checkedAt: typeof own.checkedAt === "string" && !Number.isNaN(Date.parse(own.checkedAt)) ? own.checkedAt : null, rows };
 }
 
-export type KongCrewInput = { view: KongTechView & { crew?: KongCrewExtras }; watch?: KongWatchView | "unreadable" | null; signals?: unknown };
+export type KongCrewInput = { view: KongTechView & { crew?: KongCrewExtras }; watch?: KongWatchView | "unreadable" | null; signals?: unknown; /** Every city. Absent = its switch is off. */ areas?: KongAreasView | "unreadable" | null; /** What GitHub and this app do not watch alike, by name. */ differs?: string[] };
 export type KongNow = { state: "up" | "down" | "doubt" | "unknown"; title: string; detail: string };
 export type KongFailing = { id: string; severity: "critica" | "alta" | "media"; text: string; note: string; post: KongCrewId };
 
@@ -72,17 +73,19 @@ const recent = (iso: string | null, now: number, ms: number) => !!iso && now - D
 /** Who looks after each alert. One that nobody claims stays with the guard, so none is lost. */
 function owner(id: string): KongCrewId {
   if (id.startsWith("pantalla:")) return "pantallas";
+  if (id.startsWith("areas:")) return "ciudades";
   if (/^senal:(?:pago|devoluciones|avisos-pago|whatsapp|ciudades)/.test(id)) return "dinero";
   return LISTS.includes(id.split(":")[0]) ? "ciudades" : "vigilante";
 }
 
-export function buildKongCrew({ view, watch: rawWatch, signals: rawSignals }: KongCrewInput, now: number) {
-  const stale = now - Date.parse(view.checkedAt) > KONG_TECH_STALE_MS, watch = rawWatch && rawWatch !== "unreadable" ? rawWatch : null, signals = readSignals(rawSignals);
+export function buildKongCrew({ view, watch: rawWatch, signals: rawSignals, areas: rawAreas, differs = [] }: KongCrewInput, now: number) {
+  const stale = now - Date.parse(view.checkedAt) > KONG_TECH_STALE_MS, watch = rawWatch && rawWatch !== "unreadable" ? rawWatch : null, signals = readSignals(rawSignals), areas = rawAreas && rawAreas !== "unreadable" ? rawAreas : null;
   const skipped = (label: string) => view.notMeasured.some(text => text.startsWith(`${label} (no se pudo comprobar`));
   /** Only the targets that were really asked in the last round. */
   const asked = view.targets.filter(row => row.ok !== null && !skipped(row.label)), team = (id: string) => view.teams.find(row => row.id === id);
   const failing: KongFailing[] = [
     ...view.open.map(row => ({ id: row.cause, severity: row.severity, text: row.text, note: `${row.confirmed ? "" : "En la última revisión no se volvió a ver. "}${row.repair === kongTechRepairText(null) ? "Falta pasárselo al reparador" : capital(row.repair)}.`, post: owner(row.cause) })),
+    ...(areas?.faults ?? []).map(row => ({ id: row.id, severity: row.severity, text: row.text, note: row.confirmed ? `Empezó ${kongAgo(row.since, now)}.` : `Visto por última vez ${kongAgo(row.seenAt, now)}.`, post: owner(row.id) })),
     ...(watch?.alerts ?? []).map(row => ({ id: row.id, severity: row.severity, text: row.text, note: row.confirmed ? row.since ? `Empezó ${kongAgo(row.since, now)}.` : "Visto en la última revisión." : `Visto por última vez ${kongAgo(row.seenAt, now)}.`, post: owner(row.id) })),
   ].sort((a, b) => ["critica", "alta", "media"].indexOf(a.severity) - ["critica", "alta", "media"].indexOf(b.severity));
 
@@ -96,6 +99,7 @@ export function buildKongCrew({ view, watch: rawWatch, signals: rawSignals }: Ko
 
   const guard = (() => {
     const fine = asked.filter(row => row.ok).length;
+    if (differs.length) return { id: "vigilante" as const, ...POSTS.vigilante, state: "problema" as const, resultAt: view.checkedAt, result: `GitHub y Replit no vigilan lo mismo: ${differs.join(", ")}.`, next: "Ponerlo igual en los dos lados. Mientras tanto mide GitHub, y Replit solo manda lo que ya está guardado." };
     return stale ? post("vigilante", "parado", view.checkedAt, "Lleva más de 2 horas sin revisar KONG.", "Comprobar por qué se paró. Hasta entonces no sé cómo está KONG.")
       : post("vigilante", "trabajando", view.checkedAt, `${fine} de ${asked.length} partes de KONG respondieron bien.`, "Vuelve a revisar en la próxima ronda, cada media hora.");
   })();
@@ -109,8 +113,10 @@ export function buildKongCrew({ view, watch: rawWatch, signals: rawSignals }: Ko
   })();
   const cities = (() => {
     const lists = stale ? [] : asked.filter(row => LISTS.includes(row.id)), data = team("datos"), fresh = data?.state === "trabajando" && recent(data.resultAt, now, DAILY_MS), attention = data?.notes[0];
-    const result = [lists.length ? `Las listas de Miami: ${lists.filter(row => row.ok).length} de ${lists.length} respondieron bien.` : "", attention ? `KONG avisa: ${attention}` : ""].filter(Boolean).join(" ");
-    if (lists.length || fresh) return post("ciudades", "trabajando", lists.length ? view.checkedAt : data!.resultAt, result || "Los datos de KONG se actualizaron.", "Volver a leer las listas en la próxima ronda.");
+    // The 24 cities: only a recent round counts as work. An old one is said, and Miami's own lists still speak.
+    const near = !!areas && recent(areas.checkedAt, now, KONG_TECH_STALE_MS), all = near ? `Leyó ${areas!.cities} de ${areas!.total} ciudades en las últimas 24 horas${areas!.images ? `; ${areas!.images === 1 ? "una foto falla" : `${areas!.images} fotos fallan`}` : ""}.` : areas || rawAreas === "unreadable" ? "Las demás ciudades: sin medir ahora." : "";
+    const result = [all, lists.length ? `Las listas de Miami: ${lists.filter(row => row.ok).length} de ${lists.length} respondieron bien.` : "", attention ? `KONG avisa: ${attention}` : ""].filter(Boolean).join(" ");
+    if (near || lists.length || fresh) return post("ciudades", "trabajando", near ? areas!.checkedAt : lists.length ? view.checkedAt : data!.resultAt, result || "Los datos de KONG se actualizaron.", near && areas!.cities < areas!.total ? "Leer las ciudades que faltan, unas pocas en cada ronda." : "Volver a leer las listas en la próxima ronda.");
     return data?.resultAt ? post("ciudades", "parado", data.resultAt, result || "No ha dado un resultado nuevo.", "Volver a leer las listas de cada ciudad.") : post("ciudades", "sin datos", null, result || none, "Hacer su primera lectura.");
   })();
   const money = (() => {

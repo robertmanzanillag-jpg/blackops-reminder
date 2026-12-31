@@ -75,6 +75,8 @@ const operationsSchema = z.object({
   techHealth: kongTechHealthSchema.optional().catch(undefined),
   dailyNumbers: kongDailyNumbersSchema.optional().catch(undefined),
   release: kongReleaseSchema.optional().catch(undefined),
+  // Money, readers, deliveries and app (shared/kong-watch-signals.ts checks it); also accepted inside techHealth.
+  signals: z.unknown().optional(),
   // Future optional result per legal check; today KONG only names the failed ones.
   legalChecks: z.array(z.object({ checkType: z.string().max(60), passed: z.boolean(), ranAt: timestamp }).strip()).max(50).optional().catch(undefined),
   whatsappReader: whatsappReaderEvidenceSchema.optional().catch(undefined),
@@ -396,7 +398,7 @@ export function createOfficeKongConnector(dependencies: {
   /** Bugs KONG already registers plus its optional tech summary, from the same read-only snapshot. */
   async function readOfficeKongTech() {
     const snapshot = await readOperations();
-    return { generatedAt: snapshot.generatedAt, bugs: snapshot.bugs ?? null, techHealth: snapshot.techHealth ?? null, dailyNumbers: snapshot.dailyNumbers ?? null, release: snapshot.release ?? null, legalChecks: snapshot.legalChecks ?? null, briefAt: snapshot.briefs.daily?.completedAt ?? null,
+    return { generatedAt: snapshot.generatedAt, bugs: snapshot.bugs ?? null, techHealth: snapshot.techHealth ?? null, dailyNumbers: snapshot.dailyNumbers ?? null, release: snapshot.release ?? null, signals: snapshot.signals ?? snapshot.techHealth?.signals ?? null, legalChecks: snapshot.legalChecks ?? null, briefAt: snapshot.briefs.daily?.completedAt ?? null,
       agents: snapshot.agents.filter(agent => agent.kind !== "city").map(({ id, state, lastRunAt, blocker, issues }) => ({ id, state, lastRunAt, blocker, issues })) };
   }
 

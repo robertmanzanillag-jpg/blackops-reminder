@@ -72,6 +72,7 @@ import { registerRepairInboxRoutes } from "./repair-inbox-routes";
 import { registerSoftwareFactoryAgentsRoutes } from "./software-factory-agents-routes";
 import { registerKongRepairRoutes } from "./kong-repair-routes";
 import { registerKongTechTeamRoutes } from "./kong-tech-team-routes";
+import { registerKongRoundRoutes } from "./kong-round-routes";
 import { registerKongMirrorRoutes, readKongMirrorSummarySpend } from "./kong-mirror-routes";
 import { getFactoryOfficeAdmission } from "./software-factory-office-connection";
 import { getAuthenticatedCurrentUserId } from "./user-context";
@@ -327,6 +328,7 @@ export async function registerRoutes(
   registerOfficeRoutes(app);
   registerKongRepairRoutes(app);
   registerKongTechTeamRoutes(app);
+  registerKongRoundRoutes(app);
   registerKongMirrorRoutes(app);
   registerOfficeBusinessRoutes(app);
   registerSoftwareFactoryAgentsRoutes(app);

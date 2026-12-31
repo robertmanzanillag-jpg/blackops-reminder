@@ -8,6 +8,8 @@ import { KONG_RELEASE_DETAILS, proveKongChange, readKongRelease, type KongPendin
 import { kongScreensNamespace } from "@shared/kong-screens";
 import { readKongScreens } from "@shared/kong-watch-screens";
 import type { KongWatchGithub } from "./kong-watch-github";
+import { KONG_SIGNALS_PREFIX } from "@shared/kong-watch-signals";
+import { readKongSignalsRound } from "./kong-watch-signals";
 import { kongTechDay, kongTechReportDue } from "@shared/kong-tech-team";
 import type { RepairStore } from "./kong-repair-bridge";
 
@@ -77,8 +79,11 @@ export async function runKongWatchV2(round: KongWatchRound): Promise<KongWatchSt
   const security = readKongDoors({ ...round.doors, previous: before.security, results, day, now: round.now }); signals.push(...security.signals);
   const release = await readRelease(round, before, bootAt); signals.push(...release.signals);
   const screens = readKongScreens(await round.store.read(kongScreensNamespace(round.owner)).catch(() => null), round.now, { previous: before.gaps, day, nextDay: at(-24), due: kongTechReportDue(round.now), reportsSent: round.reportsSent }); signals.push(...screens.signals);
-  return parseKongWatchState(await round.store.transact(namespace, async raw => {
-    const state = parseKongWatchState(raw);
+  // Off = its alerts are gone too, not left open for a week.
+  const own = await readKongSignalsRound(round.store, round.owner, round.now); if (own) signals.push(...own.signals);
+  const saved = parseKongWatchState(await round.store.transact(namespace, async raw => {
+    const state = parseKongWatchState(raw); if (!own) state.alerts = state.alerts.filter(row => !row.id.startsWith(KONG_SIGNALS_PREFIX));
     return JSON.stringify(kongWatchStateSchema.parse({ ...state, at: new Date(round.now).toISOString(), sha: round.sha ?? state.sha, bootAt, health: health.state, numbers: numbers.state, security: security.state, release: release.state, screens: screens.state, gaps: screens.gaps, alerts: applyKongWatchSignals(state.alerts, signals, round.now) }));
   }));
+  return own ? { ...saved, signals: own.state } : saved;
 }

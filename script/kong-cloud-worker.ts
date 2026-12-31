@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
-import { transform } from "esbuild";
+import { syntax } from "../server/kong-cloud-syntax";
 import { runKongCloudOnce } from "./kong-cloud-maker.mjs";
+export { syntax };
 
 // External errors can contain connection strings, tokens or issue text. Only
 // static diagnostic names and known HTTP status codes may reach Actions logs.
@@ -37,13 +38,6 @@ export function failureCode(error: unknown): string {
   return "UNKNOWN_FAILURE";
 }
 
-export async function syntax(code: string, file: string) {
-  const loader = file.endsWith(".tsx") ? "tsx" : file.endsWith(".ts") ? "ts" : file.endsWith(".jsx") ? "jsx" : "js";
-  // Transform only. Never import, bundle, or execute model-generated code.
-  const result = await transform(code, { loader, logLevel:"silent", target:"es2022" });
-  if (result.warnings.length) throw Error("REVIEW_REQUIRED");
-}
-
 async function main() {
   if (process.env.KONG_CLOUD_WORKER_ENABLED !== "true") {
     console.log(JSON.stringify({state:"disabled"}));
@@ -62,8 +56,8 @@ async function main() {
   const [{ getGitHubClient },{ kongCloudBudgetReady, generateKongPatch }] = await Promise.all([
     import("../server/github-client"), import("../server/kong-cloud-budget")
   ]);
-  const result = await runKongCloudOnce({ env:process.env, github:await getGitHubClient(), ready:kongCloudBudgetReady,
-    generate:generateKongPatch, syntax });
+  const result = await runKongCloudOnce({ env:process.env, github:await getGitHubClient(), ready:()=>kongCloudBudgetReady(),
+    generate:input=>generateKongPatch(input), syntax });
   console.log(JSON.stringify(result));
   if (!["no_eligible_work","awaiting_checker"].includes(result.state)) process.exitCode=1;
 }

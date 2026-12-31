@@ -169,6 +169,10 @@ export function isPublicApiRequest(req: Request): boolean {
   if (path === "/api/integrations/kong/mirror-reports") {
     return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
   }
+  // Clock of the technical team's round: the handler requires its own bearer token (server/kong-round-routes.ts).
+  if (path === "/api/integrations/kong/round") {
+    return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;
+  }
   // Repair orders link: the handler requires the linked computer's Ed25519 signature and a fresh nonce.
   if (path === "/api/integrations/office-repairs/link") {
     return req.method === "POST" && req.originalUrl === path && Object.keys(req.query || {}).length === 0;

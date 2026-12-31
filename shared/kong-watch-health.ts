@@ -10,6 +10,7 @@ export const kongTechHealthSchema = z.object({
   topRoutes: z.array(z.object({ route: z.string().max(300), errors5xx: count, requests: count, p95Ms: count.nullish() }).strip()).max(20).catch([]).default([]),
   alerts: z.array(z.object({ key: z.string().max(300), severity: z.string().max(40) }).strip()).max(50).catch([]).default([]),
   restartsLastHour: count.nullish(), dbWaitingMax: count.nullish(),
+  /** Not read here: shared/kong-watch-signals.ts checks every part of it. */ signals: z.unknown().optional(),
 }).strip();
 export type KongTechHealth = z.infer<typeof kongTechHealthSchema>;
 

@@ -1,0 +1,104 @@
+// Door for a clock that is not GitHub: one authenticated call starts the technical team's round in this server. Off unless this is
+// the published app with KONG_TECH_TEAM_WEB_ENABLED=true. The clock is KONG's always-on server, which signs with a key made
+// from the read token that both already have; any other clock may use a token of its own. A caller can only ask for the same bounded round, which has one turn
+// at a time and its own half hour (server/kong-round.ts). Answers carry fixed codes and counts only.
+//
+// This app has processor time only while it answers a request, and a request may not last more than 30 seconds. A round
+// takes longer, so the last thing a waiting call does is to ask itself once more: there is always one open until it ends.
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import type { Express, Request } from "express";
+import { z } from "zod";
+import { kongGithubPossible, kongStepsHere, kongStepsMissing } from "./kong-cloud-steps";
+import { kongReleaseBranch } from "./kong-release-lane";
+import { kongRoundFailure, type KongRoundResult, type KongRoundSeen } from "./kong-round";
+import type { KongRefusal } from "./kong-round-runners";
+import { kongTechWebEnabled, startConfiguredKongTechTeam } from "./kong-tech-team-web";
+import { getAuthenticatedCurrentUserId, getSystemUserId } from "./user-context";
+
+export const KONG_ROUND_PATH = "/api/integrations/kong/round";
+export const KONG_WAKE_HEADER = "x-kong-round-signature";
+export const KONG_ROUND_HOLD_MS = 10_000;
+const OVERLAP_MS = 1_500;
+/** A little more than the round's own limit (server/kong-round.ts), in case even that one cannot act. */
+export const KONG_ROUND_WAIT_MS = 6 * 60_000, KONG_STEPS_WAIT_MS = 12 * 60_000, KONG_STEPS_FORGET_MS = 60 * 60_000;
+export const KONG_ROUND_SELF_CALLS = Math.ceil((KONG_ROUND_WAIT_MS + KONG_STEPS_WAIT_MS) / KONG_ROUND_HOLD_MS);
+type Env = Readonly<Record<string, string | undefined>>;
+type Last = { result: KongRoundResult } | { failed: string };
+
+const token = (env: Env) => { const value = env.KONG_ROUND_CLOCK_TOKEN?.trim() || ""; return /^[\x21-\x7e]{32,}$/.test(value) ? value : null; };
+const origin = (env: Env) => { try { const url = new URL(env.PUBLIC_BASE_URL?.trim() || ""); return url.protocol === "https:" && !url.username && !url.password ? url.origin : null; } catch { return null; } };
+export const kongRoundHere = (env: Env) => kongTechWebEnabled(env);
+/** Not the token itself: a key made from it that is worth nothing anywhere else. KONG makes the same one. */
+export const kongWakeKey = (readToken: string | undefined) => { const value = readToken?.trim() || ""; return value.length >= 32 ? createHmac("sha256", value).update("kong-round-wake-v1").digest("hex") : null; };
+const shared = (env: Env) => kongWakeKey(env.KONG_OFFICE_READ_TOKEN);
+/** What this server lacks to do the whole round. A half-configured server must not take the turn from the one that has everything. */
+export function kongRoundMissing(env: Env): string[] {
+  return [...(origin(env) ? [] : ["PUBLIC_BASE_URL"]), ...["DEFAULT_USER_ID", "DATABASE_URL"].filter(name => !env[name]?.trim()), ...(shared(env) ? [] : ["KONG_OFFICE_READ_TOKEN"]),
+    ...(kongGithubPossible(env) ? [] : ["KONG_FACTORY_GITHUB_TOKEN"]), ...(env.KONG_REPAIR_BRIDGE_ENABLED === "true" ? [] : ["KONG_REPAIR_BRIDGE_ENABLED"]), ...(kongReleaseBranch(env) ? [] : ["KONG_RELEASE_BRANCH"])];
+}
+const digest = (value: string) => createHash("sha256").update(value).digest(), sign = (raw: string | Buffer, secret: string) => `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`;
+/** Strict, short-lived and with its own event names. */
+const envelope = z.object({ schemaVersion: z.literal("1"), eventType: z.enum(["kong_round_wake", "kong_round_follow"]), issuedAt: z.string().datetime(), expiresAt: z.string().datetime() }).strict();
+const signedCall = (eventType: z.infer<typeof envelope>["eventType"], secret: string, now: number) => { const body = JSON.stringify({ schemaVersion: "1", eventType, issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 5 * 60_000).toISOString() }); return { body, signature: sign(body, secret) }; };
+/** Who calls: a clock, this server following its own round, or nobody we know. */
+export function kongRoundCaller(env: Env, call: { authorization: unknown; signature: unknown; raw: unknown; body: unknown }, now: number): "clock" | "self" | null {
+  const own = token(env), secret = shared(env);
+  if (own && typeof call.authorization === "string" && timingSafeEqual(digest(call.authorization), digest(`Bearer ${own}`))) return (call.body as { follow?: unknown } | undefined)?.follow === true ? "self" : "clock";
+  if (!secret || typeof call.signature !== "string" || !Buffer.isBuffer(call.raw) || !call.raw.length || call.raw.length > 1024 || !timingSafeEqual(digest(call.signature), digest(sign(call.raw, secret)))) return null;
+  try { const { eventType, issuedAt, expiresAt } = envelope.parse(JSON.parse(call.raw.toString("utf8"))), from = Date.parse(issuedAt), to = Date.parse(expiresAt);
+    return from <= now + 30_000 && to > now && to > from && to - from <= 600_000 ? eventType === "kong_round_wake" ? "clock" : "self" : null; } catch { return null; }
+}
+
+export function registerKongRoundRoutes(app: Express, options: { env?: Env; run?: () => Promise<KongRoundResult>; steps?: () => Promise<Record<string, string>>; last?: () => Promise<KongRoundSeen>; problems?: () => Promise<KongRefusal[]>; timer?: boolean; now?: () => number; owner?: (req: Request) => boolean; fetch?: typeof fetch; holdMs?: number; overlapMs?: number; roundMs?: number; stepsMs?: number; forgetMs?: number } = {}) {
+  const env = options.env ?? process.env, now = options.now ?? Date.now, wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
+  const run = options.run || (async () => (await import("./kong-round")).runConfiguredKongRound(process.env, line => console.log(JSON.stringify(line))));
+  const last = options.last || (async () => (await import("./kong-round")).readKongRound(await (await import("./agent-council-store")).getCouncilStore(), getSystemUserId(), env));
+  const problems = options.problems || (async () => (await import("./kong-round")).kongProblems(process.env));
+  const owner = options.owner || ((req: Request) => { const id = getAuthenticatedCurrentUserId(req); return !!id && id === getSystemUserId(); });
+  const steps = options.steps || (async () => (await import("./kong-cloud-steps")).runKongCloudSteps(process.env));
+  let running: Promise<Last> | null = null, after: Promise<Last | null> | null = null, stepsAlive: symbol | null = null, stepsSince = 0, selfOpen = 0, selfAsked = 0;
+  // Nothing here waits for ever: past its limit a job is no longer waited for, so nobody keeps the server awake for it.
+  const within = <T,>(job: Promise<T>, ms: number, late: T) => { let timer: ReturnType<typeof setTimeout>; return Promise.race([job, new Promise<T>(resolve => { timer = setTimeout(() => resolve(late), ms); })]).finally(() => clearTimeout(timer)); };
+  // Repairs and tests come after a round done here, and apart from it: they can be late, run out of money or fail, and the next
+  // round still starts. One that hangs is not started again for an hour; then it is given up, so
+  // that repairs do not stop until somebody restarts the app. A second one can never take the same repair or pay for the same test.
+  const startSteps = () => { if (!kongStepsHere(env) || (stepsAlive && Date.now() - stepsSince < (options.forgetMs ?? KONG_STEPS_FORGET_MS))) return; const mine = stepsAlive = Symbol(); stepsSince = Date.now();
+    const job = Promise.resolve().then(steps).then(line => { console.log(JSON.stringify(line)); return null; }, () => null).finally(() => { if (stepsAlive === mine) stepsAlive = null; });
+    after = within<Last | null>(job, options.stepsMs ?? KONG_STEPS_WAIT_MS, null).finally(() => { after = null; }); };
+  const start = () => { if (running) return running; if (!after) selfAsked = 0;
+    return running = within<Last>(Promise.resolve().then(run).then(result => ({ result }), error => ({ failed: kongRoundFailure(error) })), options.roundMs ?? KONG_ROUND_WAIT_MS, { failed: "KONG_ROUND_TIMEOUT" })
+      .then(ended => { running = null; if ("result" in ended && ended.result.kongTech === "ran") startSteps(); return ended; }); };
+  /** One chain at a time, whoever is waiting, and never more calls than the limits above can need. */
+  const askMyself = (inChain: boolean) => { if (selfOpen > (inChain ? 1 : 0) || selfAsked >= KONG_ROUND_SELF_CALLS) return; selfAsked++; selfOpen++;
+    const own = token(env), signed = own ? null : signedCall("kong_round_follow", shared(env)!, now());
+    void (options.fetch ?? fetch)(origin(env)! + KONG_ROUND_PATH, { method: "POST", redirect: "error", signal: AbortSignal.timeout(28_000),
+      headers: { "Content-Type": "application/json", ...(signed ? { [KONG_WAKE_HEADER]: signed.signature } : { Authorization: `Bearer ${own}` }) }, body: signed?.body ?? '{"follow":true}' }).then(response => response.body?.cancel()).catch(() => undefined).finally(() => { selfOpen--; }); };
+
+  app.post(KONG_ROUND_PATH, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!kongRoundHere(env)) return res.status(503).json({ code: "KONG_ROUND_DISABLED" });
+    const caller = kongRoundCaller(env, { authorization: req.get("authorization"), signature: req.get(KONG_WAKE_HEADER), raw: (req as { rawBody?: unknown }).rawBody, body: req.body }, now());
+    if (!caller) return res.status(401).json({ code: "KONG_ROUND_UNAUTHORIZED" });
+    if (kongRoundMissing(env).length) return res.status(503).json({ code: "KONG_ROUND_NOT_CONFIGURED" });
+    // "follow" only waits. It never starts a round, so asking itself cannot go on for ever.
+    const current = caller === "self" ? running ?? after : start();
+    if (!current) return res.json({ state: "idle" });
+    const ended = await Promise.race([current, wait(options.holdMs ?? KONG_ROUND_HOLD_MS).then(() => null)]);
+    if (running || after) { askMyself(caller === "self"); await wait(options.overlapMs ?? OVERLAP_MS); }
+    if (!ended) return running || after ? res.status(202).json({ state: "running" }) : res.json({ state: "idle" });
+    return "failed" in ended ? res.status(500).json({ state: "failed", code: ended.failed }) : res.json({ state: "ended", ...ended.result });
+  });
+  /** For the owner, signed in: is it on, what is missing (names only), why it refuses, who did the last round and whether last night's report went out. `differs`: watched differently by GitHub, so this server waits. */
+  app.get("/api/kong-round", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!owner(req)) return res.status(403).json({ code: "KONG_TECH_OWNER_REQUIRED" });
+    try { return res.json({ enabled: kongRoundHere(env), missing: kongRoundMissing(env), stepsMissing: kongStepsMissing(env), notMeasured: env.KONG_WATCH_PRIVATE_DOORS?.trim() ? [] : ["KONG_WATCH_PRIVATE_DOORS"], running: !!(running || after), refused: kongRoundHere(env) ? await problems() : [], ...await last() }); }
+    catch { return res.status(503).json({ code: "KONG_ROUND_UNAVAILABLE" }); }
+  });
+  // While the app is awake its own timer helps. What it starts is kept awake in the same way, also if the first call to itself fails.
+  if (options.timer ?? !options.run) startConfiguredKongTechTeam(env, async () => {
+    const missing = kongRoundMissing(env); if (missing.length) { console.warn(`KONG technical team: not configured (${missing.join(", ")})`); return; }
+    const job = start(), awake = setInterval(() => { if (running || after) askMyself(false); else clearInterval(awake); }, options.holdMs ?? 5_000); awake.unref(); askMyself(false);
+    const ended = await job; if (!("result" in ended) || !["not_due", "busy"].includes(ended.result.kongTech) || ended.result.messagesSent) console.log(JSON.stringify("result" in ended ? ended.result : { kongTech: ended.failed }));
+  });
+}
