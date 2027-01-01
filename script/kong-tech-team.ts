@@ -14,7 +14,9 @@ async function main() {
   }
   // The same function and the same turn as the server's own clock (server/kong-round.ts): never the same round twice.
   const { runConfiguredKongRound } = await import("../server/kong-round");
-  console.log(JSON.stringify(await runConfiguredKongRound(process.env, line => console.log(JSON.stringify(line)))));
+  try { console.log(JSON.stringify(await runConfiguredKongRound(process.env, line => console.log(JSON.stringify(line))))); }
+  // Also when this round failed: then the office is the one that can still do it (server/kong-round-wake.ts).
+  finally { const wake = process.env.KONG_TECH_TEAM_ENABLED === "true" ? await (await import("../server/kong-round-wake")).wakeKongOffice(process.env) : "off"; if (wake !== "off") console.log(JSON.stringify({ officeWake: wake })); }
 }
 main().then(() => process.exit(0), error => {
   const code = (error as { code?: unknown })?.code;

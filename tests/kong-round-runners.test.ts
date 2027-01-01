@@ -42,7 +42,7 @@ test("last night: told only when it can no longer go out, and only if somebody w
   assert.equal(kongLastNight(said("sent"), since, morning, true)!.state, "sent"); assert.equal(kongLastNight(said("unavailable"), since, morning, true)!.state, "missing"); assert.equal(kongLastNight(said("unknown"), since, morning, true)!.state, "unsure"); assert.equal(kongLastNight(said("sending"), since, morning, true)!.state, "unsure");
   // Without the second watch, a quiet night has no report on purpose: only one that had news and did not leave is missing.
   const wrote = (quiet: boolean) => ({ ...none, reports: [{ day: "2026-12-30", text: "x", quiet, builtAt: iso(T0) }] }); assert.equal(kongLastNight(none, since, morning, false), null); assert.equal(kongLastNight(wrote(true), since, morning, false), null); assert.equal(kongLastNight(wrote(false), since, morning, false)!.state, "missing"); assert.equal(kongLastNight(said("unknown"), since, morning, false)!.state, "unsure");
-  assert.match(kongLastNightText({ day: "x", state: "missing", written: false }), /Anoche no salió el informe de las 10\nNadie despertó/); assert.match(kongLastNightText({ day: "x", state: "missing", written: true }), /no se pudo enviar/);
+  assert.match(kongLastNightText({ day: "x", state: "missing", written: false }), /Anoche no salió el informe de las 10\nNadie despertó/); assert.match(kongLastNightText({ day: "x", state: "missing", written: true }), /estaba escrito, pero no salió/);
 });
 test("in the rounds: a night without a clock is told once the next morning; a night with its report is not", async () => {
   const go = async (awake: boolean, answers: Array<boolean | "lost"> = [], second = "true", news = true) => {

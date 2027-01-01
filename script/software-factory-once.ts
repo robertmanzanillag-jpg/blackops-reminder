@@ -3,6 +3,7 @@ import {observePostgresPool} from "../server/postgres-pool-safety";
 import { runSoftwareFactoryOnce } from "../server/software-factory-once";
 import { randomUUID } from "node:crypto";
 import { factoryOnceFailure, type FactoryOncePhase } from "../server/software-factory-diagnostics";
+import { factoryMonthClosed } from "../server/software-factory-month";
 import { blackopsApplicationName } from "../server/agent-council-store";
 
 let phase: FactoryOncePhase = "configuration";
@@ -23,6 +24,10 @@ async function main() {
     const store = createSoftwareFactoryStore(pool);
     const owner = process.env.SOFTWARE_FACTORY_OWNER_ID;
     if (!owner || shutdown.signal.aborted) throw Error("FACTORY_OWNER_REQUIRED");
+    // Before anything else: with the month closed no order is looked at, nothing is set aside and the job does not fail.
+    const month = await store.apiBudgetStatus(owner);
+    // Its presence is still signed: otherwise, after six hours, the Replit standby would take this lane for dead and take its orders.
+    if (factoryMonthClosed(month.reason)) { await store.heartbeat(`factory-github-${randomUUID()}`); console.log(JSON.stringify({ reason: "month_closed", month: month.month, progressed: 0 })); return; }
     phase = "operator";
     const config = await createFactoryWorkerOptions({ store });
     validateFactoryWorkerOptions(config);

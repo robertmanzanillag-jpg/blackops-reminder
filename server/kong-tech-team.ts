@@ -240,11 +240,12 @@ export async function runKongTechTeam(deps: KongTechDeps) {
     entries = await bridge.view().then(view => view.entries).catch(() => entries);
   }
   // Status is always read back from the journal, also for causes sent in earlier rounds.
+  const personOnly = new Set(await bridge?.view().then(view => "personOnly" in view ? view.personOnly as string[] : []).catch(() => []) ?? []);
   for (const row of state.incidents) {
     const mine = (entries || []).filter(item => item.payload.sourceTaskId === `vigilante:${row.cause}`);
     // An older card counts while it is unfinished; a finished one never explains a new episode.
     const entry = kongPlaceOf(row, entries || []) || mine.find(item => item.payload.generation === row.occurrences) || mine.filter(item => !FINISHED.includes(item.status)).at(-1);
-    if (entry) links.set(row.cause, { state: kongCameBack(row, entry) ? "came_back" : publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
+    if (entry) links.set(row.cause, { state: kongCameBack(row, entry) ? "came_back" : personOnly.has(entry.key) && !entry.prNumber ? "person_only" : publicationState(entry, pending), key: entry.key, sentAt: entry.receivedAt, prNumber: entry.prNumber ?? null });
   }
   ready.awaitingDeployment = (entries || []).filter(entry => publicationState(entry, pending) === "awaiting_deployment").map(entry => entry.key).slice(0, 20);
   // Tests are read once a report is due, only for what the second watch found pending, and never again after it went out.

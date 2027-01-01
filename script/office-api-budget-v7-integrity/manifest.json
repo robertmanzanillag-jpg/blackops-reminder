@@ -119,7 +119,7 @@
     },
     {
       "path": "server/software-factory-asistente-operator.ts",
-      "sha256": "931cc8db33806a8e0b73a232e1817663291c67afe8e26b08cb2d78ba906c474b"
+      "sha256": "963f00adeee7d68dfdc9ebce747ee16642a4bca03404e5c794aadbb1be999f73"
     },
     {
       "path": "server/software-factory-asistente-review.ts",

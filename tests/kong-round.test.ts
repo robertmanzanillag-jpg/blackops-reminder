@@ -8,7 +8,7 @@ import express from "express";
 import { emptyKongTechState, KONG_TECH_TARGETS, parseKongTechState } from "../shared/kong-tech-team";
 import { kongTechNamespace, type KongTechDeps } from "../server/kong-tech-team";
 import { kongGithubToken, KONG_ROUND_LIMIT_MS, KONG_ROUND_TURN_MS, kongRoundBy, kongRoundNamespace, readKongRound, runKongRound, type KongRoundDeps, type KongRoundResult } from "../server/kong-round";
-import { KONG_ROUND_HOLD_MS, KONG_ROUND_PATH, KONG_ROUND_SELF_CALLS, kongRoundCaller, kongRoundMissing, kongWakeKey, registerKongRoundRoutes } from "../server/kong-round-routes";
+import { KONG_ROUND_BUSY_LOOKS, KONG_ROUND_BUSY_MS, KONG_ROUND_HOLD_MS, KONG_ROUND_PATH, KONG_ROUND_SELF_CALLS, kongRoundCaller, kongRoundMissing, kongWakeKey, registerKongRoundRoutes } from "../server/kong-round-routes";
 import { stopConfiguredKongTechTeam } from "../server/kong-tech-team-web";
 import { isPublicApiRequest, requireAppUser } from "../server/user-context";
 
@@ -216,6 +216,23 @@ test("the published app's own timer runs the same round, keeps itself awake for 
     await door({ ...options, env: { ...ready, DATABASE_URL: "" } }, async () => { await soon(); assert.equal(runs, 0); }); stopConfiguredKongTechTeam();
     await door({ ...options, env: ready }, async () => { await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(runs, 1); assert.ok(asked.length >= 1); });
   } finally { stopConfiguredKongTechTeam(); }
+});
+
+test("busy at ten: this server looks again soon, the report that GitHub's job left goes out once, and it does not look for ever", async () => {
+  const free = gate(), started = gate(), store = memoryStore(), sent: string[] = [], runs: string[] = []; let now = Date.parse("2026-12-30T22:00:00Z"), hold = false;
+  const go = (own: Record<string, string>, ok: boolean) => { const env = { KONG_TECH_TEAM_ENABLED: "true", ...own }; return runKongRound({ owner: "o", store, env, now: () => now, team: async limited => ({ owner: "o", store: limited, env, now: () => now, deliver: async text => { sent.push(text); return true; },
+    watch: async () => { if (hold) { started.open(); await free.wait; } return { at: now, skipped: [], sha: "a".repeat(40), checks: KONG_TECH_TARGETS.map(target => ({ target: target.id, ok, ms: target.baseMs, bytes: target.baseBytes || 1000, code: ok ? null : "HTTP_500" })) }; } }) }); };
+  const job = { GITHUB_ACTIONS: "true" }, web = { REPLIT_DEPLOYMENT: "1", KONG_TECH_TEAM_MESSAGES_ENABLED: "true" };
+  for (const ok of [false, false, false, true, true, true]) { await go(job, ok); now += 31 * MIN; } await go(web, true); sent.length = 0;
+  // 22:03 in Miami: GitHub's job is writing the report.
+  now = Date.parse("2026-12-31T03:03:00Z"); hold = true; const measuring = go(job, true); await started.wait;
+  const fake = (async () => new Response("{}")) as unknown as typeof fetch, run = async () => { const result = await go(web, true); runs.push(result.kongTech); return result; };
+  await door({ env: ready, busyMs: 40, fetch: fake, run }, async call => {
+    assert.equal((await call()).body.kongTech, "busy"); assert.equal(sent.length, 0); free.open(); await measuring; await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(runs, ["busy", "not_due"]); assert.equal(sent.length, 1); await call(); await new Promise(resolve => setTimeout(resolve, 80)); assert.equal(sent.length, 1, "once"); assert.equal(runs.length, 3);
+  });
+  let looks = 0; await door({ env: ready, busyMs: 5, fetch: fake, run: async () => { looks++; return { kongTech: "busy" }; } }, async call => { await call(); await new Promise(resolve => setTimeout(resolve, 200)); assert.equal(looks, 1 + KONG_ROUND_BUSY_LOOKS); });
+  assert.ok(KONG_ROUND_BUSY_MS * KONG_ROUND_BUSY_LOOKS > KONG_ROUND_TURN_MS, "they outlast the longest turn");
 });
 
 test("a repair that hangs is given up after a while, without a restart", async () => {

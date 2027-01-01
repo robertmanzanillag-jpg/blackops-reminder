@@ -84,6 +84,9 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   readPaidState: () => Promise<"available" | "blocked_unknown_credit" | "unavailable">;
   /** The pull request was discarded or its fix is published: nothing is left to wait for. Unreadable = it still holds its place. */
   pullIsOver?: (entry: RepairEntry) => Promise<boolean>;
+  /** Signing in, money, prizes and whatever the maker never takes: a person repairs it. It is never handed over, and one that was
+   * handed over before this rule, and that nobody took, no longer holds a place. */
+  personOnly?: (entry: RepairEntry) => boolean;
   /** KONG_REPAIR_LANE_V2. Null release branch = every write is refused before touching the journal or GitHub. */
   lane?: { releaseBranch: string | null; awaitingOwner?: (entry: RepairEntry) => Promise<boolean> };
 }) {
@@ -122,9 +125,15 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   }
   const startedToday = (entries: RepairEntry[]) => { const day = new Date(now()).toISOString().slice(0, 10); return entries.filter(item => item.handoffStartedAt?.slice(0, 10) === day).length; };
   // A failed draft is never retried, so it has nothing to wait for. An uncertain attempt does keep its place.
-  const holdsPlace = (entry: RepairEntry) => entry.status === "dispatch_unknown" || (!!entry.issueUrl && !["verified", "superseded_unclaimed", "superseded_old_branch", "maker_failed"].includes(entry.status));
+  const personOnly = (entry: RepairEntry) => !!options.personOnly?.(structuredClone(entry));
+  const holdsPlace = (entry: RepairEntry) => !(entry.status === "handoff_created" && personOnly(entry)) && (entry.status === "dispatch_unknown" || (!!entry.issueUrl && !["verified", "superseded_unclaimed", "superseded_old_branch", "maker_failed"].includes(entry.status)));
   async function dispatch(key: string) {
     requireLane();
+    if (options.personOnly) {
+      const found = parseJournal(await store.read(namespace(owner)), owner).entries.find(entry => entry.key === key);
+      // Nothing is written: an older version reads the same journal. Before the handoff only, never in the middle of one.
+      if (found && personOnly(found) && ["queued", "blocked_handoff_capacity", "blocked_no_github"].includes(found.status)) return found;
+    }
     const ownerKeys = new Set<string>();
     if (lane) {
       const entries = parseJournal(await store.read(namespace(owner)), owner).entries, candidate = entries.find(entry => entry.key === key);
@@ -251,7 +260,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
       for (const entry of journal.entries) if (entry.maker && ["maker_claimed", "maker_running"].includes(entry.status) && Date.parse(entry.maker.expiresAt) <= now()) entry.status = "maker_unknown";
       let entry: RepairEntry | undefined;
       if (request.eventType === "software_repair_worker_claim") {
-        entry = journal.entries.some(item => item.maker?.workerId === request.payload.workerId && ["maker_claimed", "maker_running"].includes(item.status)) ? undefined : journal.entries.find(item => item.status === "handoff_created" && !item.maker);
+        entry = journal.entries.some(item => item.maker?.workerId === request.payload.workerId && ["maker_claimed", "maker_running"].includes(item.status)) ? undefined : journal.entries.find(item => item.status === "handoff_created" && !item.maker && !personOnly(item));
         if (entry) { entry.status = "maker_claimed"; entry.maker = { workerId: request.payload.workerId, fence: randomUUID(), claimedAt: new Date(now()).toISOString(), expiresAt: new Date(now() + 3600000).toISOString() }; }
       } else {
         entry = journal.entries.find(item => item.key === request.payload.key);
@@ -281,7 +290,7 @@ export function createKongRepairBridge(options: { owner: string; store: RepairSt
   }
   return { receive, dispatch, check, worker, sync, reconcileClosure, async view() {
     const journal = parseJournal(await store.read(namespace(owner)), owner);
-    return { entries: journal.entries, subscriptionProviderCalls: false,
+    return { entries: journal.entries, ...(options.personOnly ? { personOnly: journal.entries.filter(personOnly).map(entry => entry.key) } : {}), subscriptionProviderCalls: false,
       makerConsumer: journal.entries.some(entry => entry.maker || entry.githubClaimRef) ? "worker_seen" : "pending_no_maker",
       paidExecution: await options.readPaidState().catch(() => "unavailable" as const) };
   } };

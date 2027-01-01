@@ -5,6 +5,7 @@ import { getCouncilStore } from "./agent-council-store";
 import { getSystemUserId } from "./user-context";
 import { kongReleaseBranch, kongRepairBranch, kongRepairLaneV2 } from "./kong-release-lane";
 import { z } from "zod";
+import { makerMayTouch, touchesProtectedArea } from "../script/kong-repair-areas.mjs";
 import { repairPullIsOver } from "./kong-repair-places";
 import { kongApiCheckAccounts, kongApiCheckNamespace, KONG_API_CHECK_CONTEXT, parseKongApiCheckState, trustedKongApiCheck } from "@shared/kong-api-check";
 import { withKongCloudCheck } from "@shared/kong-publish-report";
@@ -229,8 +230,14 @@ async function pullIsOver(entry: RepairEntry) {
 let bridge: ReturnType<typeof createKongRepairBridge> | undefined;
 export async function getKongRepairBridge() {
   if (process.env.KONG_REPAIR_BRIDGE_ENABLED !== "true") return undefined;
-  return bridge ||= createKongRepairBridge({ owner: getSystemUserId(), store: await getCouncilStore(), now: Date.now, createHandoff, prepareHandoff, prepareCloseHandoff, readProof, readGithubMaker, pullIsOver, readPaidState: paidState,
+  return bridge ||= createKongRepairBridge({ owner: getSystemUserId(), store: await getCouncilStore(), now: Date.now, createHandoff, prepareHandoff, prepareCloseHandoff, readProof, readGithubMaker, pullIsOver, readPaidState: paidState, personOnly: entry => kongPersonOnly(entry),
     ...(kongRepairLaneV2() ? { lane: { releaseBranch: kongReleaseBranch(), awaitingOwner } } : {}) });
+}
+
+/** The cloud maker says no to these files, so its work order would wait for ever and take one of the three places. */
+export function kongPersonOnly(entry: Pick<RepairEntry, "payload">, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const places = entry.payload.evidence?.locations ?? [];
+  return places.some(place => touchesProtectedArea(place.filePath)) || (env.KONG_CLOUD_WORKER_ENABLED === "true" && !!places[0] && !makerMayTouch(places[0].filePath));
 }
 
 let makerHealthCache: { key: string; at: number; value: Record<string, unknown> } | undefined;

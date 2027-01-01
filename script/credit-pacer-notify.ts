@@ -15,17 +15,23 @@ import { createCouncilStore, type CouncilClient } from "../server/agent-council-
 import { parseCreditPacerState, type PacerAlert } from "../server/credit-pacer";
 import { pacerAlertText } from "../server/credit-pacer-runtime";
 import { blackopsApplicationName } from "../server/agent-council-store";
+import { readClosedFactoryMonth, type FactoryMonthNotice } from "../server/software-factory-month";
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
 const RECENT_MS = 14 * 86_400_000;
 
-export function alertTitle(alert: PacerAlert): string {
+export function alertTitle(alert: PacerAlert | FactoryMonthNotice): string {
+  if (alert.kind === "month_closed") return `Presupuesto API: falta abrir el mes ${alert.month} [${alert.id}]`;
   const what = alert.kind === "overspend_streak" ? `${alert.streakDays} días seguidos sobre el límite diario` : `${alert.percent}% del crédito usado`;
   return `Presupuesto API: ${what} [${alert.id}]`;
 }
 
-export function alertBody(alert: PacerAlert): string {
+export function alertBody(alert: PacerAlert | FactoryMonthNotice): string {
+  if (alert.kind === "month_closed") return [`La fábrica está parada: nadie ha abierto el mes ${alert.month}. No se gasta nada y no se pierde ninguna orden; la vigilancia de KONG sigue.`, "",
+    "Para abrirlo, en GitHub: Actions, «Factory operations (manual)», con confirm = APLICAR, dos veces:",
+    `1. api-month-init, con api_month = ${alert.month} y el coste fijo del mes.`, `2. api-checkpoint, con api_month = ${alert.month} y lo gastado fuera de la fábrica este mes.`, "",
+    "Se avisa una sola vez por mes. Generado automáticamente por la oficina (sin datos privados)."].join("\n");
   return [pacerAlertText(alert), "",
     "El ritmo diario ya se ajusta solo: si un día se gasta de más, los días siguientes reciben menos.",
     "No hace falta ninguna acción salvo que quieras pausar algo o agregar crédito.",
@@ -50,7 +56,7 @@ export const NOTIFY_CREATOR = "github-actions[bot]";
  * The label is created once (422 = it already exists); an issue whose creation response
  * lacks the label is refused (it would escape the owner's `budget` filter).
  */
-export async function notifyAlerts(alerts: PacerAlert[], options: { token: string; repository: string; fetch?: Fetch }): Promise<{ created: number; existing: number }> {
+export async function notifyAlerts(alerts: ReadonlyArray<PacerAlert | FactoryMonthNotice>, options: { token: string; repository: string; fetch?: Fetch }): Promise<{ created: number; existing: number }> {
   if (!alerts.length) return { created: 0, existing: 0 };
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(options.repository)) throw Error("REPOSITORY_INVALID");
   const request = options.fetch ?? fetch, api = `https://api.github.com/repos/${options.repository}`;
@@ -78,7 +84,7 @@ export async function notifyAlerts(alerts: PacerAlert[], options: { token: strin
   return { created, existing };
 }
 
-async function readCouncil(env: Env): Promise<string | null> {
+async function readCouncil(env: Env): Promise<{ raw: string | null; month: FactoryMonthNotice | null }> {
   const owner = env.DEFAULT_USER_ID?.trim();
   if (!owner || !env.DATABASE_URL?.trim()) throw Error("CONFIGURATION_REQUIRED");
   const pool = new pg.Pool({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 10000, max: 1, application_name: blackopsApplicationName("credit-notify") });
@@ -90,8 +96,11 @@ async function readCouncil(env: Env): Promise<string | null> {
       await client.query("SET LOCAL statement_timeout = 15000");
       const inTransaction: CouncilClient = { query: (sql, values) => client.query(sql, values as unknown[]), release: () => undefined };
       const raw = await createCouncilStore({ connect: async () => inTransaction }).read(owner);
+      // Its own problem never stops the other notices.
+      await client.query("SAVEPOINT month"); let month: FactoryMonthNotice | null = null;
+      try { month = await readClosedFactoryMonth((sql, values) => client.query(sql, values as unknown[]), owner, Date.now()); } catch { await client.query("ROLLBACK TO SAVEPOINT month"); }
       await client.query("ROLLBACK");
-      return raw;
+      return { raw, month };
     } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
     finally { client.release(); }
   } finally { await pool.end(); }
@@ -100,7 +109,8 @@ async function readCouncil(env: Env): Promise<string | null> {
 async function main(env: Env) {
   const token = env.GH_TOKEN?.trim(), repository = env.GITHUB_REPOSITORY?.trim();
   if (!token || !repository) throw Error("GITHUB_CONFIGURATION_REQUIRED");
-  const result = await notifyAlerts(pendingAlerts(await readCouncil(env), Date.now()), { token, repository });
+  const { raw, month } = await readCouncil(env);
+  const result = await notifyAlerts([...pendingAlerts(raw, Date.now()), ...(month ? [month] : [])], { token, repository });
   console.log(`credit pacer notifications: created=${result.created} existing=${result.existing}`);
 }
 
