@@ -8,13 +8,13 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { isKongDay, KONG_NETWORK_NAME, KONG_SOCIAL_NETWORKS, kongAddDays, kongCaptionProblems, kongClub, kongDay, kongFacts, kongGroupKey, kongMonday, KONG_FORMAT_NAME, kongFormatOf, kongPostLink, kongPublishedText, kongTime, KONG_STARTS, kongTooEarly, kongWeekend, kongYoutubeTitleProblems, type KongAccount, type KongAuto, type KongFormat, type KongMedia, type KongMetrics, type KongNetwork, type KongReport, type KongWeek, type KongWorking } from "@shared/kong-social";
+import { isKongDay, KONG_NETWORK_NAME, KONG_SOCIAL_NETWORKS, kongAddDays, kongCaption, kongCaptionProblems, kongClub, kongDay, kongFacts, kongGroupKey, kongMonday, KONG_FORMAT_NAME, kongFormatOf, kongPostLink, kongPublishedText, kongTime, KONG_STARTS, kongTooEarly, kongWeekend, kongYoutubeTitleProblems, type KongAccount, type KongAuto, type KongFormat, type KongMedia, type KongMetrics, type KongNetwork, type KongReport, type KongWeek, type KongWorking } from "@shared/kong-social";
 import { KONG_STANDING_DAYS, kongStanding, mixKongFormats, type KongSample } from "./kong-social-formats";
 import { KONG_STANDING_YES, KONG_TEAM } from "@shared/social-hub";
 import type { SocialMetricSnapshot, SocialPost, SocialPostInput, SocialPostTarget } from "@shared/social-hub";
 import { buildKongVideoBrief, measuredPosts } from "@shared/kong-video-brief.mjs";
 import { KONG_TIKTOK_MAX_BYTES, kongFileFor, kongFileProblem, kongStoredProblem } from "./kong-social-files";
-import { judgeKongTest, KONG_DAILY_MAX, kongByHand, kongChanged, kongDefaults, kongHash, kongLeads, KONG_NOTICE_MS, kongStandingProblem, kongYesHolds, kongSongFor, kongSongName, kongTesting, kongUntil, kongVacant, kongWeeks, planKongWeek, type KongRow } from "./kong-social-plan";
+import { judgeKongTest, KONG_DAILY_MAX, kongByHand, kongChanged, kongDefaults, kongFromTemplate, kongOtherText, kongHash, kongLeads, KONG_NOTICE_MS, kongStandingProblem, kongYesHolds, kongSongFor, kongSongName, kongTesting, kongUntil, kongVacant, kongWeeks, planKongWeek, type KongRow } from "./kong-social-plan";
 import type { KongRendered, KongRenderer, KongRenderInput } from "./kong-social-render";
 import { KongSourceError, readKongAgenda } from "./kong-social-source";
 import { kongItem, KongSocialError, type KongHandoff, type KongHandoffState, type KongLocked, type KongStore } from "./kong-social-store";
@@ -25,7 +25,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 export const KONG_CREATED_BY = KONG_TEAM;
 /** The Social Hub as this team uses it. `accounts`: the ones connected by signing in, never a number typed by hand. */
 export type KongHub = { ready(): Promise<unknown>; refresh(): Promise<void>; flush(): Promise<void>; hub(): SocialHub; accounts(): { rows: { network: string; accountId: string; label: string; connectedAt?: string }[]; problem: string | null } };
-export type KongDeps = { owner: string; env: Env; store: KongStore; now: () => number; request: typeof fetch; hub: KongHub; media: MediaStore; render: KongRenderer | null; /** Programs that the server needs to make the files and does not have. */ lacks?: () => Promise<string[]>; /** The hub sends what is due. It goes before a video starts to be made, which can take minutes. */ publish?: () => Promise<unknown> };
+export type KongDeps = { owner: string; env: Env; store: KongStore; now: () => number; request: typeof fetch; hub: KongHub; media: MediaStore; render: KongRenderer | null; /** Programs that the server needs to make the files and does not have. */ lacks?: () => Promise<string[]>; /** Tells the owner, once, that it stopped: no causes = everything is fine again. */ tell?: (causes: string[]) => Promise<unknown>; /** The hub sends what is due. It goes before a video starts to be made, which can take minutes. */ publish?: () => Promise<unknown> };
 export const kongSocialEnabled = (env: Env) => env.KONG_SOCIAL_ENABLED === "true";
 const HOUR = 3_600_000, DAY = 24 * HOUR, RENDER_BUDGET_MS = 90_000;
 const list = (words: string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} y ${words.at(-1)}`, names = (networks: KongNetwork[]) => list(networks.map(network => KONG_NETWORK_NAME[network]));
@@ -246,7 +246,7 @@ async function plan(deps: KongDeps): Promise<number> {
   return made;
 }
 const TYPES: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4" };
-type Taken = { media: KongMedia; media4k?: KongMedia; withSong: boolean } | { heldReason: string };
+type Taken = { media: KongMedia; media4k?: KongMedia; withSong: boolean } | { heldReason: string; machine?: boolean };
 /** Takes the files as they were made: same bytes, or nothing. */
 async function takeFiles(deps: KongDeps, row: KongRow, files: Exclude<KongRendered, { heldReason: string }>[], withSong: boolean): Promise<Taken> { const video = row.kind !== "flyer_photo", read: { media: KongMedia; path: string; type: string; ext: string }[] = [];
   for (const file of files) { const bytes = (await stat(file.path)).size, hash = createHash("sha256"), ext = path.extname(file.path).toLowerCase(), type = TYPES[ext];
@@ -261,7 +261,7 @@ async function takeFiles(deps: KongDeps, row: KongRow, files: Exclude<KongRender
 async function makeFiles(deps: KongDeps): Promise<number> {
   const songs = await deps.store.songs(), known = await deps.store.songNames(), now = deps.now(), nameOf = (row: KongRow, withSong: boolean) => kongByHand({ networks: row.networks, withSong }) ? kongSongName(row, known) : null;
   for (const row of await deps.store.between(now, now + 15 * DAY)) if (row.state === "waiting_owner" && JSON.stringify(nameOf(row, row.withSong)) !== JSON.stringify(row.song ?? null)) await deps.store.nameSong(row.id, nameOf(row, row.withSong));
-  if (!deps.render) return 0; const started = Date.now(); let made = 0;
+  if (!deps.render) return 0; const started = Date.now(); let made = 0, broken = false;
   do {
     const taken = await deps.store.claimRender(); if (!taken) break; const { row, until } = taken, folder = await mkdtemp(path.join(os.tmpdir(), "redes-kong-")), files: string[] = []; let result: Taken;
     try {
@@ -276,11 +276,32 @@ async function makeFiles(deps: KongDeps): Promise<number> {
       const first: KongRendered = row.clipId && !clipPath ? { heldReason: "Falta el video real que subiste." } : format === "still" && !songPath && !kongByHand({ networks: row.networks, withSong: false }) ? { heldReason: "La foto fija necesita la canción y su archivo ya no está." } : await deps.render(input); if ("path" in first) files.push(first.path);
       // Only in 1080p: making it in 4K takes more memory than this server has.
       result = "heldReason" in first ? first : await takeFiles(deps, row, [first], !!songPath);
-    } catch (error) { console.warn(`Redes KONG: file not made (${error instanceof Error ? error.name : "error"})`); result = { heldReason: "No se pudo hacer el archivo. Se vuelve a intentar." }; }
+    } catch (error) { console.warn(`Redes KONG: file not made (${error instanceof Error ? error.name : "error"})`); result = { heldReason: "No se pudo hacer el archivo. Se vuelve a intentar.", machine: true }; broken = true; }
     finally { await rm(folder, { recursive: true, force: true }); for (const file of files) await rm(file, { force: true }).catch(() => undefined); }
     const kept = await deps.store.saveMedia(row.id, until, "media" in result ? { ...result, song: nameOf(row, result.withSong) } : result); if ("media" in result) { if (kept) made++; else for (const file of [result.media, result.media4k]) if (file) await deps.media.remove(file.url.split("/").at(-1)!); } await deps.store.endRender(row.id, until);
-  } while (Date.now() - started < RENDER_BUDGET_MS);
+    // If it is the machine that fails, the next piece would fail too: the rest waits for the next visit.
+  } while (!broken && Date.now() - started < RENDER_BUDGET_MS);
   return made;
+}
+/** Pieces that wait and can still be put right without touching what they say: TikTok's files made before they had to be small, and the photo of Facebook that repeats the text of its video. */
+async function putRight(deps: KongDeps): Promise<number | undefined> {
+  const now = deps.now(), rows = await deps.store.between(now + KONG_NOTICE_MS + HOUR / 2, now + 15 * DAY), usual = kongDefaults(await deps.store.decisions()).caption; let done = 0;
+  for (const old of rows) {
+    const heavy = old.networks.includes("tiktok") && !!old.media && (old.media.bytes ?? 0) > KONG_TIKTOK_MAX_BYTES, open = (row: KongRow) => row.state === "waiting_owner" || (["approved", "queued"].includes(row.state) && row.approvedBy === "standing" && row.byHand !== "scheduled"); if (!open(old) && old.state !== "needs_media") continue;
+    const other = old.kind === "flyer_photo" && !old.touched && kongFromTemplate(old) && rows.some(row => row.lane.startsWith("v") && row.eventIds.join() === old.eventIds.join() && row.caption === old.caption) ? kongCaption(old.events, old.guestlistFor, kongOtherText(old, rows, usual)) : null; if (!(heavy && open(old)) && (!other || other.caption === old.caption)) continue;
+    let file: string | null = null; const ok = await deps.store.locked(old.id, async item => { const { row } = item; if (row.revision !== old.revision || row.state !== old.state || (!open(row) && row.state !== "needs_media")) return false; await takeBack(deps, item); if (heavy) file = row.media!.url.split("/").at(-1)!;
+      await item.set({ ...(other ?? {}), ...(heavy ? { media: null } : {}), state: heavy || !row.media ? "needs_media" : "waiting_owner", approvedHash: null, byHand: null, revision: row.revision + 1 }); return true; }).catch(error => { if (!(error instanceof KongSocialError)) throw error; return false; });
+    if (ok) done++; if (file) await deps.store.releaseFile(file, one => deps.media.remove(one)).catch(() => undefined);
+  }
+  return done || undefined;
+}
+/** With "Publicar solo" on, what has to be told because the posts stopped, in plain words. Off, silence is what he asked for. */
+export async function kongStoppedWhy(deps: KongDeps): Promise<string[]> {
+  const auto = await deps.store.auto(), now = deps.now(), out: string[] = []; if (!auto.on) return out; const rows = await deps.store.between(now - 3 * DAY, now + 2 * DAY);
+  if (now - Date.parse(auto.at!) > 3 * HOUR && !rows.some(row => row.state === "queued" && !row.byHand && Date.parse(row.slotAt) > now && Date.parse(row.slotAt) <= now + DAY)) out.push("No hay nada en cola para las próximas 24 horas.");
+  const failing = rows.filter(row => row.state === "needs_media" && Date.parse(row.slotAt) > now && !!row.tries), tries = rows.filter(row => !row.media && Date.parse(row.slotAt) > now - DAY / 2).reduce((sum, row) => sum + (row.tries ?? 0), 0); if (failing.length && tries >= 3) out.push(`No se ${failing.length === 1 ? "puede hacer 1 archivo" : `pueden hacer ${failing.length} archivos`}: van ${tries} intentos. ${failing[0].heldReason ?? ""}`.trim());
+  const past = (await deps.store.handoffs(rows.map(row => row.id))).filter(item => ["published", "failed", "unconfirmed"].includes(item.state)).sort((a, b) => b.publishAt.localeCompare(a.publishAt) || a.hubId.localeCompare(b.hubId)).slice(0, 3); if (past.length === 3 && past.every(item => item.state !== "published")) out.push(`Las últimas 3 publicaciones no salieron. ${KONG_NETWORK_NAME[past[0].network]}: ${past[0].reason ?? "no se sabe el motivo"}.`);
+  return out;
 }
 /** The files that nobody needs any more. If the queue cannot be read, nobody knows, and nothing is deleted. */
 async function clean(deps: KongDeps): Promise<number> {
@@ -351,8 +372,9 @@ export async function visitKongSocial(deps: KongDeps): Promise<Record<string, un
   await part("queued", async () => { let sent = 0, broken: unknown; const now = deps.now(); for (const row of await deps.store.between(now - 7 * HOUR, now + 15 * DAY)) if (["approved", "queued"].includes(row.state) && !row.byHand) try { sent += await handOffKongItem(deps, row.id); } catch (error) { broken = error; } if (broken) throw broken; return sent; });
   // What is due leaves now: making a video comes after, and can take minutes.
   if (deps.publish && hubOn(deps.env)) await part("published", async () => { await deps.publish!(); });
-  await part("planned", () => plan(deps)); await part("files", () => makeFiles(deps)); await part("approvedAlone", () => approveAlone(deps));
+  await part("planned", () => plan(deps)); await part("putRight", () => putRight(deps)); await part("files", () => makeFiles(deps)); await part("approvedAlone", () => approveAlone(deps));
   await part("seen", () => syncKongSocial(deps)); await part("closed", () => close(deps)); await part("measured", () => measure(deps)); await part("learned", () => learn(deps)); await part("dropped", () => clean(deps)); await part("visited", () => deps.store.visited());
+  await part("told", async () => { if (deps.tell && (await deps.store.auto()).on) await deps.tell(await kongStoppedWhy(deps)); });
   return { redesKong: failed.length ? "partial" : "ran", ...out, ...(failed.length ? { failed } : {}) };
 }
 
@@ -436,6 +458,6 @@ export async function kongTeamCard(deps: KongDeps) {
   const base = { id: "redes-kong", label: "Redes KONG", group: "redes" as const, state: "en_espera" as const, queued: 0, lastCompletedAt: null as string | null }; if (!kongSocialEnabled(deps.env)) return { ...base, detail: "Apagado. Se enciende con KONG_SOCIAL_ENABLED." };
   await deps.hub.ready(); await deps.hub.refresh(); const now = deps.now(), rows = (await deps.store.between(now - DAY, now + 15 * DAY)).filter(row => !resting(row)), ahead = rows.filter(row => Date.parse(row.slotAt) > now), reading = await deps.store.reading(), accounts = kongAccounts(deps.hub), count = (state: KongRow["state"]) => new Set(ahead.filter(row => row.state === state).map(kongGroupKey)).size;
   const connected = (["facebook", "instagram", "youtube"] as const).some(network => accounts[network].accountId), asleep = !reading.visitedAt || now - Date.parse(reading.visitedAt) > 2 * HOUR;
-  const stop = asleep ? "Nadie lo ha despertado en las últimas dos horas." : reading.error ? "No puedo leer la agenda de KONG." : !deps.render ? "Falta conectar la parte que hace las fotos y los videos." : !connected ? "No hay ninguna red de KONG conectada en el Social Hub." : !hubOn(deps.env) ? "La publicación del Social Hub está apagada." : null;
+  const stop = asleep ? "Nadie lo ha despertado en las últimas dos horas." : reading.error ? "No puedo leer la agenda de KONG." : !deps.render ? "Falta conectar la parte que hace las fotos y los videos." : !connected ? "No hay ninguna red de KONG conectada en el Social Hub." : !hubOn(deps.env) ? "La publicación del Social Hub está apagada." : (await kongStoppedWhy(deps))[0] ?? null;
   return { ...base, queued: count("queued"), lastCompletedAt: reading.visitedAt, detail: `${count("waiting_owner")} esperan tu sí, ${count("queued")} en cola, ${count("needs_media")} sin archivo.`, ...(stop ? { state: "bloqueado" as const, blocked: { reason: stop, code: null, at: reading.visitedAt ?? new Date(now).toISOString() } } : {}) };
 }

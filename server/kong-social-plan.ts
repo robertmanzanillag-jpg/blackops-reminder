@@ -7,8 +7,9 @@ import { kongAddDays, kongCaption, kongCaptionProblems, kongClub, kongDay, kongF
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** `lane`: v = video for YouTube and Facebook; i = the one for Instagram, apart because its music may be put by hand; t = TikTok's own file; p = flyer photo, only on Facebook. */
 export type KongRow = Omit<KongSocialItem, "hash"> & { day: string; lane: string; revision: number; events: KongEvent[]; /** Which layout the picture takes. */ look: number; clipId: string | null; /** Its file carries the DJ's song, from a file of the owner. */ withSong: boolean; byHand: "pending" | "scheduled" | null; /** A post that he made himself: where it is, and when it came out if the network says it. */ posted?: { url: string; ref: string | null; at: string | null } | null;
+  /** How many times its file could not be made. */ tries?: number;
   /** He changed it, or asked for another kind: from then on it only goes out with his own yes. */ touched?: boolean; approvedBy?: "owner" | "standing"; /** The last order about "Publicar solo" when it got its yes. */ yesSeq?: number };
-export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand" | "posted" | "touched" | "approvedBy" | "yesSeq">;
+export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand" | "tries" | "posted" | "touched" | "approvedBy" | "yesSeq">;
 /** Two names joined by "&" are kept as one act: a song may be known by either of them. */
 const isDj = (artist: string, dj: string) => [artist, ...artist.split(/\s+(?:&|and|x)\s+/i)].some(name => kongPlain(name) === kongPlain(dj));
 /** The owner's own file of a song, for the nights of that DJ. */
@@ -86,11 +87,12 @@ export function planKongWeek(input: KongPlanInput): KongDraft[] {
       if (list) events = list; const weekend = format === "list" && kongWeekend(events, weekOf);
       // Turn by turn: each arm meets every hour and every one of the four layouts.
       const arm: KongVariant = testing === "time" ? timeArm : (turn + Math.floor(turn / 8)) % 2 ? "b" : "a", tested = settled && events.length === 1 && format === lead && !kongExplores(turn), guestlistFor = events[0].guestlistFor;
-      const { caption, hashtags } = kongCaption(events, guestlistFor, tested && testing === "caption" ? arm : defaults.caption, weekend), youtubeTitle = lane === "v" ? kongYoutubeTitle(events, weekend) : null; if (kongCaptionProblems(caption, hashtags, kongFacts(events, guestlistFor)).length || (youtubeTitle !== null && kongYoutubeTitleProblems(youtubeTitle, kongFacts(events, guestlistFor)).length)) return;
+      const wanted = tested && testing === "caption" ? arm : defaults.caption, piece = { lane: name, events, eventIds: events.map(event => event.id), guestlistFor, caption: "" }, same = lane === "v" && events.length === 1 && taken.some(row => row.lane.startsWith("p") && row.eventIds.join() === piece.eventIds.join() && row.caption === kongCaption(events, guestlistFor, wanted).caption);
+      const variant: KongVariant = lane === "p" ? kongOtherText(piece, taken, defaults.caption) : same ? wanted === "a" ? "b" : "a" : wanted, { caption, hashtags } = kongCaption(events, guestlistFor, variant, weekend), youtubeTitle = lane === "v" ? kongYoutubeTitle(events, weekend) : null; if (kongCaptionProblems(caption, hashtags, kongFacts(events, guestlistFor)).length || (youtubeTitle !== null && kongYoutubeTitleProblems(youtubeTitle, kongFacts(events, guestlistFor)).length)) return;
       // A real video of that club, once in each lane.
       const clip = format === "club" ? clipOf(events[0]) : undefined;
       const draft: KongDraft = { weekOf, day, lane: name, slotAt: new Date(slot).toISOString(), networks: [...networks], kind: clip ? "real_video" : kind, format, eventIds: events.map(event => event.id), venue: [...new Set(events.map(event => event.venue))].join(", "), guestlistFor, caption, hashtags, events, clipId: clip?.id ?? null,
-        look: turn + Math.floor(turn / 4), youtubeTitle, ...(tested ? { experiment: { variable: testing, variant: arm } } : lane !== "p" && format !== lead ? { experiment: { variable: "format" as const, variant: format } } : {}) };
+        look: turn + Math.floor(turn / 4), youtubeTitle, ...(tested && !(testing === "caption" && variant !== arm) ? { experiment: { variable: testing, variant: arm } } : lane !== "p" && format !== lead ? { experiment: { variable: "format" as const, variant: format } } : {}) };
       taken.push(draft); out.push(draft);
       });
     }
@@ -120,6 +122,12 @@ export function kongStandingProblem(row: KongRow, look: { now: number; agenda: r
   if (Date.parse(row.slotAt) < look.now + KONG_NOTICE_MS) return "Falta poco para su hora: solo sale si la apruebas tú.";
   const full = row.networks.find(network => look.siblings.filter(other => other.id !== row.id && other.day === row.day && other.networks.includes(network) && ["approved", "queued", "published"].includes(other.state)).length >= dailyMax(network)); return full ? "Ese día ya salen todas las que caben en esa red." : null;
 }
+
+/** On Facebook a night can have its photo and its video: the photo takes the other text, so that nobody reads the same one twice. */
+export const kongOtherText = (row: Pick<KongRow, "lane" | "events" | "eventIds" | "guestlistFor" | "caption">, rows: readonly { lane: string; eventIds: string[]; caption: string }[], usual: KongVariant): KongVariant => {
+  const text = (variant: KongVariant) => kongCaption(row.events, row.guestlistFor, variant).caption, twins = rows.filter(other => other.lane[0] === (row.lane.startsWith("p") ? "v" : "p") && other.eventIds.join() === row.eventIds.join()).map(other => other.caption), first: KongVariant = row.lane.startsWith("p") === (usual === "a") ? "b" : "a";
+  return twins.includes(text(first)) ? first === "a" ? "b" : "a" : first;
+};
 
 /** This week, and from Friday also the next one. */
 export const kongWeeks = (now: number) => { const monday = kongMonday(kongDay(now)), friday = kongTime(kongAddDays(monday, 4), "00:00"); return now >= friday ? [monday, kongAddDays(monday, 7)] : [monday]; };
