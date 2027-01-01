@@ -35,7 +35,7 @@ export const DEFAULT_INTEGRATIONS: Record<string, AgentIntegration> = {
   "kong-videos": {
     mode: "externa",
     owner: "externo:codex",
-    reason: "La produccion y publicacion de KONG la hace el publicador externo en Codex (unico publicador, confirmado por Robert 2026-11-30). La oficina no publica ni la duplica: solo le entrega el brief diario (docs/kong-video-brief.md).",
+    reason: "Era el publicador externo en Codex. Desde el 1 de enero de 2027 Robert encargo las redes de KONG al equipo Redes KONG de la fabrica, que esta apagado hasta que el lo encienda. Solo uno de los dos publica: antes de encender Redes KONG hay que parar el de Codex.",
   },
   "kong:KONG AI": { mode: "ausente", owner: "interno", reason: "Guia local de KONG; todavia sin backend propio." },
   "kong:Promoters + Mesas": { mode: "ausente", owner: "interno", reason: "Guia local de KONG; todavia sin backend propio." },

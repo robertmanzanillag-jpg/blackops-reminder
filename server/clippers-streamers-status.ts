@@ -34,7 +34,16 @@ export function applyStreamerOverlay(report: ClippersOrchestraStatus, raw: strin
   role.state = run.status === 'failed' || run.status === 'skipped_missing_secrets' ? 'held' : age > STALE_MS ? 'stale' : run.status === 'completed' && !held.length ? 'completed' : 'held';
   for (const [k, v] of Object.entries(run.counts ?? {})) if (CODE.test(`cloud_${k}`) && Number.isSafeInteger(v) && (v as number) >= 0 && Object.keys(role.outputs).length < 20) role.outputs[`cloud_${k}`] = v as number;
   applyGrowthOverlay(report, (state as any).cloudPublish?.growth);
+  const weekly = weeklyLines((state as any).cloudPublish, at), learner = report.roles.find(r => r.stage === 'learning');
+  if (learner && weekly.length) learner.ownerNotes = [...new Set([...(learner.ownerNotes ?? []), ...weekly])].slice(0, 5);
   return report;
+}
+
+/** This week's stored summary (what worked, what is paused, what changes). Nothing once it is older than 8 days. */
+export function weeklyLines(c: any, at = Date.now()): string[] {
+  const w = c?.weeklySummary;
+  if (!w || !Array.isArray(w.lines) || !(at - Date.parse(w.at) < 8 * 86_400_000)) return [];
+  return w.lines.filter((l: unknown): l is string => typeof l === 'string' && l.length > 0 && l.length <= 160).slice(0, 4);
 }
 
 /** Per-account weekly views, median, auto-publish flag and decision count on the Clippers "learning" role. */
@@ -56,7 +65,7 @@ export function streamerStatusView(raw: string | null, at = Date.now()) {
     liveSignals: s.signals.slice(0, 10).map((x: any) => ({ handle: x.handle, platform: x.platform, title: x.title, views: x.views, sourceUrl: x.sourceUrl })),
     takedowns: s.takedowns.map((t: any) => ({ ...t, overdue: !t.removedAt && Date.parse(t.removeBy) < at })),
     macQueue: localWorkQueue(s).length,
-    cloudPublish: cloudPublishSummary((s as any).cloudPublish),
+    cloudPublish: cloudPublishSummary((s as any).cloudPublish, at),
     safety: { publishesHere: false, requiresOwnerApproval: true, creditRequired: true, maxClipSeconds: 60, takedownSlaHours: 24 },
   };
 }
@@ -72,7 +81,7 @@ export function ownerHoldsOf(c: any): Array<{ destination: string; reason: strin
 }
 
 /** Cloud publisher (GitHub Actions) ledger: last run, recent posts (to remove on a takedown) and learning. */
-export function cloudPublishSummary(c: any) {
+export function cloudPublishSummary(c: any, at = Date.now()) {
   if (!c || c.version !== 1 || !Array.isArray(c.posts)) return null;
   return {
     lastRun: c.lastRun ? { at: c.lastRun.at, status: c.lastRun.status, counts: c.lastRun.counts, heldReasons: c.lastRun.heldReasons, errors: c.lastRun.errors } : null,
@@ -81,6 +90,7 @@ export function cloudPublishSummary(c: any) {
     ownerHolds: ownerHoldsOf(c),
     learning: c.learning ? { evaluatedAt: c.learning.evaluatedAt, samples: c.learning.samples, hookPreference: c.learning.hookPreference, creatorBoost: c.learning.creatorBoost } : null,
     growth: c.growth?.evaluatedAt ? { evaluatedAt: c.growth.evaluatedAt, accounts: c.growth.accounts ?? {}, decisions: growthDecisionLines(c.growth, 30) } : null,
+    weekly: weeklyLines(c, at),
   };
 }
 
