@@ -22,7 +22,7 @@ export const SCOUT_VISIT_MS = 100_000, SCOUT_TURN_MS = 6 * 60_000;
 export const SCOUT_WEB_FRESH_MS = 60 * 60_000;
 /** The longest that each piece takes: a search and its pages, a text with its rewrite, and the pages that he pasted. */
 export const SCOUT_PIECE_MS = { search: 60_000 + SCOUT_CHECKS_MS + 5_000, draft: 2 * 60_000 + 5_000, pages: SCOUT_CHECKS_MS + 5_000 };
-const UNITS_PER_VISIT = 4, DRAFTS_PER_VISIT = 4, DRAFTS_PER_DAY = 25, CHECKS_PER_VISIT = 3, TRIES = 2;
+const UNITS_PER_VISIT = 4, DRAFTS_PER_VISIT = 4, DRAFTS_PER_DAY = 80, CHECKS_PER_VISIT = 3, TRIES = 2;
 export const scoutTurnNamespace = (owner: string) => JSON.stringify(["scouts-kong-turn-v1", owner]);
 const turnSchema = z.object({ version: z.literal(1), holder: z.string(), until: z.number() }).strict();
 export type ScoutDeps = { owner: string; env: Env; store: ScoutStore; money: ScoutMoney; /** False = no key of the model here: the paid pieces are left to the office's machine. */ pays?: boolean; web: ScoutWeb; /** The office's store, where KONG's round keeps its turn too. */ turns: Pick<RepairStore, "transact">; now: () => number;
