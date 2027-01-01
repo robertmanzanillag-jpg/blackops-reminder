@@ -135,7 +135,8 @@ export function createScoutStore(pool: ScoutPool) {
 
   const purge = async (c: ScoutClient, owner: string, now: number): Promise<number> => { const gone = await c.query("DELETE FROM scout_leads WHERE owner_user_id = $1 AND state IN ('encontrado','descartado') AND expires_at <= $2", [owner, new Date(now)]);
       // What went further stays as a count, without what YouTube gave.
-      await c.query("UPDATE scout_leads SET ask_summary = 'Borrado a los 30 días, como pide YouTube.', group_name = NULL, trip_when = NULL, party_size = NULL WHERE owner_user_id = $1 AND source = 'youtube' AND found_at <= $2 AND group_name IS NOT NULL", [owner, new Date(now - SCOUT_YOUTUBE_DAYS * SCOUT_DAY_MS)]);
+      await c.query("DELETE FROM scout_drafts d USING scout_leads l WHERE l.id = d.lead_id AND l.owner_user_id = $1 AND l.source = 'youtube' AND l.found_at <= $2", [owner, new Date(now - SCOUT_YOUTUBE_DAYS * SCOUT_DAY_MS)]);
+      await c.query("UPDATE scout_leads SET ask_summary = 'Borrado a los 30 días, como pide YouTube.', canonical_url = NULL, group_name = NULL, trip_when = NULL, party_size = NULL WHERE owner_user_id = $1 AND source = 'youtube' AND found_at <= $2 AND (canonical_url IS NOT NULL OR group_name IS NOT NULL)", [owner, new Date(now - SCOUT_YOUTUBE_DAYS * SCOUT_DAY_MS)]);
       return gone.rowCount ?? 0; };
 
   return {

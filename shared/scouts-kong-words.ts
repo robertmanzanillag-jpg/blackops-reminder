@@ -11,7 +11,7 @@ export type ScoutWordRule = { never: string[]; say: { en: string; es: string } }
 const fold = (text: string) => text.replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, "").normalize("NFD").replace(/[\u0300-\u0302\u0304-\u036f]/g, "").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
 const QUOTES = /«([^»]*)»|“([^”]*)”|"([^"]*)"|(?:^|\n)[ \t]*>([^\n]*)/g;
 /** «Free» said in another way or language is the same promise. If one of these is on his list, all of them are. */
-const FREE = ["free", "for free", "free of charge", "at no cost", "no charge", "no cover", "gratis", "gratuito", "gratuita", "gratuitos", "gratuitas", "gratuitamente", "sin pagar", "sin costo", "sin coste", "sin cargo", "sin costo alguno", "no pagan", "no se paga", "de graça", "sem pagar", "sem custo", "sem custos", "não paga", "não pagam", "gratuit", "gratuite", "gratuits", "gratuites", "gratuitement", "sans payer", "sans frais", "senza pagare"];
+const FREE = ["free", "for free", "free of charge", "at no cost", "no charge", "no cover", "gratis", "gratuito", "gratuita", "gratuitos", "gratuitas", "gratuitamente", "sin pagar", "sin costo", "sin coste", "sin cargo", "sin costo alguno", "no pagan", "no se paga", "de graça", "sem pagar", "sem custo", "sem custos", "não paga", "não pagam", "gratuit", "gratuite", "gratuits", "gratuites", "gratuitement", "sans payer", "sans frais", "senza pagare", "gratuiti", "omaggio", "ingresso gratuito", "ingressi gratuiti", "ingresso omaggio", "ingressi omaggio", "entrada libre", "entradas libres", "acceso libre"];
 /** His list with everything that means the same. What he says instead is never one of them. */
 export function wholeScoutWords(rules: readonly ScoutWordRule[]): ScoutWordRule[] {
   const free = new Set(FREE.map(fold)); return rules.map(rule => rule.never.some(word => free.has(fold(word).trim())) ? { ...rule, never: [...rule.never, ...FREE.filter(word => !rule.never.some(own => fold(own).trim() === fold(word)))] } : rule);
@@ -23,8 +23,13 @@ export function forbiddenScoutWords(text: string, list: readonly ScoutWordRule[]
   // «For free» is told once, as «free».
   return found.filter((item, index) => !found.some((other, at) => at !== index && (fold(other.word) === fold(item.word) ? at < index : ` ${fold(item.word)} `.includes(` ${fold(other.word)} `))));
 }
-/** «Free» that is not about paying: «feel free», «free time», «hassle-free», «are you free?». To get in, to enter or to join free is about paying. */
-const ORDINARY = /\bfeel free\b|\bfree (?:time|day|days|afternoon|evening|weekend|hand|spirit|spirits|space|agent|as a bird)\b|\bfree to (?!(?:get|come|walk|go) in\b|enter\b|attend\b|join\b)\w+|\b[a-z]+-free\b|\b(?:you|we|i|they|everyone|group)(?:['’](?:re|m)| are| am| is)? (?:all )?free (?:on|this|that|tonight|tomorrow|next|in|after|before|at)\b|\bare you (?:all |guys )?free\b/gi;
+/** «Free» that is surely not about paying: «feel free», «free time», «hassle-free», «are you free?», «if you're free», «I'm free».
+ * When somebody «is free before midnight» or «on Saturday», it may be about getting in, so that one is asked. */
+const ORDINARY = new RegExp([
+  "\\bfeel free\\b", "\\bfree (?:time|hand|spirits?|space|agent|as a bird)\\b(?! (?:entry|entrance|access|admission))",
+  "\\bfree to (?!(?:get|come|walk|go|be|enter|attend|join|visit|access|party|dance)\\b)\\w+", "\\b(?!(?:cover|charge|cost|fee|pay|price|ticket|entry)-)[a-z]+-free\\b",
+  "\\bare you (?:all |guys )?free\\b(?! (?:to|before|until|till)\\b)", "\\b(?:if|when|whenever) (?:you|we|they)(?:['’]re| are) (?:all )?free\\b(?! (?:to|before|until|till)\\b)", "\\bI(?:['’]m| am) free\\b(?! (?:before|until|till)\\b)",
+].join("|"), "gi");
 /** The words to ask him about in a text of his own: the rule is for the guest list, so an ordinary phrase is left alone. A text of the machine has no such room. */
 export const scoutWordsToConfirm = (text: string, list: readonly ScoutWordRule[], post = "") => forbiddenScoutWords(text.replace(ORDINARY, " | "), list, post);
 /** Why a list cannot be kept, in plain words; null = it can. */

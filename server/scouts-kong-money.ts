@@ -2,9 +2,10 @@
 // the office and the factory have what they need until it ends. Every call is set aside first in this team's own account, in the
 // monthly authority (OpenAI's 150 USD) and in the shared credit ledger, the same as every other paid call of the office.
 //
-// A call is never left "unknown": without a clear answer it is charged whole, so one odd call does not stop everybody else. But what it
-// really cost is always written down. More than what was set aside means that the bound was wrong: the shared accounts are told the
-// truth, and refuse new spending until somebody looks, and the scouts stop for that day.
+// Two rules, as with KONG's tests (server/kong-check-money.ts), keep one odd call from stopping everybody else: in the shared accounts
+// it is never left "unknown" (without a clear answer it is charged whole), and it is never charged more than what was set aside there.
+// What it really cost is kept in this team's own account. If that is more than what was set aside, the bound was wrong: the scouts,
+// and only they, spend nothing else that day, and the report says why.
 import type { CreditPacerLedgerState, PacerSnapshot } from "./credit-pacer";
 import type { createSharedOpenAiCreditLedger } from "./shared-openai-credit-ledger";
 import { factoryTextActualMicroUsd, factoryTextMaximumMicroUsd } from "./factory-api-token-cost";
@@ -71,12 +72,13 @@ export function createScoutMoney(deps: { owner: string; store: Pick<ScoutStore, 
   // Each owner's calls apart: the same piece of the same day of another owner is another call.
   const named = (key: string) => `${scoutSha(owner).slice(0, 12)}:${key}`;
   const ids = (key: string) => ({ ledger: `scouts:${scoutSha(key)}`, authority: `api:scouts:${scoutSha(key)}` });
-  /** Every account says the same. Safe to repeat: what one of them had already closed is taken as it is. */
+  /** Safe to repeat: the real cost is written down first, and what a shared account had already closed is taken as it is. */
   const close = async (key: string, microUsd: number, evidence: string) => {
-    const book = await accounts(), id = ids(key), row = await book.ledger.reservation(id.ledger); let amount = microUsd;
+    await store.run(c => c.query("UPDATE scout_spend SET actual_micro_usd = $2 WHERE key = $1 AND state = 'held'", [key, microUsd]));
+    const book = await accounts(), id = ids(key), row = await book.ledger.reservation(id.ledger); let amount = Math.min(microUsd, row?.reservedMicroUsd ?? microUsd);
     if (row?.status === "settled") amount = row.actualMicroUsd ?? amount; else if (row?.status === "reserved") await book.ledger.settle({ key: id.ledger, actualMicroUsd: amount, evidenceId: `scouts:${scoutSha(`${key}:${evidence}`)}` });
-    try { const kept = await book.authority.settle(id.authority, amount, scoutSha(`${key}:${evidence}`)); if (!kept && !(row && amount > row.reservedMicroUsd)) throw Error("SCOUT_SETTLE_FAILED"); } catch (error) { if (!/^FACTORY_API_(?:RESERVATION_REQUIRED|SETTLEMENT_CONFLICT|UNKNOWN_REQUIRES_RECONCILIATION)$/.test((error as Error).message)) throw error; }
-    await store.run(c => c.query("UPDATE scout_spend SET state = 'settled', actual_micro_usd = $2 WHERE key = $1 AND state = 'held'", [key, amount]));
+    try { if (!await book.authority.settle(id.authority, amount, scoutSha(`${key}:${evidence}`))) throw Error("SCOUT_SETTLE_FAILED"); } catch (error) { if (!/^FACTORY_API_(?:RESERVATION_REQUIRED|SETTLEMENT_CONFLICT)$/.test((error as Error).message)) throw error; }
+    await store.run(c => c.query("UPDATE scout_spend SET state = 'settled' WHERE key = $1 AND state = 'held'", [key]));
   };
   const hold = async (key: string, purpose: string, microUsd: number) => {
     const limit = await budget(), at = now(), day = scoutDay(at);
@@ -94,7 +96,7 @@ export function createScoutMoney(deps: { owner: string; store: Pick<ScoutStore, 
   return {
     budget,
     /** Calls whose process died: nobody knows if they were billed, so they count whole. */
-    async recover() { const old = await store.run(async c => (await c.query("SELECT key, maximum_micro_usd FROM scout_spend WHERE owner_user_id = $1 AND state = 'held' AND created_at < $2 ORDER BY created_at LIMIT 50", [owner, new Date(now() - HELD_MS)])).rows); for (const row of old) await close(row.key, Number(row.maximum_micro_usd), "sin respuesta"); return old.length; },
+    async recover() { const old = await store.run(async c => (await c.query("SELECT key, COALESCE(actual_micro_usd, maximum_micro_usd) AS cost FROM scout_spend WHERE owner_user_id = $1 AND state = 'held' AND created_at < $2 ORDER BY created_at LIMIT 50", [owner, new Date(now() - HELD_MS)])).rows); for (const row of old) await close(row.key, Number(row.cost), "sin respuesta"); return old.length; },
     async call(raw: ScoutCall, signal?: AbortSignal): Promise<ScoutAnswer> {
       const input = { ...raw, key: named(raw.key) };
       const price = (await accounts().catch(() => { throw new ScoutMoneyError("NO_MONEY", "la caja de la oficina no está disponible"); })).price;
