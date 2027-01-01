@@ -149,6 +149,8 @@ async function metaContainerPublish(network: "instagram" | "threads", root: stri
     if (network === "instagram") return kind === "video" ? { media_type: "REELS", video_url: url } : { image_url: url };
     return kind === "video" ? { media_type: "VIDEO", video_url: url } : { media_type: "IMAGE", image_url: url };
   };
+  // A Reel goes to the feed too unless this says no: then it is only in the Reels tab.
+  const reelOnly: Record<string, string> = network === "instagram" && post.mediaKind === "video" && target.options?.shareToFeed === false ? { share_to_feed: "false" } : {};
   const waitReady = async (id: string) => {
     await pollUntil(async () => {
       const s = await call(network, f, `${root}/${id}?fields=status_code,status&access_token=${encodeURIComponent(token)}`, { method: "GET" });
@@ -173,7 +175,7 @@ async function metaContainerPublish(network: "instagram" | "threads", root: stri
     const c = await call(network, f, `${base}/${edge}`, { method: "POST", body: form({ media_type: "TEXT", [textKey]: text, access_token: token }) });
     creationId = c.id;
   } else {
-    const c = await call(network, f, `${base}/${edge}`, { method: "POST", body: form({ ...mediaParams(post.mediaUrls[0], post.mediaKind), [textKey]: text, access_token: token }) });
+    const c = await call(network, f, `${base}/${edge}`, { method: "POST", body: form({ ...mediaParams(post.mediaUrls[0], post.mediaKind), ...reelOnly, [textKey]: text, access_token: token }) });
     creationId = c.id;
   }
   await waitReady(creationId);
@@ -292,7 +294,9 @@ async function youtubeFail(res: Response, stage: string): Promise<never> {
 /** Shorts metadata: title ≤100 chars ending in #Shorts, description carries #Shorts too. */
 export function youtubeShortsMeta(post: SocialPost, target: SocialPostTarget) {
   const tag = "#Shorts";
-  let title = String(target.options?.title ?? "").trim() || captionFor(post, target).split("\n")[0].trim() || "Black Room";
+  let title = String(target.options?.title ?? "").trim() || captionFor(post, target).split("\n")[0].trim();
+  // Never the name of another brand.
+  if (!title) throw new YoutubePublishError("invalidTitle", "falta el título del video", false);
   title = title.replace(/[<>]/g, "");
   if (!/#shorts/i.test(title)) title = `${title.slice(0, 100 - tag.length - 1).trimEnd()} ${tag}`;
   title = title.slice(0, 100);

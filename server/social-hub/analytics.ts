@@ -68,8 +68,9 @@ export const COLLECTORS: Record<SocialNetwork, Collector> = {
   },
   async youtube(id, c, f) {
     const body = await getJson(f, `https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${c.accessToken}` } });
-    const s = body.items?.[0]?.statistics ?? {};
-    return { views: Number(s.viewCount ?? 0), likes: Number(s.likeCount ?? 0), comments: Number(s.commentCount ?? 0) };
+    const s = body.items?.[0]?.statistics, n = (v: unknown) => v === undefined ? undefined : Number(v);
+    if (!s) throw new Error("youtube: sin métricas para este video"); // removed or hidden: that is not a zero
+    return { views: n(s.viewCount), likes: n(s.likeCount), comments: n(s.commentCount) };
   },
   async x(id, c, f) {
     const body = await getJson(f, `https://api.x.com/2/tweets/${encodeURIComponent(id)}?tweet.fields=public_metrics`, { headers: { Authorization: `Bearer ${c.accessToken}` } });

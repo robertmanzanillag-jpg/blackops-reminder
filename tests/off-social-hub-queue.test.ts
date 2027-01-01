@@ -4,13 +4,14 @@ import { SocialHub, memorySocialHubStore } from "../server/social-hub/scheduler"
 import { metricoolScheduled, zonedToIso } from "../server/social-hub/metricool-calendar";
 import type { SocialNetwork, SocialPostInput } from "../shared/social-hub";
 
-const before = "2026-12-26T05:00:00Z", after = "2026-12-30T05:00:00Z";
+// The six slots are of one day: a post more than 24 hours late is held and does not go out by itself.
+const before = "2026-12-26T05:00:00Z", after = "2026-12-28T12:00:00Z";
 const url = "https://hub.example.invalid/social-hub-media/clip";
 const blocked = "https://STATIC.Metricool.com.:443/video";
 const input = (i: number): SocialPostInput => ({
   brand: "blackroom", createdBy: "office:blackroom-cloud", caption: "DJ " + i,
   mediaKind: "video", mediaUrls: [url + i],
-  publishAt: zonedToIso("2026-12-" + (27 + Math.floor(i / 2)) + (i % 2 ? "T15:00:00" : "T12:00:00"), "America/New_York"),
+  publishAt: zonedToIso("2026-12-27T" + (12 + 2 * i) + ":00:00", "America/New_York"),
   targets: [{network: "facebook", accountId: "a"}, {network: "tiktok", accountId: "b"}],
 });
 function fixture(transport: typeof fetch) {

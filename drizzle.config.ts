@@ -22,6 +22,7 @@ export default defineConfig({
     "!agent_council_state",
     "!agent_office_cloud_jobs",
     "!blackops_ai_provider_ledger",
+    "!kong_social_*",
     "!office_*",
     "!software_factory_*",
     "!user_sessions",

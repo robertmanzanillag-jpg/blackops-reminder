@@ -79,6 +79,8 @@ import { getAuthenticatedCurrentUserId } from "./user-context";
 import { CLIPPERS_OFFICE_INGEST_PATH, hasValidClippersOfficeIngestToken, ingestClippersOfficeBridge } from "./clippers-office-ingest";
 import { queueOfficeSourceDocument } from "./office-source-document-sync";
 import { registerSocialHubRoutes, startSocialHubScheduler } from "./social-hub/routes";
+import { registerKongSocialRoutes } from "./kong-social-routes";
+import { startKongSocialTimer } from "./kong-social-runtime";
 import { officeRuntime } from "./office-runtime";
 import { loadOfficePullRequest } from "./office-github";
 
@@ -883,6 +885,9 @@ export async function registerRoutes(
   // Social Hub (Metricool propio): owner-only; agent posts wait for approval; external posting gated by SOCIAL_HUB_PUBLISHING_ENABLED.
   registerSocialHubRoutes(app);
   startSocialHubScheduler();
+  // Redes KONG: the week of KONG's own pages. Owner-only and off without KONG_SOCIAL_ENABLED; nothing goes out without his yes.
+  registerKongSocialRoutes(app);
+  startKongSocialTimer();
   // Black Room team (CEO, analiticas, competencia, publicador, guiones, website). Owner-only; approvals before anything outward.
   registerBlackRoomTeamRoutes(app);
   // Chat with the CEO Black Room (owner + partners): routes requests to the team and runs them; approvals stay explicit.

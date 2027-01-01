@@ -53,6 +53,9 @@ function distrust(state: SocialHubState): SocialHubState {
 export const LATE_MS = 24 * 3_600_000;
 const HELD_LATE = "Detenido: su hora pasó hace más de 24 horas y no sale solo. Muévelo a otra hora, publícalo ahora o cancélalo.";
 /** What may be asked for again: it surely did not go out. */
+/** KONG goes out only with the owner's own yes: one that an older list approved by itself waits for him. */
+const HELD_KONG = "Detenido: KONG no sale sin tu sí. Publícalo ahora o cancélalo.";
+const kongWithoutYes = (p: SocialPost) => p.brand.trim().toLowerCase() === "kong" && p.createdBy !== "robert" && p.approvedBy !== "robert";
 const canRetry = (p: SocialPost) => p.results.some((r) => (r.status === "failed" || r.status === "pending") && !r.unconfirmed);
 /** After this, a publication that another copy started and never finished is called unconfirmed. */
 const CLAIM_WAIT_MS = 15 * 60_000;
@@ -185,8 +188,13 @@ export class SocialHub {
     return this.load().posts.find((p) => p.id === id);
   }
 
-  /** Entry point for Robert, la fábrica and la oficina. */
-  create(input: SocialPostInput): SocialPost {
+  /**
+   * Entry point for Robert, la fábrica and la oficina. With an `id` (only from inside this server) asking twice gives the
+   * same post, also from two copies of the server: whoever asks again after a lost answer cannot make a second one.
+   */
+  create(input: SocialPostInput, id?: string): SocialPost {
+    const known = id ? this.get(id) : undefined;
+    if (known) return known;
     const problems = validateSocialPost(input);
     const issue = mediaProblem(input.mediaUrls);
     if (issue) problems.push(issue);
@@ -196,10 +204,11 @@ export class SocialHub {
       ? this.bestTime(input.targets.map((t) => t.network), state.metrics).toISOString()
       : new Date(input.publishAt).toISOString();
     const byRobert = input.createdBy === "robert";
-    const preApproved = (this.opts.autoApproveBrands ?? []).includes(input.brand);
+    // Nothing of KONG goes out without the owner's yes, whatever the list says.
+    const preApproved = input.brand.trim().toLowerCase() !== "kong" && (this.opts.autoApproveBrands ?? []).includes(input.brand);
     const post: SocialPost = {
       ...input,
-      id: randomUUID(),
+      id: id ?? randomUUID(),
       publishAt,
       createdAt: this.now().toISOString(),
       status: byRobert || preApproved ? "scheduled" : "pending_approval",
@@ -226,6 +235,24 @@ export class SocialHub {
       if (p.status === "published" || p.status === "publishing") throw new Error("Ya se publicó o se está publicando.");
       p.status = "cancelled";
     });
+  }
+
+  /**
+   * Takes back a post that has not started, for whoever is going to change it. It uses up the post's only turn to go out, so
+   * no copy of the server can start it later, not even one that has it and did not save it yet. False: it already started.
+   */
+  async withdraw(id: string, planned: Pick<SocialPost, "publishAt" | "targets">): Promise<boolean> {
+    await this.opts.store.refresh?.();
+    const p = this.get(id);
+    if (p && !["scheduled", "pending_approval", "cancelled"].includes(p.status)) return false;
+    const pending = planned.targets.map((t) => ({ network: t.network, accountId: t.accountId, status: "pending" as const, attempts: 0 }));
+    const key = claimOf(p ?? { id, publishAt: new Date(planned.publishAt).toISOString(), results: pending } as unknown as SocialPost);
+    const outcome = { at: this.now().toISOString(), status: "cancelled", results: p?.results ?? pending, tries: (p?.tries ?? 0) + 1 };
+    const taken = await this.opts.store.claim?.(key, JSON.stringify(outcome)) ?? null;
+    if (taken !== null) { try { if (JSON.parse(taken).status !== "cancelled") return false; } catch { return false; } }
+    const now = this.get(id);
+    if (now && now.status !== "cancelled") this.mutate(id, (x) => { x.status = "cancelled"; });
+    return true;
   }
 
   reschedule(id: string, publishAt: string): SocialPost {
@@ -417,7 +444,7 @@ export class SocialHub {
       this.expireStale();
       this.holdLate();
       const nowIso = this.now().toISOString();
-      const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso && !p.held);
+      const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso && !p.held && !kongWithoutYes(p));
       const done: SocialPost[] = [];
       // A held legacy post must not stop unrelated clips or consume attempts.
       for (const p of due) if (!mediaProblem(p.mediaUrls)) {
@@ -438,7 +465,9 @@ export class SocialHub {
     const state = this.load(), limit = this.now().getTime() - LATE_MS;
     const late = state.posts.filter((p) => p.status === "scheduled" && !p.held && Date.parse(p.publishAt) < limit);
     for (const p of late) p.held = HELD_LATE;
-    if (late.length) this.opts.store.save(state);
+    const unasked = state.posts.filter((p) => p.status === "scheduled" && !p.held && kongWithoutYes(p));
+    for (const p of unasked) p.held = HELD_KONG;
+    if (late.length || unasked.length) this.opts.store.save(state);
   }
 
   /** Also how the owner asks again for the networks that failed. What went out, or waits as a draft, is never sent again. */

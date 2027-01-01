@@ -61,7 +61,8 @@ export function registerKongRoundRoutes(app: Express, options: { env?: Env; run?
   const owner = options.owner || ((req: Request) => { const id = getAuthenticatedCurrentUserId(req); return !!id && id === getSystemUserId(); });
   const steps = options.steps || (async () => (await import("./kong-cloud-steps")).runKongCloudSteps(process.env));
   // The Social Hub lives in this same app and sleeps with it. The same clock gives it its visit, always after KONG's round.
-  const hub = options.hub || (async () => (await import("./social-hub/routes")).runSocialHubTick());
+  // "Redes KONG" goes first: what the owner approved is in the queue before the hub looks at it.
+  const hub = options.hub || (async () => { const redes = env.KONG_SOCIAL_ENABLED === "true" ? await (await import("./kong-social-runtime")).runConfiguredKongSocial() : undefined, tick = env.SOCIAL_HUB_SCHEDULER === "on" ? await (await import("./social-hub/routes")).runSocialHubTick() : undefined; return { ...tick, ...redes }; });
   let running: Promise<Last> | null = null, selfOpen = 0, selfAsked = 0, again: ReturnType<typeof setTimeout> | null = null, looks = 0, hubDue = false;
   // Nothing here waits for ever: past its limit a job is no longer waited for, so nobody keeps the server awake for it.
   const within = <T,>(job: Promise<T>, ms: number, late: T) => { let timer: ReturnType<typeof setTimeout>; return Promise.race([job, new Promise<T>(resolve => { timer = setTimeout(() => resolve(late), ms); })]).finally(() => clearTimeout(timer)); };
@@ -74,7 +75,7 @@ export function registerKongRoundRoutes(app: Express, options: { env?: Env; run?
     const waiting = self.waiting = within<null>(job, ms, null).finally(() => { if (self.waiting === waiting) self.waiting = null; }); } }; return self; };
   const stepsJob = later(() => kongStepsHere(env), steps, options.stepsMs ?? KONG_STEPS_WAIT_MS);
   // It starts whatever KONG's round did (ended, failed, hung, busy, not due) and nobody waits for it before answering for KONG.
-  const hubJob = later(() => env.SOCIAL_HUB_SCHEDULER === "on", async () => ({ socialHub: await hub() }), options.hubMs ?? HUB_TICK_WAIT_MS, "Social Hub: visit not finished");
+  const hubJob = later(() => env.SOCIAL_HUB_SCHEDULER === "on" || env.KONG_SOCIAL_ENABLED === "true", async () => ({ socialHub: await hub() }), options.hubMs ?? HUB_TICK_WAIT_MS, "Social Hub: visit not finished");
   const after = () => stepsJob.waiting ?? hubJob.waiting;
   /** `look`: only looking again after a busy turn. The hub had its visit with the first one, so a look gives it none of its own. */
   const start = (look = false) => { if (!look) hubDue = true; if (running) return running; if (!after()) selfAsked = 0;

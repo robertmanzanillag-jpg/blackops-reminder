@@ -12,7 +12,7 @@ export type FactoryAgentJob = {
 export type FactoryAgentOrder = { id: string; text: string; assignees: Array<{ agentId: string; status?: string }>; doneAt?: string; selfHeal?: unknown };
 
 export type FactoryAgentRow = {
-  id: string; label: string; group: "etapa" | "ingenieria" | "control";
+  id: string; label: string; group: "etapa" | "ingenieria" | "control" | "redes";
   state: FactoryAgentState;
   /** Trabajando: current job. */
   current?: { jobId: string; stage: string; orderLabel: string | null; since: string; elapsedMinutes: number };

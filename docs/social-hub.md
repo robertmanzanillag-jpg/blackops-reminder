@@ -32,6 +32,10 @@ Agents call in-process: `queueAgentSocialPost("factory:clippers", input)`.
 
 - `expiresAt` (optional ISO): past it a waiting post is `cancelled` (`error: expired`) and never published late. Hubs that enforce it answer `X-Social-Hub-Features: post-expiry` on `GET /social-hub-agent/accounts`.
 
+- Nothing of the brand `kong` is ever approved by `SOCIAL_HUB_AUTO_APPROVE_BRANDS`.
+- Inside this server, `create(input, id)` gives the same post when asked twice, and `withdraw(id, planned)` takes one back for good: no copy of the server can start it later.
+- Instagram target option `shareToFeed: false`: the Reel stays out of the feed.
+
 **Receipts** (`results[]` per target): `network`, `accountId`, `status` (`pending|published|failed`), `externalId`, `url`, `error`, `attempts`. Retryable errors (429/5xx) retry up to 3 times; 4xx stop.
 
 ## Safety switches
@@ -49,3 +53,6 @@ Meta app review (`pages_manage_posts`, `instagram_content_publish`, `threads_con
 Env per app: `SH_META_CLIENT_ID/SECRET` (FB+IG), `SH_THREADS_CLIENT_ID/SECRET`, `SH_TIKTOK_CLIENT_KEY/SECRET`, `SH_GOOGLE_CLIENT_ID/SECRET`, `SH_X_CLIENT_ID/SECRET`, `SH_LINKEDIN_CLIENT_ID/SECRET`, `SH_REDDIT_CLIENT_ID/SECRET`, plus `SOCIAL_HUB_PUBLIC_URL` and `SOCIAL_HUB_TOKEN_KEY`.
 Redirect URI to register in every app: `<SOCIAL_HUB_PUBLIC_URL>/api/social-hub/oauth/callback`.
 Open `/api/social-hub/oauth/start/<network>` logged in as Robert. One Meta login connects every Page and its Instagram. Tokens: `data/social-hub/tokens.enc` (AES-256-GCM, git-ignored).
+
+## Redes KONG (`server/kong-social*.ts`, off without `KONG_SOCIAL_ENABLED=true`)
+The factory's team for KONG's own pages. It reads KONG's public agenda, fills the week (three videos a day for Instagram, YouTube and Facebook, two flyer photos for Facebook, and TikTok's own pieces), and waits for the owner. His yes is tied to a hash of text, title, file, networks and hour; any change voids it. Approved pieces go to this queue once (`createdBy: factory:redes-kong`). TikTok is never sent by the API: he programs it in TikTok Studio. Real videos and songs are only the files that he uploads. No AI.

@@ -62,7 +62,7 @@ const OPERATOR_REASON: Record<string, string> = {
   FACTORY_OPERATOR_PREFLIGHT_TIMEOUT: "Se agotó el tiempo de comprobación antes del arranque.",
   FACTORY_OPERATOR_PREFLIGHT_FAILED: "El preflight no se pudo confirmar.",
 };
-const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"]];
+const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"], ["redes", "Redes KONG"]];
 
 function AgentCard({ row }: { row: FactoryAgentRow }) {
   const [label, cls] = BADGE[row.state];
