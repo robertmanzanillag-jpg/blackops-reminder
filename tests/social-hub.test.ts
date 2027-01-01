@@ -1,3 +1,4 @@
+import "./clippers-tiktok-feedback.test";
 import { classifyDriveSetsError, driveMediaUrl, withStreamErrorBody, DriveScopeInsufficientError, hasDriveReadScope, parseByteRange, setsFolderId, toSetVideo } from "../server/social-hub/drive-sets";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -54,7 +55,8 @@ test("collectMetrics stores snapshots and analytics aggregates latest per post",
     store: memorySocialHubStore(), credentials: creds, publishingEnabled: true, now: () => new Date("2026-02-01T00:00:00Z"),
     providers: { instagram: { network: "instagram", publish: async () => ({ externalId: "ig9" }) }, tiktok: { network: "tiktok", publish: async () => ({ externalId: "tt9" }) } },
     fetchImpl: (async (url: string) => new Response(JSON.stringify(
-      String(url).includes("tiktok") ? { data: { videos: [{ view_count: 100, like_count: 10, comment_count: 1, share_count: 2 }] } }
+      String(url).includes("status/fetch") ? { error: { code: "ok" }, data: { status: "PUBLISH_COMPLETE", publicaly_available_post_id: ["99"] } }
+        : String(url).includes("tiktok") ? { error: { code: "ok" }, data: { videos: [{ id: "99", view_count: 100, like_count: 10, comment_count: 1, share_count: 2 }] } }
         : { data: [{ name: "views", values: [{ value: 50 }] }, { name: "likes", values: [{ value: 5 }] }] },
     ), { status: 200 })) as any,
   });
