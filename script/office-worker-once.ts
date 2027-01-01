@@ -37,6 +37,7 @@ async function main() {
   const lockPool = observePostgresPool(new Pool({ connectionString: config.DATABASE_URL, max: 1, connectionTimeoutMillis: 10000, statement_timeout: 15000, query_timeout: 20000, application_name: blackopsApplicationName("office-owner") }),{role:"office-owner",onCheckedOutError:()=>{stopping=true;process.exitCode=1;shutdown.abort();}});
   let host: Awaited<ReturnType<typeof import("../server/office-worker-assembly")["assembleOfficeWorker"]>> | undefined;
   let lockClient: import("pg").PoolClient | undefined;
+  let ended = "failed";
   // Council rows are keyed by sha256(owner): the same key the council store locks.
   const diagnoseOwnerLock = async () => lockClient ? describeOwnerLockHolders(lockClient, ownerKey) : [];
   try {
@@ -84,7 +85,7 @@ async function main() {
       get capabilityTick() { const run = host?.capabilityTick; return run && skipOnOwnerLockTimeout("capability", run, diagnoseOwnerLock); },
       requestStop() { stopping = true; },
     }, { signal: shutdown.signal, ...bounds });
-    console.log(JSON.stringify(result));
+    console.log(JSON.stringify(result)); ended = result.reason;
     if (result.reason === "unconfirmed") process.exitCode = 1;
   } finally {
     process.removeListener("SIGTERM", abort); process.removeListener("SIGINT", abort);
@@ -92,6 +93,10 @@ async function main() {
     lockClient?.release();
     await lockPool.end().catch(() => undefined);
   }
+  // "Scouts KONG" in what is left of this run: after the office, for a short while, and never part of its result. Loaded only here, so that
+  // a fault in it cannot stop the office from starting.
+  try { await (await import("../server/scouts-kong-office")).runScoutsAfterOffice({ office: ended, elapsedMs: process.uptime() * 1000 }); }
+  catch { console.log('{"scouts":"failed"}'); }
 }
 if (process.argv[1]?.endsWith("office-worker-once.ts")) void main().catch(error => { console.error(`Office one-shot unavailable; no automatic replay. code=${safeFailureCode(error)}`); process.exitCode = 1; })
   // Shared database clients (council, queue) may keep the event loop alive after the bounded run.

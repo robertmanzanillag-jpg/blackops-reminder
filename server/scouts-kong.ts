@@ -8,7 +8,7 @@ import type { RepairStore } from "./kong-repair-bridge";
 import type { FactoryAgentRow } from "@shared/software-factory-agents";
 import { isScoutLanguage, redactScoutText, SCOUT_DRAFT_FIT, SCOUT_GOAL, SCOUT_MAX_SIMILARITY, SCOUT_OWNERSHIP, scoutDay, scoutDraftProblem, scoutHour, scoutLink, scoutSha, scoutSimilarity, scoutTeam, scoutThreadKey, type ScoutSourceResult } from "@shared/scouts-kong";
 import { noteScoutTry, planScoutDay, readScoutLearning, saveScoutLearning, scoutLessonLines, scoutStyle } from "./scouts-kong-learning";
-import { ScoutMoneyError, type ScoutMoney } from "./scouts-kong-money";
+import { scoutModelKey, ScoutMoneyError, type ScoutMoney } from "./scouts-kong-money";
 import { checkPartnerPage, discoverScoutSites, runScoutArm, SCOUT_ARMS, SCOUT_SOURCES, scoutArm, ScoutSourceError, type ScoutContext, type ScoutFound, type ScoutWeb } from "./scouts-kong-sources";
 import { ScoutError, SCOUT_DAY_MS, type ScoutLeadRow, type ScoutProgress, type ScoutRunRow, type ScoutStore } from "./scouts-kong-store";
 
@@ -18,10 +18,12 @@ export const scoutsEnabled = (env: Env) => env.SCOUTS_KONG_ENABLED === "true";
 export const SCOUT_START_HOUR = 8, SCOUT_REPORT_HOUR = 20;
 /** No new piece of work is started after this, counted from the start of the visit; the turn outlives the longest piece. */
 export const SCOUT_VISIT_MS = 100_000, SCOUT_TURN_MS = 6 * 60_000;
+/** The office's machine works only while the website was seen switched on this recently. */
+export const SCOUT_WEB_FRESH_MS = 60 * 60_000;
 const UNITS_PER_VISIT = 4, DRAFTS_PER_VISIT = 4, DRAFTS_PER_DAY = 25, CHECKS_PER_VISIT = 3, TRIES = 2;
 export const scoutTurnNamespace = (owner: string) => JSON.stringify(["scouts-kong-turn-v1", owner]);
 const turnSchema = z.object({ version: z.literal(1), holder: z.string(), until: z.number() }).strict();
-export type ScoutDeps = { owner: string; env: Env; store: ScoutStore; money: ScoutMoney; web: ScoutWeb; /** The office's store, where KONG's round keeps its turn too. */ turns: Pick<RepairStore, "transact">; now: () => number;
+export type ScoutDeps = { owner: string; env: Env; store: ScoutStore; money: ScoutMoney; /** False = no key of the model here: the paid pieces are left to the office's machine. */ pays?: boolean; web: ScoutWeb; /** The office's store, where KONG's round keeps its turn too. */ turns: Pick<RepairStore, "transact">; now: () => number;
   /** The owner's own channel, as for the technical team's report: true = sent, false = refused, an error = nobody knows. */ deliver?: (message: string, tag: string) => Promise<boolean>; visitMs?: number };
 
 /** When this Miami day began. */
@@ -31,7 +33,7 @@ export function scoutDayStart(now: number): number { const day = scoutDay(now); 
 const MISSING: Record<string, string> = { FALTA_FICHA: "Falta tu ficha corta con los datos aprobados de KONG; sin ella no escribo nada.", FALTA_PALABRAS: "Falta tu lista de palabras que no usas; sin ella no escribo nada. Ponla abajo, en «Palabras que no uso».", REGLAS_SIN_LEER: "Nadie ha leído las reglas de ese grupo.", REGLAS_PROHIBEN: "Las reglas de ese grupo no dejan hablar de un negocio propio.", IDIOMA: "No sé escribir bien en el idioma de este lead.", SIN_COMPROBAR: "La página de ese negocio todavía no está comprobada.", NO_SALIO: "Lo intenté y el texto no cumplía tus reglas; no lo muestro." };
 export function scoutDraftMissing(lead: ScoutLeadRow, facts: readonly string[], words: readonly ScoutWordRule[]): string | null {
   if (lead.draft || lead.state !== "encontrado") return null;
-  return lead.rules_state === "unknown" ? MISSING.REGLAS_SIN_LEER : lead.rules_state === "forbidden" ? MISSING.REGLAS_PROHIBEN : lead.partner && lead.partner.checked !== "viva" ? MISSING.SIN_COMPROBAR : !facts.length ? MISSING.FALTA_FICHA : !words.length ? MISSING.FALTA_PALABRAS : !isScoutLanguage(lead.language) ? MISSING.IDIOMA : lead.draft_held ? lead.draft_held : lead.fit_score < SCOUT_DRAFT_FIT ? "Aún sin borrador: primero van los que mejor encajan. Ábrelo para pedirlo." : "Aún sin borrador: sale en la próxima vuelta si hay cupo.";
+  return lead.rules_state === "unknown" ? MISSING.REGLAS_SIN_LEER : lead.rules_state === "forbidden" ? MISSING.REGLAS_PROHIBEN : lead.partner && lead.partner.checked !== "viva" ? MISSING.SIN_COMPROBAR : !facts.length ? MISSING.FALTA_FICHA : !words.length ? MISSING.FALTA_PALABRAS : !isScoutLanguage(lead.language) ? MISSING.IDIOMA : lead.draft_held ? lead.draft_held : lead.draft_asked ? "Pedido. Lo escribe la oficina en su próxima vuelta, en unos quince minutos si hay cupo." : lead.fit_score < SCOUT_DRAFT_FIT ? "Aún sin borrador: primero van los que mejor encajan. Ábrelo para pedirlo." : "Aún sin borrador: sale en la próxima vuelta si hay cupo.";
 }
 const OPENINGS = ["Empieza por contestar la pregunta.", "Empieza por un consejo práctico.", "Empieza por las fechas o el tamaño del grupo.", "Empieza con una frase corta y cercana.", "Empieza por lo que más le va a ahorrar tiempo."];
 const draftSchema = z.object({ text: z.string().min(1).max(3000) });
@@ -61,23 +63,37 @@ export async function writeScoutDraft(deps: Pick<ScoutDeps, "owner" | "store" | 
 // ---- the round ----
 const emptyUnit = () => ({ ok: 0, found: 0, blocked: null as string | null, failed: null as string | null });
 const lostSource = (progress: ScoutProgress, source: string) => progress.units[source]?.blocked ?? null;
-function sourcesNow(env: Env, progress: ScoutProgress, ended: boolean, stopped: boolean): ScoutSourceResult[] {
+function sourcesNow(env: Env, progress: ScoutProgress, ended: boolean, stopped: boolean, pays = true): ScoutSourceResult[] {
+  const idle = pays || (progress.office && !progress.office.code) ? "no hubo tiempo hoy" : progress.office ? "la oficina no pudo leer cuánto queda del mes" : "la computadora de la oficina, que es la que busca, no trabajó hoy en esto";
   return SCOUT_SOURCES.flatMap(({ id, off }): ScoutSourceResult[] => {
-    const why = off(env), unit = progress.units[id]; if (why) return [{ source: id, state: "skipped", reason: why, found: null }];
+    const why = off(env), unit = progress.units[id];
     if (unit?.ok) return [{ source: id, state: "checked", reason: unit.blocked ?? unit.failed ?? "", found: unit.found }];
     if (unit?.blocked) return [{ source: id, state: "blocked", reason: unit.blocked, found: null }]; if (unit?.failed) return [{ source: id, state: "failed", reason: unit.failed, found: null }];
-    return ended ? [{ source: id, state: "skipped", reason: stopped ? "todo está parado" : progress.budget && progress.budget.allowed <= 0 ? `sin cupo: ${progress.budget.why}` : progress.notes.at(-1) ?? "no hubo tiempo hoy", found: null }] : [];
+    if (why) return [{ source: id, state: "skipped", reason: why, found: null }];
+    return ended ? [{ source: id, state: "skipped", reason: stopped ? "todo está parado" : progress.budget && progress.budget.allowed <= 0 ? `sin cupo: ${progress.budget.why}` : progress.notes.at(-1) ?? idle, found: null }] : [];
   });
 }
 const usd = (micro: number) => (micro / 1_000_000).toFixed(2);
 
-export async function runScoutsKong(deps: ScoutDeps): Promise<{ scouts: string } & Record<string, unknown>> {
-  const { owner, env, store, money, web, now } = deps; if (!scoutsEnabled(env)) return { scouts: "disabled" };
-  const holder = randomUUID(), turn = scoutTurnNamespace(owner), started = now(); let mine = false;
+/** One machine at a time, whichever it is: the website and the office's share this turn. */
+async function inTurn(deps: ScoutDeps, job: (started: number) => Promise<ScoutVisit>): Promise<ScoutVisit> {
+  const { owner, now } = deps, holder = randomUUID(), turn = scoutTurnNamespace(owner), started = now(); let mine = false;
   await deps.turns.transact(turn, async raw => { const row = raw ? turnSchema.parse(JSON.parse(raw)) : null, at = now(); mine = !row || row.until <= at || row.until > at + 2 * SCOUT_TURN_MS; return JSON.stringify(mine ? { version: 1, holder, until: at + SCOUT_TURN_MS } : row); });
   if (!mine) return { scouts: "busy" };
-  const time = () => now() - started < (deps.visitMs ?? SCOUT_VISIT_MS), result: Record<string, unknown> = { units: 0, leads: 0, drafts: 0 };
-  try {
+  try { return await job(started); } finally {
+    await deps.turns.transact(turn, async raw => { const row = raw ? turnSchema.parse(JSON.parse(raw)) : null; return JSON.stringify(row?.holder === holder ? { ...row, until: 0 } : row ?? { version: 1, holder, until: 0 }); }).catch(() => undefined);
+  }
+}
+export type ScoutVisit = { scouts: string } & Record<string, unknown>;
+type Go = () => Promise<boolean>;
+/** May another piece start? Not when the visit is long enough, and not once he has touched «Parar todo». */
+const goOn = (deps: ScoutDeps, started: number): Go => async () => deps.now() - started < (deps.visitMs ?? SCOUT_VISIT_MS) && !await deps.store.stopped(deps.owner);
+
+/** The website's visit: it opens the day, cleans, closes and tells. What costs money it does only if it has the key. */
+export async function runScoutsKong(deps: ScoutDeps): Promise<ScoutVisit> {
+  const { owner, env, store, money, now } = deps, pays = deps.pays !== false; if (!scoutsEnabled(env)) return { scouts: "disabled" };
+  return inTurn(deps, async started => {
+    const go = goOn(deps, started), result: Record<string, unknown> = { units: 0, leads: 0, drafts: 0 };
     await store.purge(owner, started); await money.recover().catch(() => 0);
     const day = scoutDay(started), hour = scoutHour(started), stopped = await store.stopped(owner), open = await store.runs(owner, "open");
     // A day that nobody closed: this app was asleep. What it did is told as it is.
@@ -85,31 +101,44 @@ export async function runScoutsKong(deps: ScoutDeps): Promise<{ scouts: string }
     if (hour >= SCOUT_START_HOUR) {
       let run = await store.openRun(owner, day, async () => { const { learning, tried } = await readScoutLearning(store, owner, started); return planScoutDay({ arms: SCOUT_ARMS.filter(arm => SCOUT_SOURCES.find(source => source.id === arm.source)!.off(env) === null), learning, tried, day, now: started }); }, started);
       if (!run.finished_at) {
-        const spendable = await money.budget(); run = (await store.changeRun(owner, run.id, row => { row.progress.budget = { allowed: spendable.allowedMicroUsd, spent: spendable.spentMicroUsd, why: spendable.why }; })).run;
-        if (!stopped) { run = await work(deps, run, time, result); await checkPartners(deps, time); await draft(deps, time, result); if (time()) await discover(deps).catch(() => undefined); }
+        const spendable = await money.budget(); if (spendable.code) result.budget = spendable.code;
+        run = (await store.changeRun(owner, run.id, row => { row.progress.budget = { allowed: spendable.allowedMicroUsd, spent: spendable.spentMicroUsd, why: spendable.why, code: spendable.code }; })).run;
+        if (!stopped) { if (pays) run = await paidPieces(deps, run, go, result); else await checkPartners(deps, go); }
         const last = hour >= SCOUT_REPORT_HOUR && (started - Date.parse(run.started_at) >= 3_600_000 || run.progress.next >= run.progress.plan.length);
         if (last) await close(deps, run, "terminada", stopped);
       }
     }
     result.report = await tell(deps);
     return { scouts: stopped ? "stopped" : "ran", ...result };
-  } finally {
-    await deps.turns.transact(turn, async raw => { const row = raw ? turnSchema.parse(JSON.parse(raw)) : null; return JSON.stringify(row?.holder === holder ? { ...row, until: 0 } : row ?? { version: 1, holder, until: 0 }); }).catch(() => undefined);
-  }
+  });
+}
+/** The visit of the office's machine, which has the key. It only adds work to a day that the website opened, and only while the website
+ * says so in the database. It closes nothing, tells nothing and sends nothing. */
+export async function workScoutDay(deps: ScoutDeps): Promise<ScoutVisit> {
+  const { owner, store, money, now } = deps, mark = await store.webMark(owner), age = mark.seenAt === null ? Infinity : now() - mark.seenAt;
+  if (!(age > -5 * 60_000 && age < SCOUT_WEB_FRESH_MS)) return { scouts: "web_off" }; if (mark.stopped) return { scouts: "stopped" }; if (deps.pays === false) return { scouts: "no_key" };
+  return inTurn(deps, async started => {
+    await money.recover().catch(() => 0); const open = (await store.runs(owner, "open")).find(row => row.day === scoutDay(started)); if (!open) return { scouts: "no_day" };
+    const spendable = await money.budget(), run = (await store.changeRun(owner, open.id, row => { row.progress.office = { at: new Date(started).toISOString(), code: spendable.code }; })).run; if (spendable.code) return { scouts: "no_budget", code: spendable.code };
+    const result: Record<string, unknown> = { units: 0, leads: 0, drafts: 0 }; await paidPieces(deps, run, goOn(deps, started), result); return { scouts: "ran", ...result };
+  });
+}
+async function paidPieces(deps: ScoutDeps, run: ScoutRunRow, go: Go, result: Record<string, unknown>): Promise<ScoutRunRow> {
+  const after = await work(deps, run, go, result); await checkPartners(deps, go); await draft(deps, go, result); if (await go()) await discover(deps).catch(() => undefined); return after;
 }
 
-async function work(deps: ScoutDeps, run: ScoutRunRow, time: () => boolean, result: Record<string, unknown>): Promise<ScoutRunRow> {
+async function work(deps: ScoutDeps, run: ScoutRunRow, go: Go, result: Record<string, unknown>): Promise<ScoutRunRow> {
   const { owner, store, money, web, env, now } = deps;
-  for (let count = 0; count < UNITS_PER_VISIT && time() && run.progress.next < run.progress.plan.length;) {
+  for (let count = 0; count < UNITS_PER_VISIT && await go() && run.progress.next < run.progress.plan.length;) {
     const index = run.progress.next, arm = scoutArm(run.progress.plan[index]), total = Object.values(run.progress.units).reduce((sum, unit) => sum + unit.found, 0); if (total >= SCOUT_GOAL) break;
-    const skip = !arm || SCOUT_SOURCES.find(source => source.id === arm.source)!.off(env) || lostSource(run.progress, arm.source);
+    const off = arm ? SCOUT_SOURCES.find(source => source.id === arm.source)!.off(env) : null, skip = !arm || off || lostSource(run.progress, arm.source);
     // Written down before it is tried: a piece that kills the machine twice is left behind.
-    const claimed = await store.changeRun(owner, run.id, row => { if (row.progress.next !== index) return false; if (skip || row.progress.tries >= TRIES) { if (arm && !skip) (row.progress.units[arm.source] ??= emptyUnit()).failed = "se cortó a mitad dos veces"; row.progress.next++; row.progress.tries = 0; } else row.progress.tries++; }); run = claimed.run;
+    const claimed = await store.changeRun(owner, run.id, row => { if (row.progress.next !== index) return false; if (arm && off && !row.progress.units[arm.source]) row.progress.units[arm.source] = { ...emptyUnit(), blocked: off }; if (skip || row.progress.tries >= TRIES) { if (arm && !skip) (row.progress.units[arm.source] ??= emptyUnit()).failed = "se cortó a mitad dos veces"; row.progress.next++; row.progress.tries = 0; } else row.progress.tries++; }); run = claimed.run;
     if (!claimed.changed || run.progress.next !== index) continue; count++;
     const context: ScoutContext = { money, web, env, now, key: `${run.day}:${index}:${run.progress.tries}`, fresh: urls => store.run(async c => { const { salt } = await store.settings(c, owner), marks = new Map(urls.map(url => [url, [store.mark(salt, url), store.mark(salt, scoutThreadKey(url))]])); const seen = new Set((await c.query("SELECT hash FROM scout_seen WHERE owner_user_id = $1 AND hash = ANY($2)", [owner, [...marks.values()].flat()])).rows.map(row => row.hash)); return new Set(urls.filter(url => !marks.get(url)!.some(hash => seen.has(hash)))); }) };
     let found: ScoutFound | null = null, problem: { kind: "blocked" | "failed"; why: string } | null = null;
     try { found = await runScoutArm(arm!, context); } catch (error) {
-      if (error instanceof ScoutMoneyError && error.code === "NO_MONEY") { run = (await store.changeRun(owner, run.id, row => { if (row.progress.next !== index) return false; row.progress.tries = Math.max(0, row.progress.tries - 1); if (row.progress.notes.at(-1) !== error.message) row.progress.notes = [...row.progress.notes, error.message].slice(-5); })).run; break; }
+      if (error instanceof ScoutMoneyError && (error.code === "NO_MONEY" || error.code === "NO_KEY")) { run = (await store.changeRun(owner, run.id, row => { if (row.progress.next !== index) return false; row.progress.tries = Math.max(0, row.progress.tries - 1); if (row.progress.notes.at(-1) !== error.message) row.progress.notes = [...row.progress.notes, error.message].slice(-5); })).run; break; }
       // Only our own words: what a site or a library says is never shown or kept.
       problem = { kind: error instanceof ScoutSourceError ? error.kind : "failed", why: error instanceof ScoutSourceError || error instanceof ScoutMoneyError ? error.message : "hubo un fallo al leerla" };
     }
@@ -125,14 +154,14 @@ async function work(deps: ScoutDeps, run: ScoutRunRow, time: () => boolean, resu
   return run;
 }
 /** Businesses that the owner pasted: free, and before they are proposed to him. */
-async function checkPartners(deps: ScoutDeps, time: () => boolean) {
-  for (const lead of await deps.store.uncheckedPartners(deps.owner, CHECKS_PER_VISIT, deps.now())) { if (!time()) return; const checked = await checkPartnerPage(deps.web, lead.partner!.website, lead.partner!.name).catch(() => "sin_comprobar" as const); await deps.store.setPartner(deps.owner, lead.id, { checked }, deps.now()); }
+async function checkPartners(deps: ScoutDeps, go: Go) {
+  for (const lead of await deps.store.uncheckedPartners(deps.owner, CHECKS_PER_VISIT, deps.now())) { if (!await go()) return; const checked = await checkPartnerPage(deps.web, lead.partner!.website, lead.partner!.name).catch(() => "sin_comprobar" as const); await deps.store.setPartner(deps.owner, lead.id, { checked }, deps.now()); }
 }
-async function draft(deps: ScoutDeps, time: () => boolean, result: Record<string, unknown>) {
+async function draft(deps: ScoutDeps, go: Go, result: Record<string, unknown>) {
   const { owner, store, now } = deps; if (!(await store.facts(owner)).length || !(await store.words(owner)).length) return;
   const today = await store.run(async c => (await c.query("SELECT count(*)::int AS n FROM scout_spend WHERE owner_user_id = $1 AND day_miami = $2 AND purpose LIKE 'borrador:%'", [owner, scoutDay(now())])).rows[0].n as number);
-  for (const lead of await store.pendingDrafts(owner, SCOUT_DRAFT_FIT, Math.min(DRAFTS_PER_VISIT, Math.max(0, DRAFTS_PER_DAY - today)), now())) { if (!time()) return;
-    try { await writeScoutDraft(deps, lead); result.drafts = Number(result.drafts) + 1; } catch (error) { if (error instanceof ScoutMoneyError && error.code === "NO_MONEY") return; if (!(error instanceof ScoutError) && !(error instanceof ScoutMoneyError)) throw error; } }
+  for (const lead of await store.pendingDrafts(owner, SCOUT_DRAFT_FIT, Math.min(DRAFTS_PER_VISIT, Math.max(0, DRAFTS_PER_DAY - today)), now())) { if (!await go()) return;
+    try { await writeScoutDraft(deps, lead); result.drafts = Number(result.drafts) + 1; } catch (error) { if (error instanceof ScoutMoneyError && (error.code === "NO_MONEY" || error.code === "NO_KEY")) return; if (!(error instanceof ScoutError) && !(error instanceof ScoutMoneyError)) throw error; } }
 }
 /** Once a week. What comes out is a question for the owner, and even his yes does not switch it on. */
 async function discover(deps: ScoutDeps) {
@@ -154,7 +183,7 @@ async function close(deps: ScoutDeps, run: ScoutRunRow, state: "terminada" | "in
     lost: (await c.query("SELECT count(*)::int AS n FROM scout_sends WHERE owner_user_id = $1 AND created_at > $2 AND (state = 'unconfirmed' OR (state = 'sending' AND started_at < $3))", [owner, new Date(at - 4 * SCOUT_DAY_MS), new Date(at - 1_800_000)])).rows[0].n as number,
     past: (await c.query("SELECT to_char(day_miami, 'YYYY-MM-DD') AS day, report_json->'report'->>'to' AS until, report_json->'delivery'->>'state' AS state FROM scout_runs WHERE owner_user_id = $1 AND day_miami < $2 AND report_json->'delivery'->>'state' IN ('sent','unknown','begun') ORDER BY day_miami DESC LIMIT 1", [owner, run.day])).rows[0] as { day: string; until: string; state: string } | undefined }));
   const from = extra.past?.until ? Date.parse(extra.past.until) : scoutDayStart(Date.parse(run.started_at)), counts = await store.counts(owner, from, at);
-  await store.changeRun(owner, run.id, row => { if (row.finished_at) return false; row.finished_at = new Date(at).toISOString(); row.state = state; row.progress.budget = { allowed: row.progress.budget?.allowed ?? money.allowedMicroUsd, spent: money.spentMicroUsd, why: row.progress.budget?.why ?? money.why }; row.sources = sourcesNow(env, row.progress, true, stopped);
+  await store.changeRun(owner, run.id, row => { if (row.finished_at) return false; row.finished_at = new Date(at).toISOString(); row.state = state; row.progress.budget = { allowed: row.progress.budget?.allowed ?? money.allowedMicroUsd, spent: money.spentMicroUsd, why: row.progress.budget?.why ?? money.why, code: row.progress.budget?.code ?? money.code }; row.sources = sourcesNow(env, row.progress, true, stopped, deps.pays !== false);
     row.progress.report = { from: new Date(from).toISOString(), to: new Date(at).toISOString(), counts, text: scoutReportText({ run: row, counts, lessons, stopped, facts: facts.length > 0, words: words.length > 0, ...extra }) }; });
   await saveScoutLearning(store, owner, learning, at);
 }
@@ -189,7 +218,7 @@ async function tell(deps: ScoutDeps): Promise<string> {
 export async function configuredScouts(env: NodeJS.ProcessEnv = process.env): Promise<ScoutDeps> {
   const [{ getScoutStore }, { createScoutMoney, configuredScoutAccounts }, { configuredScoutWeb }, { getSystemUserId }, { getCouncilStore }] = await Promise.all([import("./scouts-kong-store"), import("./scouts-kong-money"), import("./scouts-kong-sources"), import("./user-context"), import("./agent-council-store")]);
   const owner = getSystemUserId(), store = await getScoutStore();
-  return { owner, env, store, now: Date.now, web: configuredScoutWeb, turns: await getCouncilStore(), money: createScoutMoney({ owner, store, now: Date.now, accounts: () => configuredScoutAccounts(env) }), deliver: async (message, tag) => (await import("./kong-repair-release")).ownerDelivery(owner, message, tag, "Scouts KONG") };
+  return { owner, env, store, pays: scoutModelKey(env) !== null, now: Date.now, web: configuredScoutWeb, turns: await getCouncilStore(), money: createScoutMoney({ owner, store, now: Date.now, accounts: () => configuredScoutAccounts(env) }), deliver: async (message, tag) => (await import("./kong-repair-release")).ownerDelivery(owner, message, tag, "Scouts KONG") };
 }
 /** The team as it stands, from what is stored. Used by its own screen and by the factory's list of agents. */
 export async function readScoutTeam(store: ScoutStore, owner: string, now: number) {
