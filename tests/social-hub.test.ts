@@ -387,3 +387,19 @@ test("posts past expiresAt are cancelled, not published in a burst; posts withou
   assert.equal(hub.get(near.id)!.status, "published");
   assert.ok(validateSocialPost({ ...base, targets, publishAt: "2026-02-02T00:00:00Z", expiresAt: "2026-02-01T00:00:00Z", createdBy: "x" }).length);
 });
+
+test("two files arriving at the same time are both kept, also behind one that stalls; only what is held in memory takes turns", async () => {
+  const { memoryMediaStore, receiveUpload, oneUpload, MediaRejected } = await import("../server/social-hub/media");
+  const { PassThrough } = await import("node:stream");
+  const store = memoryMediaStore(), coming = () => Object.assign(new PassThrough(), { headers: { "content-type": "video/mp4" } });
+  const slow = coming(), quick = coming();
+  slow.write(Buffer.from("aaaa"));
+  const first = receiveUpload(store, slow as never, "a.mp4"), second = receiveUpload(store, quick as never, "b.mp4");
+  quick.end(Buffer.from("bb"));
+  const b = await second; assert.ok(b.id, "the second does not wait for the first");
+  slow.end(Buffer.from("cc")); const a = await first;
+  assert.deepEqual([(await store.head(a.id))?.bytes, (await store.head(b.id))?.bytes], [6, 2]);
+  let free = () => {}; const song = oneUpload(coming() as never, () => new Promise<void>((resolve) => { free = resolve; }));
+  await assert.rejects(oneUpload(coming() as never, async () => undefined), MediaRejected); free(); await song;
+  assert.equal(await oneUpload(coming() as never, async () => "ok"), "ok");
+});

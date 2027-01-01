@@ -125,16 +125,21 @@ export async function saveUpload(store: MediaStore, data: Buffer | AsyncIterable
 
 /** Refusing it half way must not cut the line: the answer has to get there. */
 export const arriving = (req: Request) => req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>;
-let uploading = false;
-/** One file from the web at a time, in the whole server. What is left of a refused one is thrown away as it arrives. */
-export async function oneUpload<T>(req: Request, work: () => Promise<T>): Promise<T> {
-  if (uploading) { req.resume(); throw new MediaRejected("Se está subiendo otro archivo. Espera a que termine y prueba otra vez."); }
+/** What is left of a refused file is thrown away as it arrives. */
+export async function upload<T>(req: Request, work: () => Promise<T>): Promise<T> {
   if (Number(req.headers["content-length"] ?? 0) > MEDIA_MAX_BYTES) { req.resume(); throw tooBig(); }
-  uploading = true;
-  try { return await work(); } finally { uploading = false; req.resume(); }
+  try { return await work(); } finally { req.resume(); }
+}
+let holding = false;
+/** For what is still held whole in memory (a song): one at a time, in the whole server. Files that go to the database as they arrive
+ * need no turn, and must not have one: the workers that bring them do not try again. */
+export async function oneUpload<T>(req: Request, work: () => Promise<T>): Promise<T> {
+  if (holding) { req.resume(); throw new MediaRejected("Se está subiendo otro archivo. Espera a que termine y prueba otra vez."); }
+  holding = true;
+  try { return await upload(req, work); } finally { holding = false; }
 }
 /** The body of the request goes to the database as it arrives. */
-export const receiveUpload = (store: MediaStore, req: Request, filename: string) => oneUpload(req, async () => {
+export const receiveUpload = (store: MediaStore, req: Request, filename: string) => upload(req, async () => {
   // Another reader already took the body (a JSON, for example): it is not a file.
   if (req.readableEnded) throw new MediaRejected("El archivo está vacío.");
   return saveUpload(store, arriving(req), String(req.headers["content-type"] ?? ""), filename);

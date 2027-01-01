@@ -5,7 +5,7 @@ import { isKongDay, KONG_SOCIAL_NETWORKS, kongDay, kongMonday } from "@shared/ko
 import { addKongClip, addKongSong, approveKongItems, editKongItem, judgeKongClip, kongClubNames, kongComingDjs, kongReport, kongSocialEnabled, kongWeekView, markKongByHand, rejectKongItem, uploadKongClip, type KongDeps } from "./kong-social";
 import { configuredKongSocial } from "./kong-social-runtime";
 import { kongItem, KongSocialError } from "./kong-social-store";
-import { arriving, MediaRejected, oneUpload } from "./social-hub/media";
+import { arriving, MediaRejected, oneUpload, upload } from "./social-hub/media";
 import { isAllowedRequestOrigin } from "./request-origin";
 import { getAuthenticatedCurrentUserId, getSystemUserId } from "./user-context";
 
@@ -50,6 +50,6 @@ export function registerKongSocialRoutes(app: Pick<Express, "get" | "post">, opt
   door("get", "/clips", (_req, deps) => clips(deps));
   door("post", "/clips", async (req, deps) => { const input = z.object({ url: z.string().max(300), venue: z.string().trim().min(2).max(80), ownerLooked: z.literal(true) }).strict().parse(req.body); await addKongClip(deps, input.url, input.venue); return clips(deps); });
   // His own videos from the screen: POST /clips/upload?venue=Name with the file as the body, and then his answer.
-  door("post", "/clips/upload", async (req, deps) => { const { venue } = z.object({ venue: z.string().trim().min(2).max(80) }).parse(req.query); await oneUpload(req, () => uploadKongClip(deps, venue, String(req.get("content-type")), "video-del-dueno", arriving(req))); return clips(deps); }, undefined, "video/*");
+  door("post", "/clips/upload", async (req, deps) => { const { venue } = z.object({ venue: z.string().trim().min(2).max(80) }).parse(req.query); await upload(req, () => uploadKongClip(deps, venue, String(req.get("content-type")), "video-del-dueno", arriving(req))); return clips(deps); }, undefined, "video/*");
   door("post", "/clips/:id", async (req, deps) => { const { use } = z.union([z.object({ use: z.literal(true), ownerLooked: z.literal(true) }).strict(), z.object({ use: z.literal(false) }).strict()]).parse(req.body), late = await judgeKongClip(deps, id(req), use); return { ...await clips(deps), late }; });
 }
