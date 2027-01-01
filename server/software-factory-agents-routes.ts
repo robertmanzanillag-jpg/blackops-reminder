@@ -6,11 +6,14 @@ import { configuredSoftwareFactoryStore } from "./software-factory-store-provide
 import { readFactoryOrderProposals, readFactoryRecoveredBuild } from "./software-factory-order-evidence";
 import { summarizeOwnerOrderAdmission } from "./software-factory-company";
 import { selfHealOfficeView } from "./office-self-heal";
-import { admissionsToday, apiReadinessLabel, deriveFactoryAgents, orderShortLabel, ORDER_REASON_LABEL, type FactoryAgentsView, type FactoryAgentOrder } from "../shared/software-factory-agents";
+import { admissionsToday, apiReadinessLabel, deriveFactoryAgents, orderShortLabel, ORDER_REASON_LABEL, type FactoryAgentsView, type FactoryAgentOrder, type FactoryAgentRow } from "../shared/software-factory-agents";
 import { applyFactoryOperatorActivationWindow, FACTORY_OPERATOR_LEGACY_ORDER_ID } from "./software-factory-asistente-operator";
 import { getSoftwareFactoryOperatorRuntimeStatus, type SoftwareFactoryOperatorRuntimeStatus } from "./software-factory-asistente-runtime";
 
 type Store = Pick<typeof configuredSoftwareFactoryStore, "status" | "list" | "projects"> & Partial<Pick<typeof configuredSoftwareFactoryStore, "apiBudgetStatus" | "getCompletedJob">>;
+
+/** Its real state, from its last stored round (server/scouts-kong.ts). Never makes one. */
+async function readScoutRows(): Promise<FactoryAgentRow[]> { if (process.env.SCOUTS_KONG_ENABLED !== "true") return []; const { configuredScoutRows } = await import("./scouts-kong"); return configuredScoutRows(); }
 
 async function readAutoAdmit(): Promise<{ enabled: boolean; since?: string; mappedIds?: string[]; historicalOrderIds?: string[]; maxPerDay: number | null } | undefined> {
   const path = process.env.SOFTWARE_FACTORY_OPERATOR_CONFIG?.trim();
@@ -34,7 +37,7 @@ async function readAutoAdmit(): Promise<{ enabled: boolean; since?: string; mapp
 }
 
 /** Read-only owner board: every factory agent with a status derived from persisted state. No AI calls. */
-export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { store?: Store; readCouncil?: (owner: string) => Promise<any>; readConfig?: typeof readAutoAdmit; now?: () => Date; readCooldownRaw?: (owner: string) => Promise<string | null>; readOperatorStatus?: () => SoftwareFactoryOperatorRuntimeStatus } = {}) {
+export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { /** The team "Scouts KONG"; empty while it is off. */ readScouts?: () => Promise<FactoryAgentRow[]>; store?: Store; readCouncil?: (owner: string) => Promise<any>; readConfig?: typeof readAutoAdmit; now?: () => Date; readCooldownRaw?: (owner: string) => Promise<string | null>; readOperatorStatus?: () => SoftwareFactoryOperatorRuntimeStatus } = {}) {
   const store = options.store ?? configuredSoftwareFactoryStore;
   const now = options.now ?? (() => new Date());
   const readCouncil = options.readCouncil ?? (async (owner: string) => {
@@ -77,7 +80,7 @@ export function registerSoftwareFactoryAgentsRoutes(app: Express, options: { sto
         openOrders: summary.ordersReadable ? { readable: true, total: summary.openOwnerOrders, reasons: Object.entries(summary.reasons).sort((a, b) => b[1] - a[1]).map(([code, count]) => ({ code, label: ORDER_REASON_LABEL[code] ?? code, count })) } : { readable: false, total: 0, reasons: [] },
         pullRequests: proposals.proposals.slice().sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt)).slice(0, 5)
           .filter(p => /^https:\/\/github\.com\//.test(p.prUrl)).map(p => ({ url: p.prUrl, orderLabel: orderShortLabel(orderText.get(p.orderId)), completedAt: p.completedAt })),
-        agents: deriveFactoryAgents({ jobs, orders, now: at.getTime(), selfHeal: selfHealOfficeView(council?.officeExecution?.selfHeal, council?.officeExecution?.roleWork, at.getTime(), process.env.OFFICE_SELF_HEAL_ENABLED === "true" || council?.officeExecution?.selfHeal !== undefined) }),
+        agents: [...deriveFactoryAgents({ jobs, orders, now: at.getTime(), selfHeal: selfHealOfficeView(council?.officeExecution?.selfHeal, council?.officeExecution?.roleWork, at.getTime(), process.env.OFFICE_SELF_HEAL_ENABLED === "true" || council?.officeExecution?.selfHeal !== undefined) }), ...await (options.readScouts ?? (options.store ? async () => [] : readScoutRows))().catch(() => [])],
         jobsListComplete: jobs.length < 100,
       };
       res.json(view);

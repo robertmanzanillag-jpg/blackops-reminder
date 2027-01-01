@@ -73,6 +73,7 @@ import { registerSoftwareFactoryAgentsRoutes } from "./software-factory-agents-r
 import { registerKongRepairRoutes } from "./kong-repair-routes";
 import { registerKongTechTeamRoutes } from "./kong-tech-team-routes";
 import { registerKongRoundRoutes } from "./kong-round-routes";
+import { registerScoutsKongRoutes } from "./scouts-kong-routes";
 import { registerKongMirrorRoutes, readKongMirrorSummarySpend } from "./kong-mirror-routes";
 import { getFactoryOfficeAdmission } from "./software-factory-office-connection";
 import { getAuthenticatedCurrentUserId } from "./user-context";
@@ -329,6 +330,8 @@ export async function registerRoutes(
   registerKongRepairRoutes(app);
   registerKongTechTeamRoutes(app);
   registerKongRoundRoutes(app);
+  // Scouts KONG: leads, drafts and the owner's one-tap send. Owner-only; real sending has its own switches, off by default.
+  registerScoutsKongRoutes(app);
   registerKongMirrorRoutes(app);
   registerOfficeBusinessRoutes(app);
   registerSoftwareFactoryAgentsRoutes(app);

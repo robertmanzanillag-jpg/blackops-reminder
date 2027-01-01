@@ -1,3 +1,4 @@
+import { logsAnswerBody } from "./request-log-policy";
 import "./env-loader";
 import {registerDevelopmentDocker} from './software-factory-docker-relay';
 import express, { type Request, Response, NextFunction } from "express";
@@ -402,7 +403,7 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
+      if (capturedJsonResponse && logsAnswerBody(path)) {
         logLine += ` :: ${formatJsonForLog(capturedJsonResponse)}`;
       }
 

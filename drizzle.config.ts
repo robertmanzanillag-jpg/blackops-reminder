@@ -23,6 +23,7 @@ export default defineConfig({
     "!agent_office_cloud_jobs",
     "!blackops_ai_provider_ledger",
     "!office_*",
+    "!scout_*",
     "!software_factory_*",
     "!user_sessions",
   ],

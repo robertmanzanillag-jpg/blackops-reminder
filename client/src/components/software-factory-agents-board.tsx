@@ -62,7 +62,7 @@ const OPERATOR_REASON: Record<string, string> = {
   FACTORY_OPERATOR_PREFLIGHT_TIMEOUT: "Se agotó el tiempo de comprobación antes del arranque.",
   FACTORY_OPERATOR_PREFLIGHT_FAILED: "El preflight no se pudo confirmar.",
 };
-const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"]];
+const GROUPS: Array<[FactoryAgentRow["group"], string]> = [["etapa", "Etapas de la fábrica"], ["ingenieria", "Equipo de ingeniería"], ["control", "Controles"], ["scouts", "Scouts KONG"]];
 
 function AgentCard({ row }: { row: FactoryAgentRow }) {
   const [label, cls] = BADGE[row.state];
@@ -108,7 +108,7 @@ export function SoftwareFactoryAgentsBoard() {
         <dd>{!d.openOrders.readable ? "No se pudieron leer." : d.openOrders.reasons.length ? d.openOrders.reasons.map(r => `${r.label}: ${r.count}`).join(" · ") : "Ninguna."}</dd></div>
     </dl>
     {!d.jobsListComplete && <p className="text-xs text-muted-foreground">Se muestran los 100 trabajos más recientes.</p>}
-    {GROUPS.map(([group, title]) => <div key={group}>
+    {GROUPS.filter(([group]) => d.agents.some(a => a.group === group)).map(([group, title]) => <div key={group}>
       <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
       <ul className="grid gap-2 sm:grid-cols-2">{d.agents.filter(a => a.group === group).map(row => <AgentCard key={row.id} row={row} />)}</ul>
     </div>)}

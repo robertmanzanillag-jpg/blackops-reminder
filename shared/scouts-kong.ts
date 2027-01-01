@@ -1,0 +1,131 @@
+// "Scouts KONG": public conversations of groups coming to Miami and businesses that bring them, one proposed answer for each,
+// and the owner's tap. Pure rules: no network, no database, no AI.
+import { createHash } from "node:crypto";
+export { saysKongIsMine } from "./scouts-kong-words";
+
+export const SCOUT_STATES = ["encontrado", "aprobado", "enviado", "respondio", "entro_kong", "descartado"] as const;
+export type ScoutState = (typeof SCOUT_STATES)[number];
+export type ScoutRules = "allowed" | "forbidden" | "unknown";
+export type ScoutKind = "persona" | "aliado";
+export type ScoutSourceState = "checked" | "blocked" | "failed" | "skipped";
+/** `found`: null = not measured. Never 0 for "we do not know". */
+export type ScoutSourceResult = { source: string; state: ScoutSourceState; reason: string; found: number | null };
+export const SCOUT_ZONE = "America/New_York";
+/** A goal, not a quota: it is never padded with weak, old or repeated leads. */
+export const SCOUT_GOAL = 100;
+export const SCOUT_KEEP_DAYS = 90;
+/** YouTube lets its data be kept 30 days without refreshing it. */
+export const SCOUT_YOUTUBE_DAYS = 30;
+export const SCOUT_MIN_FIT = 50;
+/** Only these get a draft by themselves; the rest get one when the owner asks for it. */
+export const SCOUT_DRAFT_FIT = 75;
+export const SCOUT_MAX_AGE_DAYS = 30;
+
+const NEXT: Record<ScoutState, ScoutState | null> = { encontrado: "aprobado", aprobado: "enviado", enviado: "respondio", respondio: "entro_kong", entro_kong: null, descartado: null };
+export const isScoutState = (value: unknown): value is ScoutState => (SCOUT_STATES as readonly unknown[]).includes(value);
+/** One step forward, or discarded at any moment. Going back is only the owner's undo (server/scouts-kong-store.ts). */
+export const scoutMoveAllowed = (from: ScoutState, to: ScoutState) => to === "descartado" ? from !== "descartado" : NEXT[from] === to;
+
+export const scoutSha = (value: string) => createHash("sha256").update(value).digest("hex");
+export const scoutDay = (now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: SCOUT_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+export const scoutHour = (now: number) => Number(new Intl.DateTimeFormat("en-US", { timeZone: SCOUT_ZONE, hour: "2-digit", hourCycle: "h23" }).format(now));
+
+const bare = (host: string) => host.toLowerCase().replace(/\.$/, "").replace(/^(?:www|m|mobile|mbasic|old|new|np|amp)\./, "");
+export const onDomain = (host: string, domain: string) => bare(host) === domain || bare(host).endsWith(`.${domain}`);
+export const isReddit = (host: string) => ["reddit.com", "redd.it", "redditmedia.com"].some(domain => onDomain(host, domain));
+/** The same page written in different ways becomes one address. Null = not a public web address. */
+export function canonicalScoutUrl(raw: string): string | null {
+  let url: URL; try { url = new URL(raw.trim()); } catch { return null; }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port || raw.length > 1500) return null;
+  let host = bare(url.hostname); if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,24}$/.test(host)) return null;
+  if (host === "youtu.be") { const video = /^\/([\w-]{6,20})$/.exec(url.pathname)?.[1]; if (!video) return null; url.searchParams.set("v", video); url.pathname = "/watch"; host = "youtube.com"; }
+  const keep = [...url.searchParams].filter(([name]) => /^(?:t|f|topic|thread|tid|story_fbid|id|showtopic|v|lc)$/i.test(name) && !(name === "t" && host === "youtube.com")).sort(([a], [b]) => a.localeCompare(b));
+  const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/(?:page[-/]?\d+|amp|latest|unread)\/?$/i, "").replace(/\/+$/, "");
+  return `https://${host}${path}${keep.length ? `?${keep.map(([name, value]) => `${name.toLowerCase()}=${encodeURIComponent(value)}`).join("&")}` : ""}`;
+}
+/** The conversation itself, whatever link leads to it: a comment of it, a page of it, a share link with its number. */
+export function scoutThreadKey(canonical: string): string {
+  const url = new URL(canonical), host = url.hostname, path = url.pathname;
+  const reddit = isReddit(host) && (/\/comments\/([a-z0-9]+)/i.exec(path) ?? (host === "redd.it" ? /^\/([a-z0-9]+)/i.exec(path) : null)); if (reddit) return `reddit:${reddit[1].toLowerCase()}`;
+  if (host === "youtube.com" && url.searchParams.get("lc")) return `youtube:${url.searchParams.get("lc")!.split(".")[0]}`;
+  if (onDomain(host, "facebook.com")) { const id = /\/(?:posts|permalink)\/(?:[^/]*?)(\d{6,})/.exec(path)?.[1] ?? url.searchParams.get("story_fbid"); if (id) return `facebook:${id}`; }
+  if (/(?:^|\.)tripadvisor\./.test(host)) { const id = /ShowTopic-g\d+-i\d+-k(\d+)/i.exec(path)?.[1]; if (id) return `tripadvisor:${id}`; }
+  const numbered = /\/(?:t|topic|thread|threads|discussion|viewtopic)\/(?:[^/]*?[.-]|[^/]+\/)?(\d{2,})(?:[/.-].*)?$/i.exec(path); if (numbered) return `${host}:${numbered[1]}`;
+  return `${host}${path.toLowerCase()}${url.search}`;
+}
+
+const PHONE = /(?:\+|00)?\(?\d[\d\s().-]{6,}\d/g, EMAIL = /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\.[\w-]+)+/gi, LINK = /(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|net|org|io|me|app|link|gg|co)\b\S*/gi, HANDLE = /(^|[\s(,;:])@[\w.]{2,}/g;
+const AGE = /\b\d{1,2}\s*(?:años?(?: de edad)?|anos?|ans|anni|years?[\s-]*olds?|y\/?o)(?![\p{L}])/giu;
+const DATE = /^\d{4}[-./]\d{1,2}[-./]\d{1,2}$|^\d{1,2}[-./]\d{1,2}[-./]\d{2,4}$/;
+/** What may be kept of a text written by a person: no phone, mail, link, user name or age. Dates and sizes stay. */
+export const redactScoutText = (text: string, max = 400) => text.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>`]/g, " ").replace(EMAIL, " ").replace(LINK, " ").replace(HANDLE, "$1").replace(AGE, " ")
+  .replace(PHONE, found => found.replace(/\D/g, "").length >= 7 && !DATE.test(found.trim()) ? " " : found).replace(/\s+/g, " ").trim().slice(0, max).trim();
+/** Anything that points to minors is left out whole, before it is stored. */
+export function mentionsMinors(text: string): boolean {
+  const ages = [...text.matchAll(/\b(\d{1,2})[\s-]*(?:años|anos|ans|anni|years?[\s-]*olds?|y\/?o)(?![\p{L}])/giu)].map(match => Number(match[1]));
+  return ages.some(age => age < 18) || /(?<![\p{L}])(?:menor(?:es)? de edad|minors?|under ?(?:18|21|age)|teen(?:s|ager|agers)?|adolescentes?|quincea[ñn]era|quince años|sweet (?:16|sixteen)|high ?school|secundaria|bachillerato|colegio|mis? hij[oa]s?|our kids|my (?:kids?|son|daughter)|niñ[oa]s|crianças|enfants|bambini)(?![\p{L}])/iu.test(text);
+}
+
+const words = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z0-9]+/g) ?? [];
+const share = (a: Set<string>, b: Set<string>) => { if (!a.size || !b.size) return 0; let both = 0; a.forEach(item => { if (b.has(item)) both++; }); return both / (a.size + b.size - both); };
+/** 0 = nothing in common, 1 = the same. Pairs of words, so that a template with other words in the gaps is noticed. */
+export function scoutSimilarity(a: string, b: string): number {
+  const pairs = (text: string) => { const list = words(text); return new Set(list.slice(1).map((word, index) => `${list[index]} ${word}`)); };
+  return share(pairs(a), pairs(b));
+}
+export const SCOUT_MAX_SIMILARITY = 0.35;
+/** The same question under two links. */
+export const sameScoutAsk = (a: string, b: string) => words(a).length >= 5 && share(new Set(words(a)), new Set(words(b))) >= 0.8;
+
+export const SCOUT_LANGUAGES = ["es", "en", "pt", "fr", "it"] as const;
+export type ScoutLanguage = (typeof SCOUT_LANGUAGES)[number];
+export const isScoutLanguage = (value: unknown): value is ScoutLanguage => (SCOUT_LANGUAGES as readonly unknown[]).includes(value);
+/** Goes first, in normal words: a reader must not miss who is talking (FUENTES.md). */
+export const SCOUT_OWNERSHIP: Record<ScoutLanguage, string> = { es: "Aviso: KONG es mía, es mi app de vida nocturna.", en: "Full disclosure: I own KONG, a nightlife app.", pt: "Aviso: sou o dono do KONG, um app de vida noturna.", fr: "Je précise : KONG est à moi, c'est mon app de sorties.", it: "Premetto: KONG è mia, è la mia app per uscire la sera." };
+export const scoutLink = (code: string) => `https://kongnightlife.com/?s=${code}`;
+
+const PROMISE = /(?<![\p{L}])(?:gratis|gratuit[oa]?s?|free|descuentos?|desconto|discounts?|réduction|sconto|garantiz\p{L}*|guarante\p{L}*|garant\p{L}*|promo\p{L}*|vip|open bar|barra libre|reembols\p{L}*|refunds?|mejor precio|best price|sin fila|skip the line)(?![\p{L}])/giu;
+const MONEY = /[$€£]|(?<![\p{L}])(?:usd|dólares|dollars|bucks|euros?|reais)(?![\p{L}])/iu;
+const PROPER_OK = new Set("kong miami florida fort lauderdale i i'm i'd i'll i've january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday estados unidos united states new".split(" "));
+/** Why a machine-written text may not be proposed; null = it may. Facts come only from the approved sheet, or from the question itself. */
+export function scoutDraftProblem(text: string, input: { facts: readonly string[]; ask: string; max?: number }): string | null {
+  if (text.length < 60 || text.length > (input.max ?? 900)) return "LARGO";
+  if (/https?:|www\.|[\w-]+\.(?:com|net|org|app|io)\b|@\w/i.test(text)) return "ENLACE_AJENO";
+  const facts = input.facts.join(" \n ").toLowerCase(), known = `${facts} ${input.ask.toLowerCase()}`;
+  // A price is only ever a price of the sheet, never one that came with the question.
+  for (const sentence of text.split(/[.!?\n]+/)) if (MONEY.test(sentence)) for (const match of sentence.matchAll(/\d+(?:[.,]\d+)*/g)) if (!new RegExp(`(?<!\\d)${match[0].replace(/[.,]/g, "\\$&")}(?!\\d)`).test(facts)) return "PRECIO_INVENTADO";
+  for (const match of text.matchAll(/\d+(?:[.,:]\d+)*/g)) if (!new RegExp(`(?<!\\d)${match[0].replace(/[.,]/g, "\\$&")}(?!\\d)`).test(known)) return "CIFRA_INVENTADA";
+  for (const match of text.matchAll(PROMISE)) if (!facts.includes(match[0].toLowerCase())) return "PROMESA_INVENTADA";
+  const names = new Set(known.replace(/’/g, "'").match(/[\p{L}']+/gu) ?? []);
+  for (const sentence of text.replace(/’/g, "'").split(/[.!?:;\n¡¿"“”()]+/)) for (const [index, word] of (sentence.trim().match(/[\p{L}']+/gu) ?? []).entries()) if (index && /^\p{Lu}/u.test(word) && !PROPER_OK.has(word.toLowerCase()) && !names.has(word.toLowerCase())) return "NOMBRE_INVENTADO";
+  return null;
+}
+/** An edited text as an example of how the owner writes: no names, numbers, links or contact data. */
+export const scoutStyleExample = (text: string, facts: readonly string[]) => { const known = new Set(facts.join(" ").toLowerCase().match(/[\p{L}']+/gu) ?? []);
+  return redactScoutText(text, 1200).replace(/\d+/g, "#").split(/(?<=[.!?\n])\s+/).map(sentence => sentence.split(" ").map((word, index) => index && /^[¡¿("“]*\p{Lu}/u.test(word) && !PROPER_OK.has(word.toLowerCase().replace(/[^\p{L}']/gu, "")) && !known.has(word.toLowerCase().replace(/[^\p{L}']/gu, "")) ? "…" : word).join(" ")).join(" ").slice(0, 400); };
+
+export type ScoutDimension = "fuente" | "grupo" | "frase" | "idioma" | "ciudad" | "viaje";
+export type ScoutTraits = Partial<Record<ScoutDimension, string>>;
+export type ScoutTeamPost = { id: string; name: string; job: string; state: "trabajando" | "problema" | "parado" | "sin datos"; result: string; result_at: string | null };
+export type ScoutRunView = { day_miami: string; started_at: string; finished_at: string | null; state: string; sources: ScoutSourceResult[] };
+const TEAM = [["buscador", "Buscador", "Busca grupos que vienen a Miami y negocios que los traen."], ["redactor", "Redactor", "Escribe una respuesta distinta para los mejores. Nada sale sin tu toque."], ["mensajero", "Mensajero", "Te manda el reporte del día."]] as const;
+/** The team as the office shows it: only what the stored rounds prove. */
+export function scoutTeam(input: { run: ScoutRunView | null; drafts: number; draftsWhy: string | null; message: { at: string; state: "sent" | "refused" | "unknown" } | null; now: number }): ScoutTeamPost[] {
+  const { run, now } = input, recent = (at: string | null) => !!at && now - Date.parse(at) < 26 * 3_600_000, touched = run?.finished_at ?? run?.started_at ?? null;
+  const ok = run?.sources.filter(row => row.state === "checked") ?? [], bad = run?.sources.filter(row => row.state === "blocked" || row.state === "failed") ?? [];
+  const posts: Array<Pick<ScoutTeamPost, "state" | "result" | "result_at">> = [
+    !run ? { state: "sin datos", result: "Todavía no ha hecho ninguna ronda.", result_at: null } : !recent(touched) ? { state: "parado", result: "Lleva más de un día sin hacer una ronda.", result_at: touched }
+      : bad.length && !ok.length ? { state: "problema", result: `No pudo revisar: ${bad.map(row => `${row.source} (${row.reason})`).join("; ")}.`, result_at: touched }
+      : ok.length ? { state: "trabajando", result: `Revisó ${ok.length} ${ok.length === 1 ? "fuente" : "fuentes"}.`, result_at: touched } : run.state === "corriendo" ? { state: "trabajando", result: "Está haciendo la ronda de hoy.", result_at: touched } : { state: "parado", result: "No revisó ninguna fuente.", result_at: touched },
+    input.draftsWhy ? { state: "parado", result: input.draftsWhy, result_at: touched } : !run ? { state: "sin datos", result: "Todavía no ha escrito nada.", result_at: null } : { state: "trabajando", result: `${input.drafts} ${input.drafts === 1 ? "borrador espera" : "borradores esperan"} tu toque.`, result_at: touched },
+    !input.message ? { state: "sin datos", result: "Todavía no ha mandado ningún reporte.", result_at: null } : input.message.state === "sent" ? { state: recent(input.message.at) ? "trabajando" : "parado", result: "Mandó el último reporte.", result_at: input.message.at }
+      : { state: "problema", result: input.message.state === "refused" ? "El último reporte no pudo salir; se intenta otra vez." : "No sé si el último reporte llegó; no se repite.", result_at: input.message.at },
+  ];
+  return TEAM.map(([id, name, job], index) => ({ id: `scouts-${id}`, name, job, ...posts[index] }));
+}
+const COMMON: Record<ScoutLanguage, string> = { es: "el los las que para con una somos vamos voy donde dónde cual algun alguien recomiendan hola y del muy mi quiero queremos ir en", en: "the and for with we are going where any anyone looking is to my our of recommendations hi who can what", pt: "os as que para com uma somos vamos vou onde qual alguém não olá e do da em você vocês queremos meu minha tem", fr: "le les des pour avec une nous allons où quel bonjour et du mon ma je on est à", it: "il gli che per con una siamo andiamo dove quale ciao e del della mio mia di sono cerchiamo" };
+/** The language of a pasted text, by its commonest words. Null when it is not clear. */
+export function detectScoutLanguage(text: string): ScoutLanguage | null {
+  const list = text.toLowerCase().match(/[\p{L}]+/gu) ?? [], points = SCOUT_LANGUAGES.map(language => { const known = new Set(COMMON[language].split(" ")); return { language, n: list.filter(word => known.has(word)).length }; }).sort((a, b) => b.n - a.n);
+  return points[0].n >= 2 && points[0].n > points[1].n ? points[0].language : /[ñ¿¡]/.test(text) ? "es" : /[ãõ]/.test(text) ? "pt" : null;
+}
