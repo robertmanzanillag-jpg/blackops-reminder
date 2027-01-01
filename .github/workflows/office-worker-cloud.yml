@@ -208,7 +208,7 @@ jobs:
         # Public logs: counts and fixed codes only.
         if: ${{ !cancelled() && vars.KONG_TECH_TEAM_ENABLED == 'true' }}
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 7
         env:
           NODE_ENV: production
           AGENT_COUNCIL_STORAGE: postgres
@@ -216,6 +216,9 @@ jobs:
           DEFAULT_USER_ID: ${{ secrets.OFFICE_OWNER_ID }}
           KONG_OFFICE_READ_TOKEN: ${{ secrets.KONG_OFFICE_READ_TOKEN }}
           KONG_TECH_TEAM_ENABLED: 'true'
+          # After its round this job wakes the office, which is the one that sends. With KONG down nobody else does it.
+          # The variable set to 'off' stops it.
+          KONG_ROUND_OFFICE_URL: ${{ vars.KONG_ROUND_OFFICE_URL || 'https://robertwebsites.com' }}
           KONG_API_CHECKS_ENABLED: ${{ vars.KONG_API_CHECKS_ENABLED || 'false' }}
           KONG_TECH_WATCH_V2: ${{ vars.KONG_TECH_WATCH_V2 || 'false' }}
           # Optional and private: which addresses must stay closed. Absent = not measured.

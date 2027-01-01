@@ -15,7 +15,7 @@ app is awake its own timer helps too (from pull request 678). All of them run th
 
 | | Asks of Robert | Cost a month | If that clock fails |
 | --- | --- | --- | --- |
-| **KONG's server calls every 15 minutes** (chosen) | Publish KONG once, with one switch | 0 in KONG, about 1 to 3 USD of Replit units here | KONG down = no wake. GitHub's job sees it, and wakes this app only where its workflow sets `KONG_ROUND_OFFICE_URL` (not set = off) |
+| **KONG's server calls every 15 minutes** (chosen) | Publish KONG once, with one switch | 0 in KONG, about 1 to 3 USD of Replit units here | KONG down = no wake from KONG. GitHub's job sees it and, after its own round, wakes this app with the same signed call, so that the outage is told. Without GitHub's job nobody would |
 | A Replit scheduled job | A second project, with its secrets | 2 USD and its units | Nobody notices by itself |
 | An outside clock | An account and a token in it | 0 | It is one more company; some switch a call off after failures |
 
@@ -66,7 +66,7 @@ by hand in Replit, in the production environment, before publishing: `KONG_TECH_
 2. Put the three settings in Replit, publish, and check that `missing`, `refused` and `differs` are empty. `differs` compares
    with GitHub's last two hours, so look again after its next visit. A switch that decides what is watched changes on both sides together.
 3. **Over:** publish KONG with `KONG_OFFICE_WAKE_ENABLED=true`. **Back:** set it, or `KONG_TECH_TEAM_WEB_ENABLED`, to `false`. GitHub needs
-   no change: it stays as the spare clock and skips what is already done.
+   no change: it stays as the spare clock and skips what is already done. The repository variable `KONG_ROUND_OFFICE_URL=off` stops its call.
 4. After a week with `last.by` = `web`, set the repository variable `KONG_TECH_TEAM_ENABLED=false`. To go back, set it to `true`.
 
 ## What still depends on GitHub
