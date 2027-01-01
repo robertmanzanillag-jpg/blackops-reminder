@@ -1,4 +1,4 @@
-import type { KongApproveAnswer, KongHandNetwork, KongMySongs, KongMyVideos, KongSongNames, KongPiece, KongPieceEdit, KongReport, KongWeek } from "./kong-social-types";
+import type { KongApproveAnswer, KongFormat, KongHandNetwork, KongMySongs, KongMyVideos, KongSongNames, KongPiece, KongPieceEdit, KongReport, KongWeek } from "./kong-social-types";
 
 export const KONG_SOCIAL_API = "/api/kong-social";
 /** no-answer: it may have arrived, nobody knows. */
@@ -34,6 +34,9 @@ export const readReport = (day: string) => ask<KongReport>(`/report?day=${day}`,
 export const approvePieces = (pieces: Pick<KongPiece, "id" | "hash">[]) => ask<KongApproveAnswer>("/approve", answer => Array.isArray(answer?.items) && Array.isArray(answer.approved) && Array.isArray(answer.changed), { ids: pieces.map(piece => piece.id), hashes: pieces.map(piece => piece.hash) });
 export const editPiece = (piece: KongPiece, edit: KongPieceEdit) => ask<{ item: KongPiece }>(`/items/${encodeURIComponent(piece.id)}`, one, { hash: piece.hash, ...edit });
 export const markScheduled = (piece: KongPiece, network: KongHandNetwork, scheduled: boolean) => ask<{ item: KongPiece }>(`/items/${encodeURIComponent(piece.id)}/${network}-scheduled`, one, { hash: piece.hash, scheduled });
+/** Where the post is, pasted by him. null takes it away. */
+export const savePieceLink = (piece: KongPiece, network: KongHandNetwork, url: string | null) => ask<{ item: KongPiece }>(`/items/${encodeURIComponent(piece.id)}/${network}-link`, one, { hash: piece.hash, url });
+export const changeFormats = (changes: { id: string; hash: string; format: KongFormat }[]) => ask<{ items: KongPiece[]; changed: string[] }>("/formats", answer => Array.isArray(answer?.items) && Array.isArray(answer.changed), { changes });
 export const rejectPiece = (piece: KongPiece) => ask<{ item: KongPiece }>(`/items/${encodeURIComponent(piece.id)}/reject`, one, { hash: piece.hash });
 const videos = (answer: any) => Array.isArray(answer?.clips) && Array.isArray(answer.venues), songs = (answer: any) => Array.isArray(answer?.songs) && Array.isArray(answer.djs);
 export const readVideos = () => ask<KongMyVideos>("/clips", videos);

@@ -3,13 +3,36 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { KONG_SOCIAL_API, KongSocialError, readReport } from "./kong-social-api";
-import { UNKNOWN, addDays, count, dayName, dayOf, hourOf, networkList, readNumber } from "./kong-social-model";
+import { KONG_FORMAT_NAME, NETWORK_NAME, UNKNOWN, addDays, count, dayName, dayOf, hourOf, networkList, readNumber } from "./kong-social-model";
 import { focus, other } from "./kong-social-piece";
+import type { KongWeek, KongWorking } from "./kong-social-types";
 
 export function Missing({ rows }: { rows: string[] }) {
   return <section aria-labelledby="kong-missing" id="falta" className="scroll-mt-4 rounded-2xl border border-[#25212f] bg-[#100d16] p-4" data-testid="kong-social-missing">
     <h2 id="kong-missing" className="text-lg font-semibold">Falta para publicar solo</h2>
     {rows.length ? <ul className="mt-2 list-disc space-y-2 pl-5 text-[15px] leading-snug text-[#dcd8e6]">{rows.map(row => <li key={row} className="[overflow-wrap:anywhere]">{row}</li>)}</ul> : <p className="mt-2 text-[15px] text-[#c4bfd2]">Nada.</p>}
+  </section>;
+}
+
+/** What was tried in each network and what can be said of it today. */
+export function Working({ rows }: { rows: KongWorking[] }) {
+  const tried = rows.filter(row => row.formats.length), quiet = rows.filter(row => !row.formats.length);
+  return <section aria-labelledby="kong-working" className="rounded-2xl border border-[#25212f] bg-[#100d16] p-4" data-testid="kong-social-working">
+    <h2 id="kong-working" className="text-lg font-semibold">Qué está funcionando</h2>
+    {!tried.length ? <p className="mt-2 text-[15px] leading-snug text-[#c4bfd2]">Todavía es pronto: no ha salido nada que se pueda comparar.</p> : <div className="mt-2 divide-y divide-[#25212f]">{tried.map(row => <div key={row.network} className="py-3 first:pt-0" data-testid={`working-${row.network}`}>
+      <h3 className="text-[15px] font-semibold">{NETWORK_NAME[row.network]}</h3><p className="mt-0.5 text-[15px] leading-snug text-[#dcd8e6]">{row.text}</p>
+      <ul className="mt-2 space-y-1 text-sm text-[#a9a4b8]">{row.formats.map(item => <li key={item.format}><span className={item.format === row.lead ? "font-medium text-[#c9b2ff]" : "text-white"}>{KONG_FORMAT_NAME[item.format]}</span>: {count(item.posts, "publicación", "publicaciones")}{item.measured ? `, ${item.measured} con vistas leídas; lo normal, ${readNumber(item.views)}` : ", sin vistas leídas todavía"}</li>)}</ul>
+    </div>)}</div>}
+    {tried.length > 0 && quiet.length > 0 && <p className="text-sm text-[#a9a4b8]">En {networkList(quiet.map(row => row.network))} todavía no ha salido nada.</p>}
+  </section>;
+}
+/** The week was planned before there were kinds: he can mix what still waits for him. Nothing changes without this tap. */
+export function MixFormats({ proposal, busy, onMix }: { proposal: NonNullable<KongWeek["proposal"]>; busy: boolean; onMix: () => void }) {
+  if (!proposal.length) return null; const kinds = [...new Set(proposal.map(row => row.format))].map(format => `${proposal.filter(row => row.format === format).length} a «${KONG_FORMAT_NAME[format]}»`);
+  return <section aria-labelledby="kong-mix" className="rounded-2xl border border-[#4a4458] bg-[#100d16] p-4" data-testid="kong-social-mix">
+    <h2 id="kong-mix" className="text-lg font-semibold">Probar varios tipos de video</h2>
+    <p className="mt-2 text-[15px] leading-snug text-[#dcd8e6]">{count(proposal.length, "pieza", "piezas")} de TikTok e Instagram que {proposal.length === 1 ? "espera" : "esperan"} tu sí {proposal.length === 1 ? "podría" : "podrían"} cambiar: {kinds.join(", ")}. Lo aprobado no se toca. El texto, la hora y la canción quedan igual; los videos nuevos tardan un rato en hacerse y te los enseño para aprobar.</p>
+    <Button variant="outline" className={`mt-3 h-auto whitespace-normal py-2 ${other}`} disabled={busy} onClick={onMix}>{busy ? "Un momento…" : proposal.length === 1 ? "Cambiarla" : `Cambiar las ${proposal.length}`}</Button>
   </section>;
 }
 

@@ -1,11 +1,13 @@
-import { kongGroupKey } from "@shared/kong-social";
+import { KONG_FORMAT_NAME, kongFormatOf, kongGroupKey } from "@shared/kong-social";
 import { KONG_SOCIAL_NETWORKS, type KongAccount, type KongHandNetwork, type KongMetric, type KongMetrics, type KongNetwork, type KongPiece, type KongPieceState } from "./kong-social-types";
 
 // Words, dates and rules of the "Redes KONG" screen. Every hour is Miami time, also when the phone is in another country.
 const ZONE = "America/New_York", HOUR = 3_600_000;
 export const UNKNOWN = "no se pudo comprobar";
 export const NETWORK_NAME: Record<KongNetwork, string> = { facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
-export const KIND_NAME: Record<KongPiece["kind"], string> = { flyer_photo: "Foto del flyer", flyer_video: "Video del flyer", real_video: "Video real" };
+/** The kind of post in plain words, the same ones of the report. */
+export const formatName = (piece: Pick<KongPiece, "kind" | "format">) => KONG_FORMAT_NAME[kongFormatOf(piece)];
+export { KONG_FORMAT_NAME } from "@shared/kong-social";
 export const GUESTLIST_NAME = { ladies: "LADIES GUESTLIST (solo mujeres)", everyone: "Guestlist para todos", men: "Guestlist solo para hombres" } as const;
 export const STATE: Record<KongPieceState, { name: string; dot: string; text: string }> = {
   waiting_owner: { name: "Espera tu sí", dot: "bg-[#ff9a52]", text: "text-[#ffb98a]" },
@@ -66,6 +68,9 @@ export const mediaOf = (piece: KongPiece) => [piece.media, piece.networks.includ
 /** Networks of this piece where the owner posts it himself. */
 export const hands = (piece: KongPiece) => piece.networks.filter((network): network is KongHandNetwork => network === "tiktok" || (network === "instagram" && !!piece.instagram));
 export const scheduledAt = (piece: KongPiece, network: KongHandNetwork) => piece[network]?.scheduledAt ?? null;
+export const linkOf = (piece: KongPiece, network: KongHandNetwork) => piece[network]?.url ?? null;
+/** Out already, and without the link that lets its numbers be read. Also one that he did not mark before its hour. */
+export const linkPending = (piece: KongPiece, now: number) => isPast(piece, now) && (piece.state === "published" || piece.state === "queued" || (piece.state === "held" && /nadie la marcó/.test(piece.heldReason ?? ""))) ? hands(piece).filter(network => !linkOf(piece, network)) : [];
 export const scheduledIn = (piece: KongPiece) => hands(piece).filter(network => scheduledAt(piece, network));
 export const handPending = (piece: KongPiece) => isApproved(piece) || piece.state === "published" ? hands(piece).filter(network => !scheduledAt(piece, network)) : [];
 export const allByHand = (piece: KongPiece) => hands(piece).length === piece.networks.length;

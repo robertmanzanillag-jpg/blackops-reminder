@@ -132,6 +132,8 @@ export interface SocialMetricSnapshot {
   shares?: number;
   saves?: number;
   clicks?: number;
+  /** Seconds that each person watched, on average. */
+  watchSeconds?: number;
 }
 
 /** Every stored reading of one published target, for agents that learn from their own posts. */

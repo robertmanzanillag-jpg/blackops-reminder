@@ -5,13 +5,13 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { KONG_SOCIAL_API, KongSocialError, approvePieces, readWeek, markScheduled, rejectPiece } from "@/components/kong-social/kong-social-api";
+import { KONG_SOCIAL_API, KongSocialError, approvePieces, changeFormats, readWeek, markScheduled, rejectPiece, savePieceLink } from "@/components/kong-social/kong-social-api";
 import { NETWORK_NAME, addDays, allByHand, aloneNetworks, byDay, canApprove, count, dayName, dayWords, destinations, dayOf, groupPieces, hands, isApproved, isPast, needsOwner, networkList, weekdayShort, whenOf, type DayGroup, type PieceGroup } from "@/components/kong-social/kong-social-model";
 import { GroupCard, focus, main, other, type Files } from "@/components/kong-social/kong-social-piece";
 import { ApproveWeek, EditGroup, PieceViewer, RejectGroup } from "@/components/kong-social/kong-social-dialogs";
-import { DailyReport, Missing } from "@/components/kong-social/kong-social-side";
+import { DailyReport, Missing, MixFormats, Working } from "@/components/kong-social/kong-social-side";
 import { MyFiles } from "@/components/kong-social/kong-social-mine";
-import { ByHandList } from "@/components/kong-social/kong-social-by-hand";
+import { ByHandList, LinkList } from "@/components/kong-social/kong-social-by-hand";
 import type { KongHandNetwork, KongMedia, KongPiece, KongWeek } from "@/components/kong-social/kong-social-types";
 
 // "Redes KONG": the owner sees the week, and only what he says yes to goes out. This screen publishes nothing by itself.
@@ -75,6 +75,8 @@ export default function KongSocialPage() {
     setOpen(null); setNotice({ bad: false, text: all ? "Rechazada. No sale en ninguna red." : `Rechazada en ${networkList(pieces.flatMap(piece => piece.networks))}. En las otras sigue igual.` });
   });
   const mark = (piece: KongPiece, network: KongHandNetwork, scheduled: boolean) => order([piece.id], "quedó marcada", async () => { const { item } = await markScheduled(piece, network, scheduled); put([item]); setNotice({ bad: false, text: scheduled ? `Marcada como programada en ${NETWORK_NAME[network]}.` : "Vuelve a la lista para programar." }); });
+  const link = (piece: KongPiece, network: KongHandNetwork, url: string) => order([piece.id], "se guardó el enlace", async () => { const { item } = await savePieceLink(piece, network, url); put([item]); void client.invalidateQueries({ queryKey: [KONG_SOCIAL_API, "report"] }); setNotice({ bad: false, text: `Guardado. Sus vistas de ${NETWORK_NAME[network]} se leen cuando pase un día, si la red lo permite.` }); });
+  const mix = () => { const rows = week?.proposal ?? []; return order(rows.map(row => row.id), "cambiaron", async () => { const { items: next, changed: left } = await changeFormats(rows), done = rows.length - left.length; put(next); look(next, true); setNotice({ bad: left.length > 0, text: `${done === 1 ? "1 video nuevo en camino" : `${done} videos nuevos en camino`}. Cuando estén hechos, míralos y apruébalos.${left.length ? ` ${left.length === 1 ? "1 no cambió" : `${left.length} no cambiaron`}, porque ya no esperaba tu sí o su hora está cerca.` : ""}` }); void query.refetch(); }); };
   const saved = (rows: KongPiece[], voided: boolean, done: boolean) => { put(rows); look(rows, true); if (!done) return; setOpen(null); setNotice({ bad: false, text: rows.every(isApproved) ? "Guardado." : voided ? "Guardado. La aprobación se anuló: mírala y apruébala otra vez." : rows.some(needsOwner) ? "Guardado. Falta tu sí." : "Guardado." }); void query.refetch(); };
 
   // Everything is counted as he sees it: one post, whatever the number of networks.
@@ -106,10 +108,11 @@ export default function KongSocialPage() {
             {items.length > 0 && <DayStrip days={days.filter(day => day.inWeek)} onOpen={day => turn(day, true)} />}
             {!items.length && week.enabled && <p className="mt-4 rounded-2xl border border-dashed border-[#4a4458] px-5 py-10 text-[17px] leading-snug" data-testid="kong-social-empty">Todavía no hay piezas para esta semana. Cuando la fábrica las prepare, aparecen aquí para que las apruebes.</p>}
             <ByHandList key={week.weekOf} pieces={items} files={files} now={now} busy={busy} onDone={(piece, network, scheduled) => void mark(piece, network, scheduled)} />
+            <LinkList pieces={items} now={now} busy={busy} onLink={(piece, network, url) => void link(piece, network, url)} />
             {days.filter(day => day.pieces.length).map(({ day, inWeek, pieces }) => { const shown = isOpen(day), groups = groupPieces(pieces), state = dayState(pieces.filter(piece => piece.state !== "rejected")); return <section key={day} aria-labelledby={`dia-${day}`} className="mt-4 first-of-type:mt-6"><h2><button id={`dia-${day}`} type="button" aria-expanded={shown} onClick={() => turn(day, !shown)} className={`flex min-h-12 w-full scroll-mt-4 items-center gap-3 rounded-md text-left ${focus}`} data-testid="kong-social-day"><span className="min-w-0 flex-1 text-xl font-semibold first-letter:uppercase">{dayName(day)}{!inWeek && <span className="text-base font-normal text-[#a9a4b8]"> (fuera de esta semana)</span>}</span><span className="shrink-0 text-sm text-[#a9a4b8]">{count(groups.length, "pieza", "piezas")}{state.text && <span className={state.tone}> · {state.text}</span>}</span><ChevronRight aria-hidden="true" className={cn("h-5 w-5 shrink-0 text-[#a9a4b8]", shown && "rotate-90")} /></button></h2>
               {shown && <div className="mt-2 grid gap-4">{groups.map(group => <GroupCard key={group.key} group={group} now={now} accounts={week.accounts} files={files} changed={group.pieces.some(changed)} busy={group.pieces.some(piece => busy.has(piece.id))} onSeen={() => look(group.pieces, true)} onOpen={(piece, media) => setOpen({ kind: "view", piece, media })} onApprove={able => void approve(able)} onEdit={() => setOpen({ kind: "edit", group })} onReject={() => setOpen({ kind: "reject", group })} onUndo={(piece, network) => void mark(piece, network, false)} />)}</div>}</section>; })}
           </div>
-          <div className="space-y-4">{(week.enabled || week.missing.length > 0) && <Missing rows={week.missing} />}{week.enabled && <MyFiles />}{week.enabled && <DailyReport now={now} />}</div>
+          <div className="space-y-4">{(week.enabled || week.missing.length > 0) && <Missing rows={week.missing} />}{week.proposal && <MixFormats proposal={week.proposal} busy={busy.size > 0} onMix={() => void mix()} />}{week.enabled && week.working && <Working rows={week.working} />}{week.enabled && <MyFiles />}{week.enabled && <DailyReport now={now} />}</div>
         </div>
       </>}
     </div>

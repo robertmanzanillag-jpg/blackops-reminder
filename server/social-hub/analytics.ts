@@ -26,7 +26,23 @@ async function reelMetrics(id: string, c: SocialAccountCredential, f: FetchLike)
   const views = of("blue_reels_play_count"), likes = of("post_video_likes_by_reaction_type"), actions = of("post_video_social_actions");
   if (!Number.isSafeInteger(views)) throw new Error("facebook: sin vistas para este reel");
   const sum = (v: any) => v && typeof v === "object" ? Object.values(v).reduce((n: number, x) => n + (Number(x) || 0), 0) : undefined;
-  return { views, likes: sum(likes), comments: actions?.COMMENT, shares: actions?.SHARE };
+  const watchSeconds = await watched(f, `${GRAPH}/${id}/video_insights?metric=post_video_avg_time_watched&access_token=${encodeURIComponent(c.accessToken)}`, "post_video_avg_time_watched");
+  return { views, likes: sum(likes), comments: actions?.COMMENT, shares: actions?.SHARE, ...watchSeconds };
+}
+/** Asked for apart: where it is not given (a photo, a permission that is lacking) the other numbers are still read. Meta says it in milliseconds. */
+async function watched(f: FetchLike, url: string, name: string): Promise<Pick<Metrics, "watchSeconds">> {
+  try { const row = ((await getJson(f, url)).data ?? []).find((d: any) => d.name === name), value = row?.values?.[0]?.value ?? row?.total_value?.value; return typeof value === "number" && value > 0 ? { watchSeconds: value / 1000 } : {}; } catch { return {}; }
+}
+/** One of the account's own posts by the code in its link: Instagram only reads a post by its number. */
+export async function instagramPostByCode(code: string, c: SocialAccountCredential, f: FetchLike): Promise<{ id: string; publishedAt?: string } | null> {
+  let after = "";
+  for (let page = 0; page < 4; page++) {
+    const body = await getJson(f, `${GRAPH}/${encodeURIComponent(c.accountId)}/media?fields=id,permalink,timestamp&limit=50${after && `&after=${encodeURIComponent(after)}`}&access_token=${encodeURIComponent(c.accessToken)}`);
+    const found = (body?.data ?? []).find((row: any) => String(row?.permalink ?? "").split("/").includes(code)), at = Date.parse(found?.timestamp ?? "");
+    if (found?.id) return { id: String(found.id), ...(at > 0 ? { publishedAt: new Date(at).toISOString() } : {}) };
+    after = body?.paging?.next ? String(body?.paging?.cursors?.after ?? "") : ""; if (!after) return null;
+  }
+  return null;
 }
 
 const insightsToMap = (data: any[] = []): Record<string, number> =>
@@ -44,7 +60,8 @@ export const COLLECTORS: Record<SocialNetwork, Collector> = {
   },
   async instagram(id, c, f) {
     const m = insightsToMap((await getJson(f, `${GRAPH}/${id}/insights?metric=reach,views,likes,comments,shares,saved&access_token=${encodeURIComponent(c.accessToken)}`)).data);
-    return { reach: m.reach, views: m.views, likes: m.likes, comments: m.comments, shares: m.shares, saves: m.saved };
+    const watchSeconds = await watched(f, `${GRAPH}/${id}/insights?metric=ig_reels_avg_watch_time&access_token=${encodeURIComponent(c.accessToken)}`, "ig_reels_avg_watch_time");
+    return { reach: m.reach, views: m.views, likes: m.likes, comments: m.comments, shares: m.shares, saves: m.saved, ...watchSeconds };
   },
   async threads(id, c, f) {
     const m = insightsToMap((await getJson(f, `${THREADS}/${id}/insights?metric=views,likes,replies,reposts,quotes&access_token=${encodeURIComponent(c.accessToken)}`)).data);
