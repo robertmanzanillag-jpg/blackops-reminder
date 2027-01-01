@@ -28,13 +28,13 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "owned_content, marketplace or sleep"
+        description: "owned_content, marketplace, sleep or series"
         required: true
         default: owned_content
         type: choice
-        options: [owned_content, marketplace, sleep]
+        options: [owned_content, marketplace, sleep, series]
       dry_run:
-        description: "Render only (no lease, no YouTube, only QA evidence recorded)"
+        description: "Dry run (series reads channel inventories without uploading)"
         type: boolean
         default: true
 
@@ -44,6 +44,7 @@ permissions:
 jobs:
   gate:
     if: >-
+      inputs.job != 'series' &&
       github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
       github.ref == 'refs/heads/main' &&
       vars.CLIPPERS_CLOUD_LANES_ENABLED == 'true' &&
@@ -142,3 +143,51 @@ jobs:
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ "$EVENT" != "workflow_dispatch" ]; then args+=(--respect-interval); fi
           node --import tsx script/clippers-cloud-lanes.mjs "${args[@]}"
+
+  series:
+    if: >-
+      github.repository == 'robertmanzanillag-jpg/blackops-reminder' &&
+      github.ref == 'refs/heads/main' &&
+      vars.CLIPPERS_CLOUD_LANES_KILL_SWITCH != 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.job == 'series' && inputs.dry_run) ||
+       (vars.CLIPPERS_SERIES_ENABLED == 'true' && vars.CLIPPERS_SERIES_MAC_RETIRED == 'true' &&
+        ((github.event_name == 'workflow_dispatch' && inputs.job == 'series') ||
+         (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))))
+    concurrency:
+      group: clippers-series
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node script/series-cloud/probar.mjs
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg imagemagick fonts-liberation fontconfig
+      - name: Reconcile series
+        env:
+          CLIPPERS_SERIES_ENABLED: ${{ vars.CLIPPERS_SERIES_ENABLED }}
+          CLIPPERS_SERIES_MAC_RETIRED: ${{ vars.CLIPPERS_SERIES_MAC_RETIRED }}
+          OFFICE_DATABASE_URL: ${{ secrets.OFFICE_DATABASE_URL }}
+          OFFICE_OWNER_ID: ${{ secrets.OFFICE_OWNER_ID }}
+          CLIPPERS_SERIES_FOLDER_ID: ${{ secrets.CLIPPERS_SERIES_FOLDER_ID }}
+          CLIPPERS_SERIES_SEED_SHA256: ${{ secrets.CLIPPERS_SERIES_SEED_SHA256 }}
+          CLIPPERS_YOUTUBE_ENOC_CHANNEL_ID: ${{ secrets.CLIPPERS_YOUTUBE_ENOC_CHANNEL_ID }}
+          CLIPPERS_YOUTUBE_ENOC_CLIENT_ID: ${{ secrets.CLIPPERS_YOUTUBE_ENOC_CLIENT_ID }}
+          CLIPPERS_YOUTUBE_ENOC_CLIENT_SECRET: ${{ secrets.CLIPPERS_YOUTUBE_ENOC_CLIENT_SECRET }}
+          CLIPPERS_YOUTUBE_ENOC_REFRESH_TOKEN: ${{ secrets.CLIPPERS_YOUTUBE_ENOC_REFRESH_TOKEN }}
+          CLIPPERS_YOUTUBE_APOCALIPSIS_CHANNEL_ID: ${{ secrets.CLIPPERS_YOUTUBE_APOCALIPSIS_CHANNEL_ID }}
+          CLIPPERS_YOUTUBE_APOCALIPSIS_CLIENT_ID: ${{ secrets.CLIPPERS_YOUTUBE_APOCALIPSIS_CLIENT_ID }}
+          CLIPPERS_YOUTUBE_APOCALIPSIS_CLIENT_SECRET: ${{ secrets.CLIPPERS_YOUTUBE_APOCALIPSIS_CLIENT_SECRET }}
+          CLIPPERS_YOUTUBE_APOCALIPSIS_REFRESH_TOKEN: ${{ secrets.CLIPPERS_YOUTUBE_APOCALIPSIS_REFRESH_TOKEN }}
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.CLIPPERS_SERIES_DRIVE_CLIENT_ID }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.CLIPPERS_SERIES_DRIVE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.CLIPPERS_SERIES_DRIVE_REFRESH_TOKEN }}
+        run: node --import tsx script/series-cloud/run.mjs ${{ inputs.dry_run && '--check' || '--publicar' }}

@@ -95,3 +95,10 @@ web mirror (`server/office-source-documents.ts`). Only posts with a real Metrico
 engagement Metricool did not report is stored as 0 and counted in the log as `engagementUnreported`.
 Opt out: repository variable `CLIPPERS_OFFICE_SOURCES_SYNC=false`. Provenance label `clip_reports` (office role view)
 is the reader's name for the stored kind `clip_report`; both are intentional.
+
+## Series handover
+
+Opt-in independent job in the existing Office completion workflow. Never commit media, evidence, snapshots or connection data.
+An operator must provision the secrets listed in the series step using a dedicated read-only Drive connection limited to the selected private folder and the two channel connections. Keep the folder unshared. The folder contains media/ and a SHA-256 pinned series.json with files, project, ledger and state. Dry-run checks identities and inventories and samples both sources.
+Stop the local publisher, reconcile outstanding uploads and refresh the snapshot and digest before setting CLIPPERS_SERIES_MAC_RETIRED=true. Dispatch series with dry_run checked. Only after successful QA set CLIPPERS_SERIES_ENABLED=true. The first live run binds the snapshot to the owner store. Never reset stored receipts. A pending upload after interruption requires manual Studio reconciliation before releasing the lock.
+Up to four uploads per channel per pass, with quota backoff. Each chapter includes all its vertical segments. Target 15 days, refill at three remaining. For rollback disable the series variable, wait for active runs to finish and reconcile the latest database receipts before restarting a local publisher. Existing YouTube schedules remain in place.
