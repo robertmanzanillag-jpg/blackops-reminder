@@ -78,7 +78,7 @@ export function registerScoutsKongRoutes(app: Pick<Express, "get" | "post">, opt
   door("post", "/api/scouts/leads/:id/draft", async (req, { d, now, view }) => {
     const input = z.union([z.object({ generate: z.literal(true) }), z.object({ text: z.string().trim().min(1).max(3000), version })]).parse(req.body);
     if ("text" in input) return { lead: await view(await d.store.saveDraft(d.owner, id(req), input.text, input.version, now)) };
-    const lead = await d.store.lead(d.owner, id(req), now); if (!lead.draft) { if (await d.store.stopped(d.owner)) throw new ScoutError("PARADO", "Todo está parado. Quita la parada para seguir."); if (lead.state !== "encontrado") throw new ScoutError("CAMBIO_INVALIDO", "Ese lead ya no espera un texto."); try { await writeScoutDraft(d, lead); } catch (error) { if (!(error instanceof ScoutMoneyError) || error.code !== "NO_KEY") throw error; await d.store.askDraft(d.owner, lead.id); } }
+    const lead = await d.store.lead(d.owner, id(req), now); if (!lead.draft) { if (await d.store.stopped(d.owner)) throw new ScoutError("PARADO", "Todo está parado. Quita la parada para seguir."); if (lead.state !== "encontrado") throw new ScoutError("CAMBIO_INVALIDO", "Ese lead ya no espera un texto."); try { await writeScoutDraft(d, lead); } catch (error) { if (!(error instanceof ScoutMoneyError) || error.code !== "NO_KEY") throw error; await d.store.askDraft(d.owner, lead.id, now); } }
     return { lead: await view(await d.store.lead(d.owner, id(req), d.now())) };
   });
   door("post", "/api/scouts/leads/:id/state", async (req, { d, now, view }) => {

@@ -7,7 +7,7 @@ import { canonicalScoutUrl, isReddit, redactScoutText, sameScoutAsk, scoutMoveAl
 export type ScoutClient = { query(sql: string, values?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>; release(): void };
 export type ScoutPool = { connect(): Promise<ScoutClient> };
 export const SCOUT_DAY_MS = 86_400_000;
-const UNDO_MS = SCOUT_DAY_MS;
+const UNDO_MS = SCOUT_DAY_MS, /** Calls in a day for one text that he keeps asking for. */ ASKED_TRIES = 6;
 
 export const scoutsSchemaSql = `
 CREATE TABLE IF NOT EXISTS scout_leads (id uuid PRIMARY KEY, owner_user_id text NOT NULL, source text NOT NULL, canonical_url text, group_name text, rules_state text NOT NULL CHECK (rules_state IN ('allowed','forbidden','unknown')), rules_note text, language text, ask_summary text NOT NULL, trip_when text, party_size integer, fit_score integer NOT NULL CHECK (fit_score BETWEEN 0 AND 100),
@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS scout_sends (id uuid PRIMARY KEY, owner_user_id text 
 CREATE TABLE IF NOT EXISTS scout_groups (owner_user_id text NOT NULL, key text NOT NULL, name text NOT NULL, rules_state text NOT NULL CHECK (rules_state IN ('allowed','forbidden','unknown')), excluded boolean NOT NULL DEFAULT false, member boolean NOT NULL DEFAULT false, note text NOT NULL DEFAULT '', checked_at timestamptz NOT NULL, PRIMARY KEY (owner_user_id, key));
 CREATE UNIQUE INDEX IF NOT EXISTS scout_sends_once ON scout_sends (lead_id) WHERE state IN ('queued','sending','sent','unconfirmed','opened');
 CREATE INDEX IF NOT EXISTS scout_sends_site ON scout_sends (owner_user_id, site, created_at);`;
+
+const named = (rule: RegExp) => [...scoutsSchemaSql.matchAll(rule)].map(match => match.slice(1));
+const SCHEMA_RELATIONS = named(/(?:TABLE|INDEX) IF NOT EXISTS (\w+)/g).map(row => row[0]), SCHEMA_COLUMNS = named(/ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)/g);
+/** Is there already everything that the schema above could add? Only looks. */
+const complete = async (c: ScoutClient): Promise<boolean> => (await c.query("SELECT NOT EXISTS (SELECT 1 FROM unnest($1::text[]) AS r(name) WHERE to_regclass(r.name) IS NULL) AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS k(name, col) WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = to_regclass(k.name) AND a.attname = k.col AND NOT a.attisdropped)) AS ok", [SCHEMA_RELATIONS, SCHEMA_COLUMNS.map(row => row[0]), SCHEMA_COLUMNS.map(row => row[1])])).rows[0].ok === true;
 
 export class ScoutError extends Error { constructor(readonly code: string, message: string, readonly status = 409) { super(message); } }
 export type ScoutGroup = { /** Its address, or its name when it has none. */ key: string; name: string; rules_state: ScoutRules; /** Takes no business pages, or is for women only: never proposed. */ excluded: boolean; member: boolean; note: string; checked_at: string };
@@ -89,7 +94,9 @@ export function createScoutStore(pool: ScoutPool) {
     catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
   };
   // One at a time: two servers that start together would both try to create the same table.
-  const prepare = () => ready ??= tx(async c => { await c.query("SELECT pg_advisory_xact_lock(734521, 1)"); await c.query(scoutsSchemaSql); }).catch(error => { ready = null; throw error; });
+  // With everything in its place nothing is altered: that would lock the tables against the other machine at each start.
+  const build = () => tx(async c => { await c.query("SELECT pg_advisory_xact_lock(734521, 1)"); if (!await complete(c)) await c.query(scoutsSchemaSql); });
+  const prepare = () => ready ??= (async () => { if (!await tx(complete)) await build().catch(error => { if (error?.code !== "40P01") throw error; return build(); }); })().catch(error => { ready = null; throw error; });
   const run = async <T>(work: (client: ScoutClient) => Promise<T>) => { await prepare(); return tx(work); };
   /** The owner's own row. Locked, it puts in order whatever counts before it writes (money, brakes). */
   const settings = async (c: ScoutClient, owner: string, lock = false) => {
@@ -188,7 +195,7 @@ export function createScoutStore(pool: ScoutPool) {
     setWords: (owner: string, words: ScoutWordRule[]) => run(async c => { await settings(c, owner); await c.query("UPDATE scout_settings SET words_json = $2::jsonb WHERE owner_user_id = $1", [owner, JSON.stringify(words)]); await c.query("UPDATE scout_leads SET draft_held = NULL WHERE owner_user_id = $1 AND draft_held IS NOT NULL", [owner]); return words; }),
     holdDraft: (owner: string, id: string, why: string) => run(async c => { await c.query("UPDATE scout_leads SET draft_held = $3, draft_asked = false WHERE id = $1 AND owner_user_id = $2", [id, owner, why]); }),
     /** He asked for it where there is no key: the office writes it at its next turn, before the others. */
-    askDraft: (owner: string, id: string) => run(async c => { await c.query("UPDATE scout_leads SET draft_asked = true, draft_held = NULL WHERE id = $1 AND owner_user_id = $2 AND state = 'encontrado'", [id, owner]); }),
+    askDraft: (owner: string, id: string, now: number) => run(async c => { if ((await c.query("SELECT count(*)::int AS n FROM scout_spend WHERE owner_user_id = $1 AND purpose = 'borrador:' || $2 AND created_at > $3", [owner, id, new Date(now - SCOUT_DAY_MS)])).rows[0].n >= ASKED_TRIES) throw new ScoutError("YA_PROBADO", "La oficina ya lo probó varias veces hoy y no salió. Escríbelo tú o pídelo mañana."); await c.query("UPDATE scout_leads SET draft_asked = true, draft_held = NULL WHERE id = $1 AND owner_user_id = $2 AND state = 'encontrado'", [id, owner]); }),
     setFacts: (owner: string, facts: string[]) => run(async c => { await settings(c, owner); await c.query("UPDATE scout_settings SET facts_json = $2::jsonb WHERE owner_user_id = $1", [owner, JSON.stringify(facts)]); return facts; }),
     stopped: (owner: string) => run(async c => (await settings(c, owner)).stopped),
     setStopped: (owner: string, stopped: boolean) => run(async c => { await settings(c, owner, true); await c.query("UPDATE scout_settings SET stopped = $2 WHERE owner_user_id = $1", [owner, stopped]); return stopped; }),
@@ -201,8 +208,8 @@ export function createScoutStore(pool: ScoutPool) {
       await c.query("UPDATE scout_runs SET finished_at = $2, state = $3, sources_json = $4::jsonb, report_json = $5::jsonb, report_sent_at = $6, cost_usd = (SELECT COALESCE(SUM(COALESCE(actual_micro_usd, maximum_micro_usd)), 0) / 1000000.0 FROM scout_spend WHERE owner_user_id = $7 AND day_miami = $8) WHERE id = $1", [id, current.finished_at, current.state, JSON.stringify(current.sources), JSON.stringify(current.progress), current.report_sent_at, owner, current.day]); return { run: current, changed: true }; }),
     /** One piece of work, with its leads, exactly once: a late copy of it finds that the round has moved on. */
     addWithin: add,
-    pendingDrafts: (owner: string, minimum: number, limit: number, now: number) => run(async c => (await c.query(`${LEAD} WHERE l.owner_user_id = $1 AND l.state = 'encontrado' AND l.rules_state = 'allowed' AND (l.fit_score >= $2 OR l.draft_asked) AND d.text IS NULL AND l.draft_held IS NULL AND (p.lead_id IS NULL OR p.checked = 'viva') AND (SELECT count(*) FROM scout_spend x WHERE x.owner_user_id = l.owner_user_id AND x.purpose = 'borrador:' || l.id AND x.created_at > $4) < 2 ORDER BY l.draft_asked DESC, l.fit_score DESC, l.found_at DESC LIMIT $3`, [owner, minimum, limit, new Date(now - SCOUT_DAY_MS)])).rows.map(row => leadOf(row, now))),
-    uncheckedPartners: (owner: string, limit: number, now: number) => run(async c => (await c.query(`${LEAD} WHERE l.owner_user_id = $1 AND l.state = 'encontrado' AND p.checked = 'sin_comprobar' ORDER BY l.found_at LIMIT $2`, [owner, limit])).rows.map(row => leadOf(row, now))),
+    pendingDrafts: (owner: string, minimum: number, limit: number, now: number) => run(async c => (await c.query(`${LEAD} WHERE l.owner_user_id = $1 AND l.state = 'encontrado' AND l.rules_state = 'allowed' AND (l.fit_score >= $2 OR l.draft_asked) AND d.text IS NULL AND l.draft_held IS NULL AND (p.lead_id IS NULL OR p.checked = 'viva') AND (SELECT count(*) FROM scout_spend x WHERE x.owner_user_id = l.owner_user_id AND x.purpose = 'borrador:' || l.id AND x.created_at > $4) < (CASE WHEN l.draft_asked THEN ${ASKED_TRIES} ELSE 2 END) ORDER BY l.draft_asked DESC, l.fit_score DESC, l.found_at DESC LIMIT $3`, [owner, minimum, limit, new Date(now - SCOUT_DAY_MS)])).rows.map(row => leadOf(row, now))),
+    uncheckedPartners: (owner: string, limit: number, now: number) => run(async c => (await c.query(`${LEAD} WHERE l.owner_user_id = $1 AND l.state = 'encontrado' AND p.checked = 'sin_comprobar' ORDER BY p.checked_at NULLS FIRST, l.found_at LIMIT $2`, [owner, limit])).rows.map(row => leadOf(row, now))),
     recentDrafts: (owner: string, now: number) => run(async c => (await c.query("SELECT d.text FROM scout_drafts d JOIN scout_leads l ON l.id = d.lead_id WHERE l.owner_user_id = $1 AND d.created_at > $2 ORDER BY d.created_at DESC LIMIT 1000", [owner, new Date(now - SCOUT_KEEP_DAYS * SCOUT_DAY_MS)])).rows.map(row => row.text as string)),
     /** First machine text and the text the owner left, of the ones he let go out. */
     edits: (owner: string, language: string | null, limit = 50) => run(async c => (await c.query("SELECT b.text AS before, a.text AS after FROM scout_leads l JOIN LATERAL (SELECT text FROM scout_drafts WHERE lead_id = l.id AND edited_by_owner ORDER BY version DESC LIMIT 1) a ON true JOIN LATERAL (SELECT text FROM scout_drafts WHERE lead_id = l.id AND NOT edited_by_owner ORDER BY version LIMIT 1) b ON true WHERE l.owner_user_id = $1 AND l.state IN ('aprobado','enviado','respondio','entro_kong') AND ($2::text IS NULL OR l.language = $2) ORDER BY l.state_changed_at DESC LIMIT $3", [owner, language, limit])).rows as Array<{ before: string; after: string }>),

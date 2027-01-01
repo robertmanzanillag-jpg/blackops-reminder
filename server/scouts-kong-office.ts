@@ -6,10 +6,9 @@
 import { configuredScouts, workScoutDay, type ScoutDeps, type ScoutVisit } from "./scouts-kong";
 import { scoutCode } from "./scouts-kong-money";
 
-/** Counted from the start of the process. Together they end before the tenth minute of a step that has fifteen. */
-export const SCOUTS_OFFICE_LATEST_MS = 7.5 * 60_000, SCOUTS_OFFICE_LIMIT_MS = 2.5 * 60_000;
-/** No new piece after this; the longest piece fits in what is left. */
-const VISIT_MS = 60_000;
+/** Counted from the start of the process. A busy office ends at about seven minutes; the scouts start until 9.5 and are cut 2.5 later, so at
+ * most at twelve: three before the limit of the step (15). What follows in the job has 4 and 7 minutes, and the job 25: two are left. */
+export const SCOUTS_OFFICE_LATEST_MS = 9.5 * 60_000, SCOUTS_OFFICE_LIMIT_MS = 2.5 * 60_000;
 /** Paused, interrupted or unconfirmed: that machine does nothing else. */
 const AFTER = new Set(["idle", "deadline", "busy", "pc-active"]);
 
@@ -25,7 +24,7 @@ export async function runScoutsAfterOffice(input: { office: string; elapsedMs: n
   try {
     if (!AFTER.has(input.office)) return; if (!(input.elapsedMs < SCOUTS_OFFICE_LATEST_MS)) return say({ scouts: "no_time" });
     // Without the owner's channel: the report is the website's.
-    const job = (async (): Promise<ScoutVisit> => { const deps = await (input.open ?? (() => configuredScouts(input.env ?? process.env)))(); return workScoutDay({ ...deps, deliver: undefined, visitMs: Math.min(deps.visitMs ?? VISIT_MS, VISIT_MS) }); })();
-    say(await Promise.race([job, new Promise<ScoutVisit>(resolve => { timer = setTimeout(() => resolve({ scouts: "cut" }), input.limitMs ?? SCOUTS_OFFICE_LIMIT_MS); })]));
+    const limit = input.limitMs ?? SCOUTS_OFFICE_LIMIT_MS, begun = performance.now(), job = (async (): Promise<ScoutVisit> => { const deps = await (input.open ?? (() => configuredScouts(input.env ?? process.env)))(); return workScoutDay({ ...deps, deliver: undefined, endsAt: deps.now() + limit - (performance.now() - begun) }); })();
+    say(await Promise.race([job, new Promise<ScoutVisit>(resolve => { timer = setTimeout(() => resolve({ scouts: "cut" }), limit); })]));
   } catch (error) { say({ scouts: "failed", code: scoutCode(error) }); } finally { clearTimeout(timer); }
 }

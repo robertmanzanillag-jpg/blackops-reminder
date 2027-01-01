@@ -95,8 +95,12 @@ async function main() {
   }
   // "Scouts KONG" in what is left of this run: after the office, for a short while, and never part of its result. Loaded only here, so that
   // a fault in it cannot stop the office from starting.
-  try { await (await import("../server/scouts-kong-office")).runScoutsAfterOffice({ office: ended, elapsedMs: process.uptime() * 1000 }); }
-  catch { console.log('{"scouts":"failed"}'); }
+  // What escapes from it ends the run with the office's own exit code and a fixed code: Node would print the error itself, and this log is public.
+  let said = false; const say = (line: string) => { if (!said) { said = true; console.log(line); } };
+  const escaped = () => { say('{"scouts":"failed","code":"SCOUT_ESCAPED"}'); process.exit(process.exitCode ?? 0); };
+  process.on("unhandledRejection", escaped); process.on("uncaughtException", escaped);
+  try { await (await import("../server/scouts-kong-office")).runScoutsAfterOffice({ office: ended, elapsedMs: process.uptime() * 1000, log: say }); }
+  catch { say('{"scouts":"failed"}'); }
 }
 if (process.argv[1]?.endsWith("office-worker-once.ts")) void main().catch(error => { console.error(`Office one-shot unavailable; no automatic replay. code=${safeFailureCode(error)}`); process.exitCode = 1; })
   // Shared database clients (council, queue) may keep the event loop alive after the bounded run.
