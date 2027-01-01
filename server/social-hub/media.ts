@@ -2,7 +2,6 @@
 // and served from an unguessable URL so Meta/TikTok/YouTube can pull it.
 // A video can weigh 200 MB and this server has 2 GB for everything: here a file only passes in pieces, in both directions.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import type { Request, Response } from "express";
 
 const MB = 1024 * 1024;
@@ -148,6 +147,11 @@ export function mediaRange(total: number, range?: string): { status: 200 | 206; 
   const start = Math.max(0, m[1] ? Number(m[1]) : total - Number(m[2])), end = Math.min(total - 1, m[1] && m[2] ? Number(m[2]) : total - 1);
   return start > end ? null : { status: 206, start, end };
 }
+/** Until what was written has left, or whoever asked is gone. It leaves no listener behind: a big file waits hundreds of times. */
+const drained = (res: Response) => new Promise<void>((resolve) => {
+  const done = () => { res.off("drain", done); res.off("close", done); resolve(); };
+  res.on("drain", done); res.on("close", done);
+});
 /** Answers with the stretch that was asked for, and reads only that. A HEAD reads nothing of the file. */
 export async function sendMedia(store: MediaStore, id: string, req: Request, res: Response): Promise<void> {
   const head = await store.head(id);
@@ -161,7 +165,7 @@ export async function sendMedia(store: MediaStore, id: string, req: Request, res
     for await (const part of readMedia(store, head, asked.start, asked.end)) {
       if (res.destroyed) return;
       // The next piece is read only when this one has left.
-      if (!res.write(part)) await Promise.race([once(res, "drain"), once(res, "close")]);
+      if (!res.write(part)) await drained(res);
     }
     res.end();
   } catch { res.destroy(); } // the length was already promised: a cut is the only honest answer

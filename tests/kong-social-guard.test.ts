@@ -4,7 +4,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
+import http, { ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
@@ -78,6 +78,9 @@ test("F3: a file goes in and out in pieces: a stretch reads only that stretch, a
   const part = await fetch(url, { headers: { range: "bytes=1000-1999" } }); assert.equal(part.status, 206); assert.ok(Buffer.from(await part.arrayBuffer()).equals(big.subarray(1000, 2000))); assert.deepEqual(read, [1000]); read.length = 0;
   assert.ok(Buffer.from(await (await fetch(url)).arrayBuffer()).equals(big)); assert.equal(read.length, 10); assert.ok(Math.max(...read) <= MEDIA_CHUNK_BYTES); read.length = 0;
   const tail = await fetch(url, { headers: { range: `bytes=${big.length - 10}-` } }); assert.equal((await tail.arrayBuffer()).byteLength, 10); assert.equal(tail.headers.get("content-range"), `bytes ${big.length - 10}-${big.length - 1}/${big.length}`); assert.equal((await fetch(url, { headers: { range: "bytes=99999999-" } })).status, 416); assert.equal((await fetch(`${base}/social-hub-media/${"a".repeat(24)}.mp4`)).status, 404);
+  // Somebody slow makes it wait many times, and that leaves nothing hanging.
+  const warned: string[] = [], warn = (warning: Error) => warned.push(warning.name), write = ServerResponse.prototype.write; process.on("warning", warn); ServerResponse.prototype.write = function (this: ServerResponse, ...args: any[]) { (write as any).apply(this, args); setTimeout(() => this.emit("drain"), 1); return false; } as typeof write;
+  try { const long = await saveUpload(real, Buffer.alloc(14 * MEDIA_CHUNK_BYTES, 7), "video/mp4", "l.mp4"); assert.equal((await (await fetch(`${base}/social-hub-media/${long.id}`)).arrayBuffer()).byteLength, 14 * MEDIA_CHUNK_BYTES); await new Promise(resolve => setTimeout(resolve, 20)); } finally { ServerResponse.prototype.write = write; process.off("warning", warn); } assert.deepEqual(warned, []); read.length = 0;
   // Whoever leaves half way stops the reading.
   read.length = 0; await new Promise<void>(resolve => http.get(url, res => { res.once("data", () => { res.destroy(); resolve(); }); })); await new Promise(resolve => setTimeout(resolve, 200)); assert.ok(read.length < 10);
   // Too big is refused by what it says it weighs, and by what really arrives; two at once are not taken.
