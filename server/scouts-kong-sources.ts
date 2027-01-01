@@ -77,25 +77,67 @@ export function robotsAllow(text: string, path: string, agent = "blackopsscout")
 export async function scoutRobots(web: ScoutWeb, domain: string, path = "/"): Promise<"allowed" | "disallowed" | "unknown"> {
   try { const { status, text } = await visit(web, `https://${domain}/robots.txt`, "text/plain"); if (status === 404 || status === 410) return "allowed"; if (status !== 200) return "unknown"; return robotsAllow(text, path) ? "allowed" : "disallowed"; } catch { return "unknown"; }
 }
-/** Is this business's page there today? One look at its first page. No mail address is taken from it. */
-export async function checkPartnerPage(web: ScoutWeb, website: string, name: string): Promise<"viva" | "no_abre" | "sin_comprobar"> {
+const decode = (html: string) => html.replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (all, hex, dec) => { const code = hex ? parseInt(hex, 16) : Number(dec); return code > 31 && code < 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : " "; }).replace(/&commat;/gi, "@").replace(/&period;/gi, ".").replace(/&(?:nbsp|lt|gt|quot);/gi, " ").replace(/&amp;/gi, "&");
+const visible = (html: string) => decode(html.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/<(script|style|noscript|template)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ").replace(/<[^<>]*>/g, " ")).replace(/\s+/g, " ");
+/** What a business publishes to be written at. The address of a person of it is not taken, and nothing is put together from pieces. */
+const GENERAL = /^(?:info|information|contact(?:us)?|contacto|contato|hello|hola|hi|ola|mail|email|office|oficina|team|sales|ventas|vendas|book(?:ing|ings)?|reserv(?:as|ations?|aciones)|groups?|grupos|events?|eventos|charters?|concierge|partners?|partnerships?|inquir(?:y|ies)|enquir(?:y|ies)|support|help|service|customerservice|marketing|travel|trips|tours?|miami)(?:[._-]?(?:us|usa|miami|fl|team|\d{1,3}))?$/i;
+const MAILBOX = ["gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "icloud.com", "aol.com", "live.com", "protonmail.com", "proton.me"], ADDRESS = "[a-z0-9][a-z0-9._%+-]{0,63}", DOMAIN = "(?:[a-z0-9-]+\\.)+[a-z]{2,24}";
+/** A page that forbids taking addresses from it is obeyed. */
+const NO_MAIL = /\b(?:no|not|don['’]t|without)\b[^.]{0,80}\b(?:harvest|scrap)[^.]{0,60}(?:e-?mail|address)|(?:e-?mail|address)[^.]{0,80}(?:may|must|can) ?not be (?:harvest|scrap|collect)/i;
+export function publicBusinessMail(html: string, website: string, name: string): string | null {
+  const text = visible(html), site = new URL(website).hostname.replace(/^www\./, ""), found: string[] = []; if (NO_MAIL.test(text)) return null;
+  for (const match of decode(html.replace(/<!--[\s\S]*?(?:-->|$)/g, " ")).matchAll(/href\s*=\s*["']?\s*mailto:([^"'>\s?]+)/gi)) { try { found.push(...decodeURIComponent(match[1]).split(/[,;]/)); } catch { /* not an address */ } }
+  for (const match of text.matchAll(new RegExp(`(?<![\\w.+%-])${ADDRESS}@${DOMAIN}(?![\\w-])`, "gi"))) found.push(match[0]);
+  // «info (at) site (dot) com» and, only right after the word «email», «info at site.com».
+  for (const match of text.matchAll(new RegExp(`(?<![\\w.+%-])(${ADDRESS})\\s*[([{]\\s*at\\s*[)\\]}]\\s*([a-z0-9-]+(?:\\s*(?:[([{]\\s*dot\\s*[)\\]}]|\\.)\\s*[a-z0-9-]+)*?\\s*(?:[([{]\\s*dot\\s*[)\\]}]|\\.)\\s*[a-z]{2,24})(?![\\w-]|\\.[\\w-]|\\s*[([{]\\s*dot)`, "gi"))) found.push(`${match[1]}@${match[2].replace(/\s*[([{]\s*dot\s*[)\]}]\s*/gi, ".").replace(/\s+/g, "")}`);
+  for (const match of text.matchAll(new RegExp(`\\b(?:e-?mail|correo)(?: us| to| a)?\\s*:?\\s+(${ADDRESS}) at (${DOMAIN}|[a-z0-9-]+ dot [a-z]{2,24})(?![\\w-])`, "gi"))) found.push(`${match[1]}@${match[2].replace(/ dot /i, ".")}`);
+  // At its own domain, only a general name. In a free mailbox, only the whole name of the business, alone or with a general word: a surname or one
+  // word of it is a person's. Whoever hosts its site is somebody else.
+  const own = (host: string) => onDomain(host, site), plain = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, ""), brands = [...new Set([plain(name), plain(site.split(".")[0])])].filter(word => word.length >= 4 && !GENERAL.test(word));
+  const whole = (local: string) => { const text = plain(local).replace(/\d{1,4}$/, ""); return brands.some(brand => { if (!text.includes(brand)) return false; const rest = text.replace(brand, ""); return rest ? GENERAL.test(rest) : brand.length >= 6; }); };
+  const good = [...new Set(found.map(item => item.trim().toLowerCase().replace(/^[.]+|[.]+$/g, "")))].flatMap(mail => { const [local, host, more] = mail.split("@"); if (more !== undefined || !new RegExp(`^${ADDRESS}$`).test(local ?? "") || !new RegExp(`^${DOMAIN}$`).test(host ?? "") || mail.length > 200 || /\.(?:png|jpe?g|gif|svg|webp|css|js)$/.test(host)) return [];
+    return own(host) ? GENERAL.test(local) ? [{ mail, rank: 0 }] : [] : MAILBOX.includes(host) && whole(local) ? [{ mail, rank: 1 }] : []; });
+  return good.sort((a, b) => a.rank - b.rank)[0]?.mail ?? null;
+}
+/** The pages where that site says how to write to it, from its own links. */
+export function contactLinks(html: string, website: string): string[] {
+  const site = new URL(website).hostname, found = new Map<string, number>();
+  for (const match of html.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").matchAll(/<a\b[^<>]{0,2000}?href\s*=\s*(?:"([^"<>]{0,1500})"|'([^'<>]{0,1500})'|([^\s<>"']{1,1500}))[^<>]{0,2000}>([\s\S]{0,300}?)<\/a\s*>/gi)) { const href = decode(match[1] ?? match[2] ?? match[3] ?? "").trim(); if (!href || /^(?:#|mailto:|tel:|javascript:|data:)/i.test(href)) continue;
+    let url: URL; try { url = new URL(href, `${website}/`); } catch { continue; } const clean = url.protocol === "https:" || url.protocol === "http:" ? canonicalScoutUrl(url.href) : null; if (!clean || !onDomain(new URL(clean).hostname, site.replace(/^www\./, "")) || new URL(clean).pathname === "/" || /\.(?:pdf|jpe?g|png|zip|docx?)$/i.test(clean)) continue;
+    const words = `${decodeURI0(new URL(clean).pathname)} ${visible(match[4])}`, rank = /contact|contato|get[ -]in[ -]touch|reach[ -]us/i.test(words) ? 0 : /in?quir|enquir|request|cotiza/i.test(words) ? 1 : /\babout\b|nosotros|quienes/i.test(words) ? 2 : -1; if (rank >= 0) { const page = clean.replace(/^http:/, "https:"); found.set(page, Math.min(rank, found.get(page) ?? 9)); } }
+  return [...found].sort((a, b) => a[1] - b[1]).map(([page]) => page);
+}
+const decodeURI0 = (path: string) => { try { return decodeURIComponent(path); } catch { return path; } };
+export type ScoutPartnerPage = { state: "viva" | "no_abre" | "sin_comprobar"; email: string | null; contact: string | null };
+/** Besides its first page. Only pages that it links itself and that its robots.txt allows. */
+const MORE_PAGES = 2;
+/** The first page and, when no address is there, the contact pages it links. Each step is told at once: if the time ends, what is known stays. */
+export async function readPartnerSite(web: ScoutWeb, website: string, name: string, tell: (page: ScoutPartnerPage) => void = () => undefined): Promise<ScoutPartnerPage> {
+  let home = ""; const out: ScoutPartnerPage = { state: await checkPartnerPage(web, website, name, html => { home = html; }), email: null, contact: null }; tell({ ...out }); if (out.state !== "viva" || !home) return out;
+  const url = canonicalScoutUrl(website)!, links = contactLinks(home, url); out.email = publicBusinessMail(home, url, name); out.contact = links.find(link => /contact|contato|touch|quir/i.test(link)) ?? null; tell({ ...out });
+  for (const link of out.email ? [] : links.slice(0, MORE_PAGES)) { const { hostname, pathname, search } = new URL(link); if (await scoutRobots(web, hostname, pathname + search) !== "allowed") continue;
+    try { const page = await visit(web, link, "text/html", async to => await scoutRobots(web, to.hostname, to.pathname + to.search) === "allowed"); if (page.status === 404 || page.status === 410) { if (out.contact === link) out.contact = null; continue; } if (page.status !== 200 || !/html/i.test(page.type)) continue; out.email = publicBusinessMail(page.text, url, name); out.contact ??= /contact|form/i.test(visible(page.text)) ? link : null; tell({ ...out }); if (out.email) break; } catch { /* the next one */ } }
+  return out;
+}
+/** Is this business's page there today? One look at its first page. */
+export async function checkPartnerPage(web: ScoutWeb, website: string, name: string, keep: (html: string) => void = () => undefined): Promise<"viva" | "no_abre" | "sin_comprobar"> {
   const url = canonicalScoutUrl(website); if (!url || scoutSiteBlocked(new URL(url).hostname)) return "no_abre";
   const { hostname, pathname, search } = new URL(url), robots = await scoutRobots(web, hostname, pathname + search); if (robots !== "allowed") return "sin_comprobar";
   try { const page = await visit(web, url, "text/html", async to => await scoutRobots(web, to.hostname, to.pathname + to.search) === "allowed"); if (page.status === 404 || page.status === 410) return "no_abre"; if (page.status !== 200 || !/html/i.test(page.type)) return "sin_comprobar";
     const plain = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), text = plain(page.text);
     if (/domain (?:is )?for sale|buy this domain|dominio en venta|parked (?:free|domain)/.test(text)) return "no_abre";
-    return (plain(name).match(/[a-z0-9]{3,}/g) ?? []).some(word => text.includes(word)) ? "viva" : "sin_comprobar";
+    return (plain(name).match(/[a-z0-9]{3,}/g) ?? []).some(word => text.includes(word)) ? (keep(page.text), "viva") : "sin_comprobar";
   } catch (error) { return error instanceof ScoutSourceError && error.kind === "failed" ? "no_abre" : "sin_comprobar"; }
 }
 
 /** All the pages of a search at once, a few at a time and one for each site, with one limit for all. What did not answer in time is
  * "sin_comprobar": the search was paid for, so its businesses are kept and looked at again another day. */
 export const SCOUT_CHECKS_MS = 45_000, CHECKS_AT_ONCE = 8;
-export async function checkPartnerPages(web: ScoutWeb, pages: ReadonlyArray<{ website: string; name: string }>, limitMs = SCOUT_CHECKS_MS): Promise<Array<{ state: "viva" | "no_abre" | "sin_comprobar"; /** False = there was no time to know. */ looked: boolean }>> {
-  const out = pages.map(() => ({ state: "sin_comprobar" as "viva" | "no_abre" | "sin_comprobar", looked: false })), late = new AbortController(), sites = new Map<string, number[]>(); let over = false;
+export async function checkPartnerPages(web: ScoutWeb, pages: ReadonlyArray<{ website: string; name: string }>, limitMs = SCOUT_CHECKS_MS): Promise<Array<ScoutPartnerPage & { /** False = there was no time to know. */ looked: boolean }>> {
+  const out = pages.map((): ScoutPartnerPage & { looked: boolean } => ({ state: "sin_comprobar", email: null, contact: null, looked: false })), late = new AbortController(), sites = new Map<string, number[]>(); let over = false;
   pages.forEach((page, index) => { const url = canonicalScoutUrl(page.website), site = url ? new URL(url).hostname : String(index); sites.set(site, [...sites.get(site) ?? [], index]); });
   const bounded: ScoutWeb = { ...web, fetch: (input, init) => web.fetch(input, { ...init, signal: AbortSignal.any([late.signal, ...(init?.signal ? [init.signal] : [])]) }) }, queue = [...sites.values()];
-  const worker = async () => { for (let site = queue.shift(); site && !over; site = queue.shift()) for (const index of site) { if (over) return; const state = await checkPartnerPage(bounded, pages[index].website, pages[index].name).catch(() => "sin_comprobar" as const); if (!over) out[index] = { state, looked: true }; } };
+  const worker = async () => { for (let site = queue.shift(); site && !over; site = queue.shift()) for (const index of site) { if (over) return; await readPartnerSite(bounded, pages[index].website, pages[index].name, page => { if (!over) out[index] = { ...page, looked: true }; }).catch(() => undefined); } };
   let timer: ReturnType<typeof setTimeout> | undefined; await Promise.race([Promise.all(Array.from({ length: CHECKS_AT_ONCE }, worker)), new Promise<void>(resolve => { timer = setTimeout(resolve, limitMs); })]); clearTimeout(timer); over = true; late.abort(); return out;
 }
 
@@ -139,7 +181,7 @@ async function searchPartners(arm: ScoutArm, context: ScoutContext): Promise<Sco
   for (const [index, { item, fit, offers, name }] of good.entries()) { if (seen[index].looked && seen[index].state !== "viva") { drop("su página no se pudo comprobar"); continue; }
     const contact = item.contact_url ? canonicalScoutUrl(item.contact_url) : null;
     leads.push({ kind: "aliado", source: "aliados", url: item.home, group_name: name, rules_state: "allowed", rules_note: "Es un negocio: se le escribe por su contacto público.", language: arm.traits.ciudad && /Bogotá|Medellín|Caracas|México|Buenos|Madrid/.test(arm.traits.ciudad) ? "es" : arm.traits.ciudad && /São|Rio/.test(arm.traits.ciudad) ? "pt" : "en", ask_summary: offers, trip_when: null, party_size: null, fit_score: fit, person: null, traits: arm.traits,
-      partner: { name, website: item.home, contact_url: contact && onDomain(new URL(contact).hostname, new URL(item.home).hostname) ? contact : null, email: null, checked: seen[index].state } }); }
+      partner: { name, website: item.home, /* what its own page links comes before what the model says */ contact_url: seen[index].contact ?? (contact && !seen[index].looked && onDomain(new URL(contact).hostname, new URL(item.home).hostname) ? contact : null), email: seen[index].email, checked: seen[index].state } }); }
   return { leads, dropped, looked: parsed.businesses.length };
 }
 async function json(context: ScoutContext, url: string, init: RequestInit, label: string): Promise<any> {

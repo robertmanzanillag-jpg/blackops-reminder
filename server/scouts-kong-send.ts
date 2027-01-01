@@ -128,7 +128,7 @@ export async function sendScoutLead(deps: Omit<ScoutSendDeps, "posts">, id: stri
     if (lead.state === "encontrado") await store.move(c, lead, "aprobado", "dueno", at); if (past?.result === "opened") await c.query("DELETE FROM scout_sends WHERE id = $1", [past.id]);
     // A minute between two on the same site, so he can tap one after another and they do not leave all together.
     const site = siteOf(lead, way), last = way === "asistido" || way === "cola" ? 0 : (traffic.last[site] ?? 0) + SCOUT_BRAKES.secondsBetween * 1000;
-    await c.query("INSERT INTO scout_sends(id, owner_user_id, lead_id, mode, site, group_key, text_sha, draft_version, idempotency_key, state, created_at, release_at, ended_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)", [randomUUID(), owner, id, way, site, groupOf(lead), scoutSha(text), version, input.idempotency_key, way === "asistido" ? "opened" : "queued", new Date(at), way === "asistido" ? null : new Date(Math.max(at + SCOUT_UNDO_MS, last)), way === "asistido" ? new Date(at) : null]);
+    await c.query("INSERT INTO scout_sends(id, owner_user_id, lead_id, mode, site, group_key, text_sha, draft_version, idempotency_key, state, created_at, release_at, ended_at, address) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)", [randomUUID(), owner, id, way, site, groupOf(lead), scoutSha(text), version, input.idempotency_key, way === "asistido" ? "opened" : "queued", new Date(at), way === "asistido" ? null : new Date(Math.max(at + SCOUT_UNDO_MS, last)), way === "asistido" ? new Date(at) : null, way === "correo" ? lead.partner!.email : null]);
     return way;
   });
   const lead = await store.lead(owner, id, at), sent = lead.last_send!; return { mode: sent.mode as ScoutSendMode, result: sent.result === "sending" ? "queued" : sent.result as ScoutSent["result"], text: lead.draft?.text ?? text, open_url: addressOf(lead), undo_until: sent.result === "queued" ? sent.release_at : null, lead, already: mode === null };
@@ -140,7 +140,7 @@ async function saidNo(c: ScoutClient, store: ScoutStore, owner: string, salt: st
   const marks = [lead.partner?.email, host(lead.partner?.website ?? null), lead.canonical_url && scoutThreadKey(lead.canonical_url)].filter((item): item is string => !!item).map(item => store.mark(salt, item));
   return (await c.query("SELECT 1 FROM scout_seen WHERE owner_user_id = $1 AND kind = 'baja' AND hash = ANY($2) LIMIT 1", [owner, marks])).rows.length > 0;
 }
-type Waiting = { id: string; lead_id: string; mode: ScoutSendMode; draft_version: number; text_sha: string; site: string; group_key: string; created_at: Date; release_at: Date; approved: string | null };
+type Waiting = { id: string; lead_id: string; mode: ScoutSendMode; draft_version: number; text_sha: string; site: string; group_key: string; created_at: Date; release_at: Date; approved: string | null; address: string | null };
 const WAITING = "SELECT s.*, d.text AS approved FROM scout_sends s LEFT JOIN scout_drafts d ON d.lead_id = s.lead_id AND d.version = s.draft_version WHERE s.owner_user_id = $1 AND s.state = 'queued'";
 /** Ends a waiting one that did not go out: the lead goes back to the top of his list, with the reason, and needs a new tap. */
 async function giveBack(c: ScoutClient, store: ScoutStore, owner: string, row: { id: string; lead_id: string }, from: "queued" | "sending" | "unconfirmed", state: "refused" | "failed" | "expired", reason: string, now: number): Promise<boolean> {
@@ -150,7 +150,8 @@ async function giveBack(c: ScoutClient, store: ScoutStore, owner: string, row: {
 }
 /** What may no longer go out although he approved it. */
 async function spoiled(c: ScoutClient, store: ScoutStore, owner: string, salt: string, row: Waiting, lead: ScoutLeadRow): Promise<string | null> {
-  const stop = obstacle({ ...lead, last_send: null }, false); if (stop) return stop.message; if (row.approved === null || scoutSha(row.approved) !== row.text_sha) return "El texto aprobado cambió."; return await saidNo(c, store, owner, salt, lead) ? GOODBYE : null;
+  const stop = obstacle({ ...lead, last_send: null }, false); if (stop) return stop.message; if (row.approved === null || scoutSha(row.approved) !== row.text_sha) return "El texto aprobado cambió.";
+  if (row.mode === "correo" && (!row.address || row.address !== lead.partner?.email)) return "La dirección de correo cambió después de tu toque, así que no salió. Míralo y vuelve a enviarlo."; return await saidNo(c, store, owner, salt, lead) ? GOODBYE : null;
 }
 /** When this one may leave: a minute after the last on its site, and never past the day's limits, whatever it waited for. Null = now. */
 async function waitFor(c: ScoutClient, owner: string, row: Waiting, now: number): Promise<Date | null> {

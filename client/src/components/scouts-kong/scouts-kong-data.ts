@@ -7,7 +7,7 @@ export type ScoutLead = {
   id: string; source: string; url: string | null; group: string; rules: ScoutRules; rulesNote: string; ask: string; language: string; trip: string; party: string;
   state: ScoutState; discardReason: string; foundAt: string | null; draft: { text: string; version: number | null } | null; draftMissing: string; joinedBy: string; undoTo: ScoutState | null;
   /** `directo` and `correo` really send; `cola` waits to be posted with him in front; `asistido`, he copies and posts it himself. */ send: { mode: "directo" | "correo" | "cola" | "asistido"; /** The server's own words for the button. */ label: string; queued: boolean; /** His last tap ended without going out: the next one is a new one. */ over: boolean; undoUntil: string | null; ready: boolean; why: string; footer: string; subject: string; max: number | null }; unconfirmed: boolean; /** It came back: why, in plain words. */ attention: string | null;
-  /** A business that brings groups, with its public data. */ partner: { name: string; website: string | null; contact: string | null; email: string; checked: string } | null;
+  /** A business that brings groups, with its public data. */ partner: { name: string; website: string | null; contact: string | null; email: string; /** Its site was already looked at for an address. */ looked: boolean; checked: string } | null;
 };
 export type ScoutSource = { source: string; state: string; reason: string; found: number | null };
 export type ScoutSummary = {
@@ -41,7 +41,7 @@ export function readLead(value: unknown): ScoutLead | null {
     draft: draftText.trim() ? { text: draftText, version: count(draft.version) } : null, draftMissing: text(row.draft_missing), joinedBy: text(row.joined_by), undoTo: stateOf(row.undo_to),
     // A label that promises to send is never believed where nothing is sent.
     send: { mode, label: mode === "asistido" ? "Copiar y abrir" : text(send.label) || (mode === "cola" ? "Enviar (sale en la próxima tanda)" : "Enviar"), queued: raw(send.last).result === "queued", over: ["cancelled", "refused", "failed", "expired"].includes(text(raw(send.last).result)), undoUntil: text(send.undo_until) || null, ready: send.can !== false, why: text(send.why), footer: text(send.footer), subject: text(send.subject), max: count(send.max_length) }, unconfirmed: raw(send.last).result === "unconfirmed", attention: row.attention ? text(row.attention) || text(raw(row.attention).why) || "No salió y no se sabe por qué." : null,
-    partner: row.kind === "aliado" ? { name: text(partner.name), website: safeLink(partner.website), contact: safeLink(partner.contact_url), email: text(partner.email), checked: text(partner.checked) } : null };
+    partner: row.kind === "aliado" ? { name: text(partner.name), website: safeLink(partner.website), contact: safeLink(partner.contact_url), email: text(partner.email), checked: text(partner.checked), looked: partner.contact_seen === true } : null };
 }
 const strange = () => new ScoutError(500, "RARO", "El servidor contestó algo que no entiendo.");
 function readPage(body: Raw): ScoutPage {

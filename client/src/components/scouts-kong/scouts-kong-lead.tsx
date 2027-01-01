@@ -25,6 +25,9 @@ function copyNow(words: string) {
   try { done = document.execCommand("copy"); } catch { /* The caller tries the other way. */ } area.remove(); back?.focus({ preventScroll: true }); return done;
 }
 
+/** An address as a person reads it. */
+const shown = (url: string) => { const { pathname } = new URL(url); return `${linkHost(url)}${pathname === "/" ? "" : pathname}`; };
+
 /** What strangers wrote is always plain text: never HTML, and never a link made from it. */
 export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, edit, posted, doubt, back, onEdit, onState, onSave, onWrite, onRules, onSend, onCopied, onPosted, onUnqueue, onAnswer }: Props) {
   const id = useId(), [asking, setAsking] = useState(false), [copied, setCopied] = useState<boolean | null>(null), [agreedTo, setAgreedTo] = useState<string | null>(null);
@@ -37,7 +40,7 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
     event.preventDefault(); const url = lead.url!; void again().then(ok => { if (ok && onCopied(words, base, slips.length > 0)) window.open(url, "_blank", "noopener,noreferrer"); });
   }}>Copiar y abrir</a> : <button type="button" onClick={() => void again()} className={style}>Copiar respuesta</button>;
   const didIt = <button type="button" disabled={off} onClick={() => onPosted(words, base, slips.length > 0)} className={`${quiet} mt-3 w-full`}>{busy ? "Guardando…" : "Ya la publiqué yo"}</button>;
-  const openLink = (style: string, label = "Abrir conversación") => lead.url ? <a href={lead.url} target="_blank" rel="noopener noreferrer nofollow" className={style}>{label}<ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="sr-only"> en {linkHost(lead.url)}, en otra ventana</span></a> : <p className="py-2 text-[15px] text-[#c4bfd2]">No hay enlace guardado para abrirla.</p>;
+  const openLink = (style: string, label = lead.partner ? lead.partner.contact ? "Abrir su contacto" : "Abrir su web" : "Abrir conversación") => lead.url ? <a href={lead.url} target="_blank" rel="noopener noreferrer nofollow" className={style}>{label}<ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="sr-only"> en {linkHost(lead.url)}, en otra ventana</span></a> : <p className="py-2 text-[15px] text-[#c4bfd2]">No hay enlace guardado para abrirla.</p>;
   const reasons = <fieldset className="mt-4" disabled={off}><legend className="mb-2 text-[15px] text-[#c4bfd2]">Descartar porque:</legend><div className="flex flex-wrap gap-2">{[...REASONS, ...(lead.state === "enviado" || lead.state === "respondio" ? [[SAID_NO, "Dijo que no"] as const] : [])].map(([reason, label]) => <button key={reason} type="button" onClick={() => onState("descartado", reason)} className={chip}>{label}</button>)}</div></fieldset>;
   const next = (to: ScoutState, label: string) => <div className="grid grid-cols-[1fr_auto] gap-2"><button type="button" disabled={off} onClick={() => onState(to)} className={main}>{busy === "state" ? "Guardando…" : label}</button><button type="button" disabled={off} aria-expanded={asking} onClick={() => setAsking(value => !value)} className={quiet}>Descartar</button></div>;
   const copiedLine = <p role="status" className={copied === null ? "sr-only" : `mt-2 text-[15px] ${copied ? "text-[#8be0b0]" : "text-[#ffcf8a]"}`}>{copied === null ? "" : copied ? "Respuesta copiada." : "No se pudo copiar. Mantén pulsado el texto de arriba y toca Copiar."}</p>;
@@ -50,10 +53,10 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
       {lead.rules === "unknown" && lead.state === "encontrado" && <div className="mt-3"><p className="mb-2 text-[15px]">Si abres el grupo y lees sus reglas, dime qué dicen:</p><div className="flex flex-wrap gap-2"><button type="button" disabled={off} onClick={() => onRules("allowed")} className={chip}>Sí deja</button><button type="button" disabled={off} onClick={() => onRules("forbidden")} className={chip}>No deja</button></div></div>}
     </div>}
     <p className="text-sm text-[#c4bfd2] [overflow-wrap:anywhere]"><bdi className="font-semibold text-white">{partner?.name || lead.group || "Grupo sin nombre"}</bdi>{partner && ", aliado"}{lead.source && <>, <bdi>{sourceName(lead.source)}</bdi></>}. <span className="text-[#c9b2ff]">{doubt ? "Sin confirmar" : pending ? "Pendiente" : STATE_WORDS[lead.state]}</span></p>
-    <h2 id={`${id}-ask`} tabIndex={-1} data-scout-title="" dir="auto" className={`mt-1.5 text-xl font-bold leading-snug outline-none ${wrap}`}>{lead.ask || "No se pudo resumir lo que pide. Abre la conversación."}</h2>
+    <h2 id={`${id}-ask`} tabIndex={-1} data-scout-title="" dir="auto" className={`mt-1.5 text-xl font-bold leading-snug outline-none ${wrap}`}>{lead.ask || (partner ? "No se pudo resumir lo que ofrece. Abre su web." : "No se pudo resumir lo que pide. Abre la conversación.")}</h2>
     {facts.length > 0 && <p className="mt-1.5 text-sm text-[#c4bfd2] [overflow-wrap:anywhere]">{facts.join(" · ")}</p>}
     {allowed && <p className={`mt-2 text-[15px] leading-snug text-[#c4bfd2] ${wrap}`}><span className="text-[#8be0b0]">Deja promocionar.</span> {lead.rulesNote}</p>}
-    {partner && <p className="mt-2 text-[15px] leading-snug text-[#c4bfd2] [overflow-wrap:anywhere]">{partner.email ? `Correo del negocio: ${partner.email}. ` : "Sin correo público. "}{partner.checked === "viva" ? "Su web abre." : partner.checked === "no_abre" ? "Su web no abre." : "Su web está sin comprobar."}</p>}
+    {partner && <p className="mt-2 text-[15px] leading-snug text-[#c4bfd2] [overflow-wrap:anywhere]">{partner.email ? `Correo del negocio: ${partner.email}. ` : partner.contact ? `${partner.looked ? "No vi un correo general en su web." : "Todavía no busqué su correo."} Su página de contacto: ${shown(partner.contact)}. ` : partner.looked ? "No vi un correo general ni página de contacto en su web. " : "Todavía no busqué su correo. "}{partner.checked === "viva" ? "Su web abre." : partner.checked === "no_abre" ? "Su web no abre." : "Su web está sin comprobar."}</p>}
     {openLink(`${textLink} mt-1`)}
 
     {allowed && pending && <form className="mt-1" onSubmit={event => { event.preventDefault(); if (edit) onSave(); }}>
@@ -88,7 +91,7 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
         : <><p className="text-[15px] leading-snug text-[#c4bfd2]">La copiaste para publicarla tú. Falta que la publiques.</p>{didIt}<div className="mt-1 flex flex-wrap justify-center gap-x-5"><button type="button" onClick={() => void again()} className={textLink}>Copiar otra vez</button>{lead.undoTo && <button type="button" disabled={off} onClick={onUnqueue} className={textLink}>Devolver a pendientes</button>}</div></>}</>}
       {doubt && <div className="space-y-3" data-testid="scout-question">
         <p className="text-lg font-semibold">Sin confirmar. ¿Salió?</p>
-        <p className="text-[15px] text-[#c4bfd2]">Se mandó y no llegó la respuesta. No se repite sola: abre la conversación y mira si está.</p>
+        <p className="text-[15px] text-[#c4bfd2]">Se mandó y no llegó la respuesta. No se repite sola: {partner ? "mira en tus correos enviados si está." : "abre la conversación y mira si está."}</p>
         <div className="grid grid-cols-2 gap-2"><button type="button" disabled={off} onClick={() => onAnswer(true)} className={main}>{busy ? "Guardando…" : "Sí"}</button><button type="button" disabled={off} onClick={() => onAnswer(false)} className={quiet}>No</button></div>
         {reasons}
       </div>}

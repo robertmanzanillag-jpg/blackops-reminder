@@ -57,9 +57,20 @@ export function scoutThreadKey(canonical: string): string {
 const PHONE = /(?:\+|00)?\(?\d[\d\s().-]{6,}\d/g, EMAIL = /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\.[\w-]+)+/gi, LINK = /(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|net|org|io|me|app|link|gg|co)\b\S*/gi, HANDLE = /(^|[\s(,;:])@[\w.]{2,}/g;
 const AGE = /\b\d{1,2}\s*(?:años?(?: de edad)?|anos?|ans|anni|years?[\s-]*olds?|y\/?o)(?![\p{L}])/giu;
 const DATE = /^\d{4}[-./]\d{1,2}[-./]\d{1,2}$|^\d{1,2}[-./]\d{1,2}[-./]\d{2,4}$/;
+const CUT = "…";
+/** Leftovers of a model's way of quoting: links in brackets, source marks, bold, headings. And what stays open at the end. */
+const plainText = (text: string) => text.replace(/【[^】]*(?:】|$)/g, " ").replace(/\b(?:cite)?turn\d+(?:search|news|view|fetch)\d+\b/gi, " ").replace(/\(\s*\[[^\]]*\]\(\s*(?:https?:|www\.)[^)]*\)?\s*\)?/gi, " ").replace(/!?\[([^\]]*)\]\(\s*(?:https?:|www\.|\/)[^)]*(?:\)|$)/gi, "$1").replace(/\(\s*(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,24}(?:[/?#][^\s)]*)?\s*\)/gi, " ").replace(/\*\*|__|~~/g, "").replace(/(^|\s)#{1,6}\s+/g, "$1");
+const ends = (text: string) => { let left = text.replace(/\(\s*[\[\](),;]*\s*\)|\[\s*\]/g, " ").replace(/\s+/g, " ").replace(/\s+([,.;:!?)](?:\s|$))/g, "$1").trim(); for (;;) { const next = left.replace(/(?:[\s([{«“,;:|/–—-]|\[)+$/u, ""); if (next === left) return left; left = next; } };
+/** Never in the middle of a word, and never with a bracket left open. */
+function short(text: string, max: number): string {
+  if (text.length <= max) return text; let left = text.slice(0, max - CUT.length); if (/[\p{L}\p{N}]$/u.test(left) && /^[\p{L}\p{N}]/u.test(text.slice(left.length))) { const space = left.search(/\s\S*$/); if (space > 0) left = left.slice(0, space); }
+  for (const [open, shut] of ["()", "[]", "«»", "“”"]) { const at = left.lastIndexOf(open); if (at > 0 && left.indexOf(shut, at) < 0) left = left.slice(0, at); } left = ends(left).replace(/[.]+$/, ""); return left ? `${left}${CUT}` : ends(text.slice(0, max));
+}
+/** A summary that was kept before this cleaning existed. */
+export const tidyScoutText = (text: string) => { const left = ends(plainText(text)); return left.length >= 190 && !/[.!?…)»”]$/.test(left) ? short(`${left}x`, left.length) : left; };
 /** What may be kept of a text written by a person: no phone, mail, link, user name or age. Dates and sizes stay. */
-export const redactScoutText = (text: string, max = 400) => text.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>`]/g, " ").replace(EMAIL, " ").replace(LINK, " ").replace(HANDLE, "$1").replace(AGE, " ")
-  .replace(PHONE, found => found.replace(/\D/g, "").length >= 7 && !DATE.test(found.trim()) ? " " : found).replace(/\s+/g, " ").trim().slice(0, max).trim();
+export const redactScoutText = (text: string, max = 400) => short(ends(plainText(text).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>`]/g, " ").replace(EMAIL, " ").replace(LINK, " ").replace(HANDLE, "$1").replace(AGE, " ")
+  .replace(PHONE, found => found.replace(/\D/g, "").length >= 7 && !DATE.test(found.trim()) ? " " : found)), max);
 /** Anything that points to minors is left out whole, before it is stored. */
 export function mentionsMinors(text: string): boolean {
   const ages = [...text.matchAll(/\b(\d{1,2})[\s-]*(?:años|anos|ans|anni|years?[\s-]*olds?|y\/?o)(?![\p{L}])/giu)].map(match => Number(match[1]));
@@ -80,8 +91,35 @@ export const sameScoutAsk = (a: string, b: string) => words(a).length >= 5 && sh
 export const SCOUT_LANGUAGES = ["es", "en", "pt", "fr", "it"] as const;
 export type ScoutLanguage = (typeof SCOUT_LANGUAGES)[number];
 export const isScoutLanguage = (value: unknown): value is ScoutLanguage => (SCOUT_LANGUAGES as readonly unknown[]).includes(value);
+/** His rule: KONG is «the all-in-one app», and with context «the all-in-one nightlife app». Never one more nightlife app, and never of Miami alone. */
+const PLAIN_APP = [/(?<!\ball[- ]in[- ]one )\bnightlife (?:app|application|platform)\b/i, /\bmiami(?:['’]s)? (?:all[- ]in[- ]one )?(?:nightlife |party |events? )?app\b/i, /\bapp (?:for|about) (?:the )?(?:miami )?(?:nightlife|parties|clubs)\b/i, /\b(?:an?|one) all[- ]in[- ]one (?:nightlife )?app\b/i, /\b(?:app|aplicación|aplicativo|plataforma) (?:de|da|para|di|per) (?:la |a )?(?:vida nocturna|vida noturna|vita notturna|noche|fiestas?|festas?|sorties|vie nocturne|uscire)/iu, /\bapp de sorties\b/i, /\bapp de miami\b/i, /\buna? app todo en uno\b/i];
+export const scoutNamesKongWrong = (text: string) => PLAIN_APP.some(rule => rule.test(text));
 /** Goes first, in normal words: a reader must not miss who is talking (FUENTES.md). */
-export const SCOUT_OWNERSHIP: Record<ScoutLanguage, string> = { es: "Aviso: KONG es mía, es mi app de vida nocturna.", en: "Full disclosure: I own KONG, a nightlife app.", pt: "Aviso: sou o dono do KONG, um app de vida noturna.", fr: "Je précise : KONG est à moi, c'est mon app de sorties.", it: "Premetto: KONG è mia, è la mia app per uscire la sera." };
+export const SCOUT_OWNERSHIP: Record<ScoutLanguage, string> = { es: "Aviso: KONG es mía, la app todo en uno de vida nocturna.", en: "Full disclosure: I own KONG, the all-in-one nightlife app.", pt: "Aviso: sou o dono do KONG, o app tudo em um de vida noturna.", fr: "Je précise : KONG est à moi, l'app tout-en-un pour sortir.", it: "Premetto: KONG è mia, l'app tutto in uno per la sera." };
+/** The same to a business that does not know him: who writes, before anything else. */
+export const SCOUT_HELLO: Record<ScoutLanguage, string> = { es: "Hola, soy el dueño de KONG, la app todo en uno de vida nocturna.", en: "Hi, I own KONG, the all-in-one nightlife app.", pt: "Olá, sou o dono do KONG, o app tudo em um de vida noturna.", fr: "Bonjour, KONG est mon app, l'app tout-en-un pour sortir.", it: "Ciao, KONG è la mia app, l'app tutto in uno per la sera." };
+/** In all, with the greeting. */
+export const SCOUT_HELLO_WORDS = 70;
+const countWords = (text: string) => text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
+const ANSWERS = /^[¡¿\s]*(?:yes|yeah|sure|absolutely|of course|certainly|great question|thanks? (?:you )?(?:for|so)|(?:we|i)(?:['’]d| would) (?:be (?:glad|happy|delighted)|love) to|(?:we|i)(?:['’]re| are|['’]m| am) (?:glad|happy) to|happy to|glad to|start (?:by|with)|begin (?:by|with)|first,? (?:confirm|decide|check)|sí|claro|por supuesto|gracias por|con gusto|encantad[oa]s?|empie(?:za|cen|ce)|lo primero|sim|obrigad[oa] (?:por|pel[oa])|com prazer|comece|oui|bien sûr|merci (?:de|pour)|commencez|certo|grazie per|volentieri|inizi)(?![\p{L}])/iu;
+/** What nobody told the machine: that he saw, followed or tried them, that somebody spoke of them, that there are shared clients, or that others like them are already in KONG. */
+const word = (list: string) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu"), CLAIMS: readonly RegExp[] = [
+  word("(?:i|we)(?:['’]ve| have|['’]m| am|['’]re| are|['’]d| had)?(?: (?:just|recently|really|always|often|been|also|personally|both|all|once))* (?:saw|seen|see that|notice[d]?|came across|come across|stumbled|found|read|heard|hear|love[d]?|loving|like[d]? (?:your|what)|enjoy(?:ed)?|follow(?:ed|ing)?|used|using|booked|tried|visited|met|spoke|talked|went|been on|admired?|watched|watching|discovered|checked|looked|looking at|browsed|know you|know your|impressed|(?:a )?(?:big |huge )?(?:fans?|followers?)|customers?|clients?)"),
+  word("(?:my|our) (?:\\p{L}+ )?(?:friends?|users?|clients?|customers?|guests?|members?|community|partners?|followers?|groups?|people|family|colleagues?|audience)"), word("friends? of (?:mine|ours)|already|(?:companies|businesses|operators|brands|teams|others|places|people|agencies|planners|hosts) (?:like|similar to) (?:yours?|you)|partner(?:ed|ing|s)? with|work(?:ed|ing)? with (?:other|several|many|some|companies|businesses|local)"),
+  word("(?:told|telling|recommended|mentioned|suggested)|word of mouth|as (?:we|you) (?:discussed|know|mentioned)|following up|last (?:week|month|year|time|summer|night)|thousands|hundreds|millions|dozens|(?:many|most|lots|plenty) of (?:our|your|the|them|people)|trusted by|most popular|leading|award"), word("your (?:\\p{L}+ )?(?:clients|guests|customers|groups|people) (?:keep|have|always|love|ask|asked|told|tell|use|book)"),
+  word("(?:he|hemos|había|habíamos) (?:visto|leído|oído|seguido|probado|usado|encontrado|conocido|escuchado|notado)|vi|vimos|noté|leí|leímos|probé|probamos|usé|usamos|fui|fuimos|estuve|estuvimos|reservé|reservamos|encontré|encontramos|descubrí|descubrimos|sigo|seguimos|siguiendo|conozco|conocemos|admiro|admiramos|me (?:encant|gust|impresion|hablaron|recomend|cont)\\p{L}*|nos (?:encant|gust|impresion|hablaron|recomend|cont|pregunt|piden)\\p{L}*"),
+  word("(?:mis?|nuestr[oa]s?) (?:\\p{L}+ )?(?:amig|usuari|client|grup|soci|aliad|miembr|hu[eé]sped|seguidor|comunidad|gente|famili)\\p{L}*|ya (?:trabaj|colabor|tenemos|us[ao]|reserv|est[aá]n|hay|son|conoc)\\p{L}*|trabajamos con|colaboramos con|(?:empresas|negocios|compañías|agencias|otros|otras) como (?:la |el |los |las )?(?:suy|tuy|vuestr|ustedes|vosotr|tú)\\p{L}*|(?:miles|cientos|decenas|muchos|muchas) de|sus (?:clientes|grupos|huéspedes) (?:ya|nos|siempre|usan|piden)"),
+  word("(?:tenho|temos) (?:visto|acompanhado|usado)|acompanho|acompanhamos|conheço|conhecemos|adorei|adoramos|amei|encontrei|descobri|usei|li|(?:me|nos) (?:falaram|recomendaram|contaram|indicaram)|(?:meus?|minhas?|noss[oa]s?) (?:\\p{L}+ )?(?:amig|usuári|client|grup|parceir|membr|hóspede|seguidor|comunidade|gente)\\p{L}*|já (?:trabalh|colabor|temos|us[ao]|reserv|est[aã]o|são)\\p{L}*|trabalhamos com|empresas como (?:a )?(?:sua|vocês)|(?:milhares|centenas|muitos|muitas) de"),
+  word("(?:j['’]ai|nous avons|on a)(?: \\p{L}+)? (?:vu|lu|découvert|adoré|aimé|trouvé|suivi|utilisé|essayé|remarqué|entendu)|je (?:vous suis|suis votre|suis vos|connais|vous connais)|nous (?:vous suivons|connaissons)|(?:mes|nos|notre) (?:\\p{L}+ )?(?:utilisat|client|ami|group|partenair|membr|abonné|communauté)\\p{L}*|déjà|(?:travaillons|collaborons) avec|(?:entreprises|sociétés) comme (?:la )?(?:vôtre|vous)|(?:m['’]a|m['’]ont|nous a|nous ont) (?:parlé|recommandé)|(?:milliers|centaines|beaucoup) de"),
+  word("(?:ho|abbiamo)(?: \\p{L}+)? (?:visto|letto|scoperto|trovato|usato|provato|seguito|notato|sentito)|(?:vi|ti) (?:seguo|seguiamo|conosco)|seguo|conosco|conosciamo|adoro|(?:miei|mie|nostri|nostre|nostra) (?:\\p{L}+ )?(?:amic|utent|client|grupp|partner|membr|ospit|community)\\p{L}*|già|(?:lavoriamo|collaboriamo) con|(?:aziende|imprese) come (?:la )?(?:vostra|voi)|(?:mi|ci) hanno (?:parlato|consigliato)|(?:migliaia|centinaia|molti|molte) di"),
+];
+/** «Vi» and «li» are ordinary words in Italian. */
+export const scoutInventsTies = (text: string, language?: ScoutLanguage) => { const plain = (language === "it" ? text.replace(/(?<![\p{L}])(?:vi(?! (?:seguo|seguiamo|conosco))|li)(?![\p{L}])/giu, " ") : text).replace(/\s+/g, " "); return CLAIMS.some(rule => rule.test(plain)); };
+/** Why a first message to a business may not be proposed, for whoever writes it again; null = it may. `text` is without the greeting. */
+export function scoutHelloProblem(text: string, language: ScoutLanguage): string | null {
+  const asks = text.match(/\?/g)?.length ?? 0; if (ANSWERS.test(text)) return "suena a respuesta, y ellos no te han escrito: es el primer contacto"; if (scoutInventsTies(text, language)) return "decía algo que nadie te contó (que los viste, los sigues o los conoces, clientes en común o socios que ya hay)"; if (countWords(`${SCOUT_HELLO[language]} ${text}`) > SCOUT_HELLO_WORDS) return `pasa de ${SCOUT_HELLO_WORDS} palabras en total`; return asks !== 1 || !/\?\s*$/.test(text) ? "tiene que acabar en una sola pregunta" : null;
+}
+
 export const scoutLink = (code: string) => `https://kongnightlife.com/?s=${code}`;
 
 const PROMISE = /(?<![\p{L}])(?:gratis|gratuit[oa]?s?|free|descuentos?|desconto|discounts?|réduction|sconto|garantiz\p{L}*|guarante\p{L}*|garant\p{L}*|promo\p{L}*|vip|open bar|barra libre|reembols\p{L}*|refunds?|mejor precio|best price|sin fila|skip the line)(?![\p{L}])/giu;
@@ -91,6 +129,7 @@ const PROPER_OK = new Set("kong miami florida fort lauderdale i i'm i'd i'll i'v
 export function scoutDraftProblem(text: string, input: { facts: readonly string[]; ask: string; max?: number }): string | null {
   if (text.length < 60 || text.length > (input.max ?? 900)) return "LARGO";
   if (/https?:|www\.|[\w-]+\.(?:com|net|org|app|io)\b|@\w/i.test(text)) return "ENLACE_AJENO";
+  if (scoutNamesKongWrong(text)) return "NOMBRE_DE_KONG";
   const facts = input.facts.join(" \n ").toLowerCase(), known = `${facts} ${input.ask.toLowerCase()}`;
   // A price is only ever a price of the sheet, never one that came with the question.
   for (const sentence of text.split(/[.!?\n]+/)) if (MONEY.test(sentence)) for (const match of sentence.matchAll(/\d+(?:[.,]\d+)*/g)) if (!new RegExp(`(?<!\\d)${match[0].replace(/[.,]/g, "\\$&")}(?!\\d)`).test(facts)) return "PRECIO_INVENTADO";
