@@ -10,7 +10,7 @@ import { KONG_CREW_DOT } from "@/components/kong-crew/kong-crew-text";
 const Stage = lazy(() => import("@/components/kong-crew/kong-crew-stage"));
 const Detail = lazy(() => import("@/components/kong-tech-team-section").then(module => ({ default: module.KongTechTeamSection })));
 const endpoint = "/api/kong-tech-team";
-type Answer = { enabled: boolean; view: KongCrewInput["view"] | null; watch?: KongCrewInput["watch"]; signals?: unknown; areas?: KongCrewInput["areas"]; differs?: string[] };
+type Answer = { enabled: boolean; view: KongCrewInput["view"] | null; watch?: KongCrewInput["watch"]; signals?: unknown; areas?: KongCrewInput["areas"]; differs?: string[]; /** Why this app is not doing its part, in plain words. */ stopped?: string[] };
 const focus = "outline-none focus-visible:ring-2 focus-visible:ring-white";
 const quiet = `min-h-11 rounded-full px-3 text-sm text-[#c4bfd2] underline decoration-[#5d5870] underline-offset-4 ${focus}`;
 const SEVERITY = { critica: "Crítico", alta: "Alto", media: "Menor" } as const;
@@ -115,6 +115,7 @@ export default function KongCrewPage() {
       </header>
       {query.isPending && <p role="status" className="px-4 py-10">Buscando al equipo…</p>}
       {query.isError && <div role="alert" className="space-y-3 px-4 py-10"><p>No se pudo leer el equipo. No sé cómo está KONG ahora.</p><button type="button" onClick={() => void query.refetch()} className={`min-h-11 rounded-full bg-white px-5 font-semibold text-black ${focus}`}>Volver a leer</button></div>}
+      {!!data?.stopped?.length && <div role="alert" className="mx-4 mt-3 rounded-2xl border border-[#ff6b6b] px-4 py-3 text-[15px] leading-snug" data-testid="kong-crew-stopped"><p className="font-semibold">Hay que arreglar esto en los ajustes</p>{data.stopped.map(text => <p key={text} className="mt-1">{text}</p>)}</div>}
       {data && !view && <p className="px-4 py-10">{data.enabled ? "El equipo está encendido y todavía no ha hecho su primera revisión." : "El equipo está apagado en este servidor."}</p>}
       {crew && <>
         {no3d || asList ? <div className="py-3">{list}</div> : <Guard fallback={<div className="py-3">{list}</div>}><Suspense fallback={<div role="status" className="grid h-[min(31rem,64svh)] min-h-[25rem] place-items-center text-[#a9a4b8]">Preparando el escenario…</div>}>

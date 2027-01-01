@@ -86,7 +86,9 @@ async function readSources(options: PullOptions) {
         taskId: request.payload.sourceTaskId, issuedAt: at, expiresAt: new Date(options.now() + 300000).toISOString(), nonce: randomUUID(), idempotencyKey: request.key, payload: request.payload });
       state.newlyQueued++;
     }
-    if (options.handoffEnabled) for (const entry of (await options.bridge.view()).entries.filter(entry => ["queued", "blocked_handoff_capacity", "blocked_no_github"].includes(entry.status)).slice(0, 10)) await options.bridge.dispatch(entry.key).catch(() => undefined);
+    const waiting = options.handoffEnabled ? await options.bridge.view() : null, mine = new Set(waiting && "personOnly" in waiting ? waiting.personOnly : []);
+    // What only a person may repair does not take the place of the rest.
+    if (waiting) for (const entry of waiting.entries.filter(entry => !mine.has(entry.key) && ["queued", "blocked_handoff_capacity", "blocked_no_github"].includes(entry.status)).slice(0, 10)) await options.bridge.dispatch(entry.key).catch(() => undefined);
     // GET-only mode must still observe the real maker and verification chain.
     // Refresh is limited to an exact, currently reported source and only after
     // the GitHub exclusion fence proves the old attempt was never claimed.

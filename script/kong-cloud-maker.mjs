@@ -1,16 +1,15 @@
 import { createHash } from 'node:crypto';
 import { REPOSITORY, repairBaseBranch, allowedChange, sourceFromIssue } from './kong-repair-subscription-worker.mjs';
 import { readReviewRules, REVIEW_RULES_FILE } from './kong-repair-rules.mjs';
-import { touchesProtectedArea } from './kong-repair-areas.mjs';
+import { makerMayTouch } from './kong-repair-areas.mjs';
 
 const [owner,repo] = REPOSITORY.split('/');
 const scope = {owner,repo};
 const sha = /^[a-f0-9]{40}$/;
 const fail = reason => { throw Object.assign(Error(reason),{reason}); };
 const secret = /-----BEGIN |(?:sk-|ghp_|github_pat_|AKIA|xoxb-)[A-Za-z0-9_-]{14,}|(?:password|secret|api[_-]?key|authorization|token)\s*[:=]\s*["'][^"']{6}|:\/\/[^/\s]+:[^/\s]+@|\x00/i;
-const sensitive = /auth|session|billing|payout|checkout|payment|cashback|stripe|secret|token|private|crypto|security|permission|migration|admin|database|schema|config|password|credential|webhook|deployment|kong-ceo|(?:^|\/)(?:db|index|routes|storage|env|app)\.[^.]+$/i;
 const unsafe = /(?:https?:\/\/|node:(?!assert|test)|child_process|process\.|globalThis|XMLHttpRequest|WebSocket|fetch\s*\(|exec\s*\(|\beval\b|\bFunction\s*\(|\bimport\s*\(|\brequire\s*\(|@ts-ignore|@ts-nocheck|eslint-disable|\.skip\s*\(|\.todo\s*\(|\bBuffer\.|[\x00-\x08\u202a-\u202e\u2066-\u2069])/i;
-const sourcePath = path => allowedChange(path) && /^(?:client|server|shared)\/[a-zA-Z0-9_./-]+\.(?:tsx?|jsx?|mjs|cjs)$/.test(path) && !sensitive.test(path) && !touchesProtectedArea(path) && !path.includes('..');
+const sourcePath = path => allowedChange(path) && makerMayTouch(path);
 const marker = 'KONG cloud maker: allowed';
 // Read only the fixed producer footer. The summary is untrusted and may contain newlines.
 const fields = 'number url body state lastEditedAt author { login }';

@@ -37,11 +37,10 @@ interface TelegramUpdate {
   };
 }
 
-export async function sendTelegramMessage(
-  botToken: string,
-  chatId: string,
-  text: string
-): Promise<boolean> {
+/** `refused`: Telegram itself answered that it did not take it (wrong token or chat, too many messages), so it certainly did not
+ * leave. `unknown`: nobody can say, for example when the answer was lost. */
+export type TelegramOutcome = "sent" | "refused" | "unknown";
+export async function sendTelegramMessageOutcome(botToken: string, chatId: string, text: string): Promise<TelegramOutcome> {
   try {
     const response = await fetch(`${TELEGRAM_API}${botToken}/sendMessage`, {
       method: "POST",
@@ -54,15 +53,21 @@ export async function sendTelegramMessage(
     });
 
     const result = await response.json();
-    if (!result.ok) {
-      console.error("Telegram error:", result.description);
-      return false;
-    }
-    return true;
+    if (result.ok) return "sent";
+    console.error("Telegram error:", result.description);
+    return result.ok === false && response.status >= 400 && response.status < 500 && response.status !== 408 ? "refused" : "unknown";
   } catch (error) {
     console.error("Error sending Telegram message:", error);
-    return false;
+    return "unknown";
   }
+}
+
+export async function sendTelegramMessage(
+  botToken: string,
+  chatId: string,
+  text: string
+): Promise<boolean> {
+  return await sendTelegramMessageOutcome(botToken, chatId, text) === "sent";
 }
 
 export async function sendTelegramPhoto(

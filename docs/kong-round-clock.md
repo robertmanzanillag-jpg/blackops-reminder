@@ -15,7 +15,7 @@ app is awake its own timer helps too (from pull request 678). All of them run th
 
 | | Asks of Robert | Cost a month | If that clock fails |
 | --- | --- | --- | --- |
-| **KONG's server calls every 15 minutes** (chosen) | Publish KONG once, with one switch | 0 in KONG, about 1 to 3 USD of Replit units here | KONG down = no wake. Until it leaves, GitHub's job is the spare and sees that KONG is down |
+| **KONG's server calls every 15 minutes** (chosen) | Publish KONG once, with one switch | 0 in KONG, about 1 to 3 USD of Replit units here | KONG down = no wake. GitHub's job sees it, and wakes this app only where its workflow sets `KONG_ROUND_OFFICE_URL` (not set = off) |
 | A Replit scheduled job | A second project, with its secrets | 2 USD and its units | Nobody notices by itself |
 | An outside clock | An account and a token in it | 0 | It is one more company; some switch a call off after failures |
 
@@ -25,10 +25,13 @@ las 10". With `KONG_TECH_WATCH_V2` off a night without news has no report on pur
 ## Guarantees
 
 - **One round, two clocks.** The GitHub job and this door call the same function (`server/kong-round.ts`). One turn in the
-  database, seven minutes at most, plus the round's own half hour. Whoever comes second gets `busy` or `not_due`.
+  database, seven minutes at most, plus the round's own half hour. Whoever comes second gets `busy` or `not_due`. After `busy` this
+  app, while it is awake, looks again every two minutes, four times at most, so that the report goes out as soon as GitHub ends.
 - **Five minutes at most**, counted from the first question to the database. After that the round cannot write any more, also
   when the machine was paused and wakes up later. Repairs and tests are waited for 12 minutes; one that hangs is not started twice.
 - **A dead machine loses nothing.** Its turn ends by itself and the next call does the lost round at once.
+- **Stopped is said.** A missing setting or a reason to refuse that lasts ten minutes is told on the phone once (the same cause never twice in a day), and shown in the panel
+  with a message that could not leave. A message that Telegram itself refused is tried again every hour.
 - **A message is never repeated.** One that was claimed and certainly never began to be sent is claimed again, once.
 - **The same watching on both sides.** What decides which alerts exist (`KONG_TECH_WATCH_V2`, `KONG_WATCH_SIGNALS`,
   `KONG_WATCH_AREAS`, the private doors, the tests, the branch) is compared with what GitHub's job had in the last two hours. If it differs, this
@@ -116,7 +119,8 @@ Scheduled project), for two reasons that are not solved by code:
 | KONG's tests (Claude), 1 or 2 runs | up to 0.40 USD | about 0.20 USD a run, 0.30 set aside, 10 a day | about 60 |
 | **Together** | about 0.10 to 0.60 USD | | OpenAI 22.50 of 150, Claude 82.50 of 100 |
 
-Expected figures are calculated from sizes and prices, not measured. The office and the factory spend from the same two caps, and
+Expected figures are calculated from sizes and prices, not measured. Files of sign-in, money, prizes or start-up are never handed
+over: a person repairs them. The office and the factory spend from the same two caps, each UTC month has to be opened by hand, and
 the tests also from `OFFICE_ANTHROPIC_MONTHLY_BUDGET_USD`, which may be lower. What stops, in order: the tests, when less than 10 USD
 of Claude's month would be left; then the reviewer (without it a person reviews) and the maker, each at its own provider's cap;
 the watching, never.

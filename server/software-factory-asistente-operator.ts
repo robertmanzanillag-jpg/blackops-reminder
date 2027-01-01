@@ -1,4 +1,5 @@
 import {observePostgresPool} from "./postgres-pool-safety";
+import { FACTORY_MONTH_CLOSED, factoryMonthClosed } from "./software-factory-month";
 import type {FactoryApiPrice} from './factory-api-invocation';
 import {ROLE_WORK_DEADLINE_ID} from "./software-factory-role-deadline";
 import { assertFactoryCreditReady } from "./software-factory-diagnostics";
@@ -298,7 +299,9 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
         if (hash(input) !== hash(expected))
             throw Error("FACTORY_OPERATOR_ADMISSION_MISMATCH");
         const state = await store.status(owner);
-        if (!state.configured || state.paused)
+        if (!state.configured)
+            throw Error(FACTORY_MONTH_CLOSED);
+        if (state.paused)
             throw Error("FACTORY_OPERATOR_PAUSED");
         // New admissions wait for the daily credit pace before any credit hold.
         if (deps.pacer && !(await settledAdmission(expected.key)) && !(await paceAdmits()))
@@ -341,6 +344,11 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
                 await credits.ledger.releaseUndispatched(key, (prior as { createdAt: string }).createdAt);
             }
         }
+        // A month that is only half open refuses at the queue, after the hold was made. Asked first, no hold is ever made.
+        if (!elsewhere) {
+            const month = await (store as { apiBudgetStatus?: (o: string) => Promise<{ reason?: string }> }).apiBudgetStatus?.(owner);
+            if (factoryMonthClosed(month?.reason)) throw Error(FACTORY_MONTH_CLOSED);
+        }
         let reservation = elsewhere ? { admitted: false as const, reservation: elsewhere } : await credits.ledger.reserve({ key, consumer: "factory", requestSha256, maximumMicroUsd });
         if (!elsewhere && !reservation.admitted && reservation.reservation.status === "reserved"
             && now().getTime() - Date.parse((reservation.reservation as { createdAt?: string }).createdAt ?? "") >= STALE_ADMISSION_HOLD_MS) {
@@ -368,7 +376,8 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
                 throw Error("FACTORY_OPERATOR_ADMISSION_UNVERIFIED");
             await credits.ledger.settle({ key, actualMicroUsd: 0, evidenceId: noProviderEvidence });
             return job;
-        } catch {
+        } catch (error) {
+            let released = false;
             // No provider call is ever made here, so this hold must NOT become
             // `unknown` (that blocks every Office and factory admission). Decide it
             // from the queue: present -> settle at 0; absent -> release. If the queue
@@ -377,8 +386,11 @@ export function createAsistenteOperatorComposition(raw: AsistenteOperatorConfig,
             try {
                 const found = await queued();
                 if (found.length === 1) await credits.ledger.settle({ key, actualMicroUsd: 0, evidenceId: noProviderEvidence });
-                else if (found.length === 0) await credits.ledger.releaseUndispatched(key, (reservation.reservation as { createdAt: string }).createdAt);
+                else if (found.length === 0) released = (await credits.ledger.releaseUndispatched(key, (reservation.reservation as { createdAt: string }).createdAt)).released;
             } catch { /* leave the exact hold `reserved`; never fabricate a receipt */ }
+            // Certainly not admitted and nothing left behind: the real reason is said, when it is one of our own codes.
+            const code = errorCode(error);
+            if (released && code?.startsWith("FACTORY_")) throw Error(code);
             throw Error("FACTORY_OPERATOR_ADMISSION_UNCONFIRMED");
         }
     };

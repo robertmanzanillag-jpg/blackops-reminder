@@ -169,8 +169,11 @@ export async function runConfiguredKongRound(env: NodeJS.ProcessEnv = process.en
   const [{ pullRepairSourcesInCloud }, { getKongRepairBridge }, { getCouncilStore }, { getSystemUserId }, { configuredKongTechTeam }] = await Promise.all([import("./kong-repair-pull"), import("./kong-repair-runtime"), import("./agent-council-store"), import("./user-context"), import("./kong-tech-team")]);
   const owner = getSystemUserId(), github = await kongGithubToken(env);
   // Half a round must not take the turn from the clock that can do it whole.
-  if (!github && kongRoundBy(env) === "web") return { kongTech: "github_not_connected" };
-  const store = await getCouncilStore(), by = kongRoundBy(env);
-  return runKongRound({ owner, store, env, gate: async () => { await signKongRunner(store, { by, owner, env, now: Date.now() }); return by === "web" ? (await kongProblems(env)).map(item => item.code) : []; }, now: Date.now, log, team: store => configuredKongTechTeam({ ...env, ...(github ? { KONG_FACTORY_GITHUB_TOKEN: github } : {}) }, store),
+  const { kongStopResult, tellConfiguredKongStopped } = await import("./kong-round-stopped");
+  if (!github && kongRoundBy(env) === "web") { await tellConfiguredKongStopped(env, kongStopResult("github_not_connected")); return { kongTech: "github_not_connected" }; }
+  const store = await getCouncilStore(), by = kongRoundBy(env); let refused: KongRefusal[] = [];
+  const result = await runKongRound({ owner, store, env, gate: async () => { await signKongRunner(store, { by, owner, env, now: Date.now() }); if (by === "web") refused = await kongProblems(env); return refused.map(item => item.code); }, now: Date.now, log, team: store => configuredKongTechTeam({ ...env, ...(github ? { KONG_FACTORY_GITHUB_TOKEN: github } : {}) }, store),
     pull: () => pullRepairSourcesInCloud(env, { bridge: getKongRepairBridge, store: getCouncilStore, owner }) });
+  if (by === "web") await tellConfiguredKongStopped(env, refused);
+  return result;
 }

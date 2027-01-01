@@ -144,10 +144,12 @@ export async function ownerDelivery(owner:string,message:string,tag:string,title
   const config=await storage.getTelegramConfig(owner);
   const token=process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (config?.enabled && config.chatId && token) {
-    const {sendTelegramPlainMessage}=await import("./telegram");
-    // A negative response might represent a lost acknowledgement.
-    if (!await sendTelegramPlainMessage(token,config.chatId,message)) throw Error("OWNER_DELIVERY_UNKNOWN");
-    return true;
+    const {escapeTelegramHtml,sendTelegramMessageOutcome}=await import("./telegram");
+    const outcome=await sendTelegramMessageOutcome(token,config.chatId,escapeTelegramHtml(message));
+    if (outcome==="sent") return true;
+    // Without a clear answer it might have arrived, so it is never repeated. Refused by Telegram = it certainly did not: the
+    // phone notification is tried, and whoever asked may try again later.
+    if (outcome==="unknown") throw Error("OWNER_DELIVERY_UNKNOWN");
   }
   const {sendPushNotification}=await import("./push-notifications");
   const push=await sendPushNotification(owner,{title,body:pushText(message),url:"/office",tag});
