@@ -236,6 +236,7 @@ const LOCAL_ROUTE_MAP: AppQaRouteProbe[] = [
   { path: "/tools", label: "Tools", expectedClicks: ["Abrir herramienta", "Ajustes"], status: "pass", notes: [] },
   { path: "/agents-office", label: "Agents Office", expectedClicks: ["Dirección", "Ingeniería", "Contratar scout simulado", "Guardar", "Avanzar un día"], visualDisclosure: { buttonName: "Abrir Company World · simulación de departamentos (sin gasto real)", panelSelector: "#company-world .company-office" }, status: "pass", notes: [] },
   { path: "/agents-office/kong", label: "Equipo técnico de KONG", expectedClicks: ["Oficina"], status: "pass", notes: [] },
+  { path: "/agents-office/scouts", label: "Scouts KONG", expectedClicks: ["Oficina"], status: "pass", notes: [] },
   { path: "/agents-office/panel", label: "Panel de la oficina", expectedClicks: ["Oficina 3D"], status: "pass", notes: [] },
   { path: "/agent-chat", label: "Chat de agentes", expectedClicks: ["Volver a la oficina", "Derivaciones entre agentes"], status: "pass", notes: [] },
   { path: "/social-hub", label: "Social Hub", expectedClicks: ["Mejor hora"], status: "pass", notes: [] },
