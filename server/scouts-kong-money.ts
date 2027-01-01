@@ -7,6 +7,7 @@
 // What it really cost is kept in this team's own account. If that is more than what was set aside, the bound was wrong: the scouts,
 // and only they, spend nothing else that day, and the report says why.
 import type { CreditPacerLedgerState, PacerSnapshot } from "./credit-pacer";
+import { safeFailureCode } from "./office-worker-once";
 import type { createSharedOpenAiCreditLedger } from "./shared-openai-credit-ledger";
 import { factoryTextActualMicroUsd, factoryTextMaximumMicroUsd } from "./factory-api-token-cost";
 import { factoryResponseModelMatches, readOpenAiCacheUsage } from "./factory-api-cache-usage";
@@ -51,23 +52,27 @@ export function scoutBudget(input: { now: number; ownTodayMicroUsd: number; snap
 
 type Ledger = Pick<ReturnType<typeof createSharedOpenAiCreditLedger>, "reserve" | "settle" | "reservation" | "executionWindow" | "paceSnapshot">;
 export type ScoutAuthority = { reserve(key: string, sha256: string, microUsd: number): Promise<boolean>; settle(key: string, microUsd: number, evidenceSha256: string): Promise<boolean>; /** What is left of OpenAI's month, and of the whole. Null = not open. */ left(): Promise<number | null> };
-export type ScoutAccounts = { ledger: Ledger; authority: ScoutAuthority; price: FactoryApiPrice; apiKey: string; history?: () => Promise<Pick<CreditPacerLedgerState, "days">[]> };
+export type ScoutAccounts = { ledger: Ledger; authority: ScoutAuthority; price: FactoryApiPrice; /** Null = this machine has no key of the model: it reads and closes accounts, and cannot ask anything. */ apiKey: string | null; history?: () => Promise<Pick<CreditPacerLedgerState, "days">[]> };
 export type ScoutCall = { purpose: string; key: string; system: string; input: string; maxOutputTokens: number; /** One web search, without these sites. */ search?: { blocked: string[] } };
 export type ScoutAnswer = { text: string; sources: string[]; microUsd: number };
-/** NO_MONEY = refused before anything left; LOST = charged whole, without a usable answer. */
-export class ScoutMoneyError extends Error { constructor(readonly code: "NO_MONEY" | "LOST" | "REJECTED" | "REPEATED", message: string) { super(message); } }
+/** NO_MONEY = refused before anything left; NO_KEY = this machine cannot ask, and nothing was set aside; LOST = charged whole, without a usable answer. */
+export class ScoutMoneyError extends Error { constructor(readonly code: "NO_MONEY" | "NO_KEY" | "LOST" | "REJECTED" | "REPEATED", message: string) { super(message); } }
 const HELD_MS = 4 * 60_000;
+/** The key of the model, if this machine has one. The website has none: the paid work is done by the office's own machine (server/scouts-kong-office.ts). */
+export const scoutModelKey = (env: Readonly<Record<string, string | undefined>>): string | null => { const key = env.OPENAI_API_KEY?.trim() ?? ""; return /^sk-[A-Za-z0-9_-]{20,300}$/.test(key) ? key : null; };
+/** Why something could not be read, as a fixed code: never a message, which could name a server or a person. */
+export const scoutCode = (error: unknown): string => error instanceof Error ? /^([A-Z][A-Z0-9_]{2,80}):/.exec(error.message)?.[1] ?? safeFailureCode(error) : "UNKNOWN";
 
 export function createScoutMoney(deps: { owner: string; store: Pick<ScoutStore, "run" | "settings">; accounts: () => Promise<ScoutAccounts>; now: () => number; fetch?: typeof fetch }) {
   const { owner, store, now } = deps; let opened: Promise<ScoutAccounts> | null = null;
   const accounts = () => opened ??= deps.accounts().catch(error => { opened = null; throw error; });
-  const budget = async (): Promise<ScoutBudget & { spentMicroUsd: number }> => {
+  const budget = async (): Promise<ScoutBudget & { spentMicroUsd: number; /** Why it could not be read; null = it was. */ code: string | null }> => {
     const at = now(), own = await store.run(async c => (await c.query("SELECT COALESCE(SUM(COALESCE(actual_micro_usd, maximum_micro_usd)) FILTER (WHERE day_miami = $2), 0)::bigint AS today, COALESCE(bool_or(actual_micro_usd > maximum_micro_usd) FILTER (WHERE day_miami = $2), false) AS over FROM scout_spend WHERE owner_user_id = $1", [owner, scoutDay(at)])).rows[0]), spent = Number(own.today);
-    if (own.over) return { allowedMicroUsd: 0, spentMicroUsd: spent, why: "una consulta costó más de lo que aparté; hoy no gasto más y hay que mirarlo" };
+    if (own.over) return { allowedMicroUsd: 0, spentMicroUsd: spent, why: "una consulta costó más de lo que aparté; hoy no gasto más y hay que mirarlo", code: null };
     try {
       const book = await accounts(), [snapshot, left, history, days] = await Promise.all([book.ledger.paceSnapshot(), book.authority.left(), book.history?.().catch(() => []) ?? [], store.run(async c => (await c.query("SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, SUM(COALESCE(actual_micro_usd, maximum_micro_usd))::bigint AS n FROM scout_spend WHERE owner_user_id = $1 AND created_at > $2 GROUP BY 1", [owner, new Date(at - 45 * SCOUT_DAY_MS)])).rows)]);
-      return { ...scoutBudget({ now: at, ownTodayMicroUsd: spent, snapshot, monthLeftMicroUsd: left, history, ownByUtcDay: Object.fromEntries(days.map(row => [row.day, Number(row.n)])) }), spentMicroUsd: spent };
-    } catch { return { ...scoutBudget({ now: at, ownTodayMicroUsd: spent, snapshot: null, monthLeftMicroUsd: null }), spentMicroUsd: spent }; }
+      return { ...scoutBudget({ now: at, ownTodayMicroUsd: spent, snapshot, monthLeftMicroUsd: left, history, ownByUtcDay: Object.fromEntries(days.map(row => [row.day, Number(row.n)])) }), spentMicroUsd: spent, code: left === null ? "SCOUT_MONTH_NOT_READY" : null };
+    } catch (error) { return { ...scoutBudget({ now: at, ownTodayMicroUsd: spent, snapshot: null, monthLeftMicroUsd: null }), spentMicroUsd: spent, code: scoutCode(error) }; }
   };
   // Each owner's calls apart: the same piece of the same day of another owner is another call.
   const named = (key: string) => `${scoutSha(owner).slice(0, 12)}:${key}`;
@@ -101,14 +106,15 @@ export function createScoutMoney(deps: { owner: string; store: Pick<ScoutStore, 
     async recover() { const old = await store.run(async c => (await c.query("SELECT key, COALESCE(actual_micro_usd, maximum_micro_usd) AS cost FROM scout_spend WHERE owner_user_id = $1 AND state = 'held' AND created_at < $2 ORDER BY created_at LIMIT 50", [owner, new Date(now() - HELD_MS)])).rows); let failed: unknown; for (const row of old) try { await close(row.key, Number(row.cost), "sin respuesta"); } catch (error) { failed ??= error; } if (failed) throw failed; return old.length; },
     async call(raw: ScoutCall, signal?: AbortSignal): Promise<ScoutAnswer> {
       const input = { ...raw, key: named(raw.key) };
-      const price = (await accounts().catch(() => { throw new ScoutMoneyError("NO_MONEY", "la caja de la oficina no está disponible"); })).price;
+      const { price, apiKey } = await accounts().catch(() => { throw new ScoutMoneyError("NO_MONEY", "la caja de la oficina no está disponible"); });
+      if (!apiKey) throw new ScoutMoneyError("NO_KEY", "eso lo hace la computadora de la oficina, no esta página");
       const body = JSON.stringify({ model: price.model, store: false, stream: false, service_tier: "default", max_output_tokens: input.maxOutputTokens, input: [{ role: "system", content: input.system }, { role: "user", content: input.input }],
         ...(input.search ? { tools: [{ type: "web_search", search_context_size: "low", filters: { blocked_domains: input.search.blocked } }], tool_choice: "required", max_tool_calls: 1, include: ["web_search_call.action.sources"] } : { tools: [] }) });
       // Every byte as a token, at the dearest input price. With a search, the model reads at most twice: before it and after it.
       const maximum = factoryTextMaximumMicroUsd(price, input.search ? 2 * SEARCH_CONTEXT_TOKENS : Buffer.byteLength(body) + 1024, input.maxOutputTokens, true) + (input.search ? SCOUT_SEARCH_MICRO_USD : 0);
-      const book = await hold(input.key, input.purpose, maximum); let data: any, status = 0;
+      await hold(input.key, input.purpose, maximum); let data: any, status = 0;
       try {
-        const response = await (deps.fetch ?? fetch)("https://api.openai.com/v1/responses", { method: "POST", redirect: "error", signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]), headers: { Authorization: `Bearer ${book.apiKey}`, "Content-Type": "application/json" }, body });
+        const response = await (deps.fetch ?? fetch)("https://api.openai.com/v1/responses", { method: "POST", redirect: "error", signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]), headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, body });
         status = response.status; const raw = await response.text(); if (raw.length > 2_000_000) throw Error("big"); data = JSON.parse(raw);
       } catch { if (!(status >= 400 && status < 500)) { await close(input.key, maximum, "sin respuesta").catch(() => undefined); throw new ScoutMoneyError("LOST", "el modelo no contestó; lo cuento como gastado y no lo repito"); } }
       if (status >= 400 && status < 500) { await close(input.key, 0, `rechazado:${status}`).catch(() => undefined); throw new ScoutMoneyError("REJECTED", status === 429 ? "OpenAI no aceptó más consultas ahora" : "OpenAI rechazó la consulta"); }
@@ -129,11 +135,14 @@ export type ScoutMoney = ReturnType<typeof createScoutMoney>;
 
 /** The office's own accounts, as they are. Nothing here opens a month, a grant or a limit. */
 export async function configuredScoutAccounts(env: NodeJS.ProcessEnv): Promise<ScoutAccounts> {
-  const apiKey = env.OPENAI_API_KEY?.trim() ?? ""; if (!/^sk-[A-Za-z0-9_-]{20,300}$/.test(apiKey)) throw Error("SCOUT_MODEL_NOT_CONFIGURED");
-  const [{ loadSharedCreditRuntimeForFactoryReport }, { configuredSoftwareFactoryStore: store }, { policyOpenAiPrice }, { resolveAiModel }, { getSystemUserId }, { getCouncilStore }] = await Promise.all([import("./shared-openai-credit-runtime"), import("./software-factory-store-provider"), import("./ai-model-pricing"), import("@shared/ai-model-policy"), import("./user-context"), import("./agent-council-store")]);
+  const [{ loadSharedCreditRuntimeForFactoryReport }, { factoryCeoReportCreditEnv }, { configuredSoftwareFactoryStore: store }, { policyOpenAiPrice }, { resolveAiModel }, { getSystemUserId }, { getCouncilStore }] = await Promise.all([import("./shared-openai-credit-runtime"), import("./software-factory-ceo-report"), import("./software-factory-store-provider"), import("./ai-model-pricing"), import("@shared/ai-model-policy"), import("./user-context"), import("./agent-council-store")]);
   const owner = getSystemUserId(), price = policyOpenAiPrice(resolveAiModel({ provider: "openai", task: "assistant", env }).model, env); if (!price || Date.parse(price.validUntil) <= Date.now()) throw Error("SCOUT_PRICE_UNVERIFIED");
-  const { ledger } = await loadSharedCreditRuntimeForFactoryReport(env, () => new Date());
-  return { ledger, price, apiKey,
+  const clock = () => new Date(), read = (from: NodeJS.ProcessEnv) => loadSharedCreditRuntimeForFactoryReport(factoryCeoReportCreditEnv(from), clock);
+  // The file or the prices that a machine was given may be of a month that is over. Then the live month is looked up in the database, with the
+  // prices of the code: the same ledger as everybody's. Without one that is open, nothing is spent.
+  const live = async () => { const { OPENAI_SHARED_CREDIT_CONFIG: _file, OPENAI_SHARED_CREDIT_CONFIG_JSON: _json, OFFICE_SHARED_CREDIT_INPUT_USD_PER_MILLION: _in, OFFICE_SHARED_CREDIT_OUTPUT_USD_PER_MILLION: _out, OFFICE_SHARED_CREDIT_PRICING_VALID_UNTIL: _until, ...rest } = env; return read(rest as NodeJS.ProcessEnv); };
+  const given = await read(env).catch(() => null), { ledger } = given && Date.parse(given.grant.expiresAt) > Date.now() ? given : await live();
+  return { ledger, price, apiKey: scoutModelKey(env),
     authority: { reserve: async (key, requestSha256, maximumMicroUsd) => (await store.reserveApi(owner, { key, consumer: "office", requestSha256, maximumMicroUsd })).admitted, settle: async (key, actualMicroUsd, evidenceSha256) => (await store.settleApi(owner, key, { actualMicroUsd, evidenceSha256 }) as { settled?: boolean } | undefined)?.settled !== false,
       left: async () => { const status = await store.apiBudgetStatus(owner); return status.paidAdmissionReady && status.remainingMicroUsd !== null ? Math.min(status.remainingMicroUsd, status.providers.openai.remainingMicroUsd) : null; } },
     history: async () => { const raw = await (await getCouncilStore()).read(owner); if (!raw) return []; const { parseCreditPacerState } = await import("./credit-pacer"); return Object.values(parseCreditPacerState(JSON.parse(raw).officeExecution?.creditPacer).ledgers); } };
