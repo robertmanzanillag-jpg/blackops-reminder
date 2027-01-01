@@ -17,6 +17,7 @@ export function kongFlyer(row: Record<string, unknown>, shared: ReadonlySet<stri
   // KONG cuts the picture with this; the owner wants the flyer whole.
   url.searchParams.delete("rect"); return url.href;
 }
+const cityOf = (value: unknown) => { const city = text(value, 40); return city && /^\p{L}[\p{L} .'-]*$/u.test(city) && kongTitleUsable(city) ? city : null; };
 /** One event, or null when something that a post needs is missing or cannot be trusted. */
 export function parseKongEvent(row: unknown, shared?: ReadonlySet<string>): KongEvent | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null; const r = row as Record<string, unknown>;
@@ -26,7 +27,7 @@ export function parseKongEvent(row: unknown, shared?: ReadonlySet<string>): Kong
   if (r.startDatePrecision === "date") return null;
   const notes = typeof r.guestlistNotes === "string" ? r.guestlistNotes : "", tables = kongClub(venue).tables;
   let guestlistFor: KongGuestlist = r.guestlistEnabled === true && !tables ? FOR[String(r.guestlistGenderTarget)] ?? null : null; if (guestlistFor === "everyone" && /\b(?:ladies|women|females?) only\b|\bonly (?:ladies|women|females?)\b/i.test(notes)) guestlistFor = "ladies";
-  return { id, title, venue, startsAt: new Date(start).toISOString(), hourKnown: r.startDatePrecision === "instant" && typeof r.sourceLocalTime === "string", guestlistFor, flyerUrl: kongFlyer(r, shared), artists: kongArtists(title, venue), soldOut: r.isSoldOut === true };
+  return { id, title, venue, startsAt: new Date(start).toISOString(), hourKnown: r.startDatePrecision === "instant" && typeof r.sourceLocalTime === "string", guestlistFor, flyerUrl: kongFlyer(r, shared), artists: kongArtists(title, venue), soldOut: r.isSoldOut === true, city: cityOf(r.venueCity) };
 }
 /** Both doors together. The same event comes in both and sometimes under two numbers; the one with a guestlist is kept. */
 export function parseKongAgenda(events: unknown, deals: unknown): KongEvent[] {

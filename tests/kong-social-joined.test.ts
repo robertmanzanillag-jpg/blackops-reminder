@@ -17,7 +17,7 @@ import { visitKongSocial } from "../server/kong-social";
 import type { KongRow } from "../server/kong-social-plan";
 import { kongRenderer, type KongRenderer } from "../server/kong-social-render";
 import { registerKongSocialRoutes } from "../server/kong-social-routes";
-import { serveMedia } from "../server/social-hub/media";
+import { sendMedia } from "../server/social-hub/media";
 import { KONG_DEALS_URL } from "../server/kong-social-source";
 import { kongPostgres } from "./helpers/kong-social-postgres";
 import { DAY, kongWorld, T0 } from "./helpers/kong-social-world";
@@ -41,7 +41,7 @@ test("the week from KONG's agenda to the report, on the phone and on the compute
   let user: string | null = "dueno"; const app = express(); app.use(express.json());
   app.get("/api/auth/me", (_req, res) => user ? res.json({ authenticated: true, sessionBacked: true, user: { id: user, username: user } }) : res.status(401).json({ error: "x" })); app.get("/api/workspace/me", (_req, res) => res.json({ role: "owner" }));
   registerKongSocialRoutes(app, { env: world.env as NodeJS.ProcessEnv, deps: async () => world.deps, user: () => user, owner: () => "dueno" });
-  app.get("/social-hub-media/:id", async (req, res) => { const row = await world.deps.media.get(req.params.id); if (!row) return res.status(404).end(); const out = serveMedia(row, req.headers.range); return res.status(out.status).set(out.headers).end(out.body); });
+  app.get("/social-hub-media/:id", (req, res) => void sendMedia(world.deps.media, req.params.id, req, res));
   app.use("/api", (_req, res) => res.status(404).json({ error: "no" })); app.use(express.static(site, { index: false })); app.use((_req, res) => res.sendFile(path.join(site, "index.html")));
   const server = app.listen(0, "127.0.0.1"); await new Promise(resolve => server.once("listening", resolve)); t.after(() => server.close()); const home = `http://127.0.0.1:${(server.address() as { port: number }).port}`, errors: string[] = [];
   const open = async (width: number, height: number) => { const context = await browser.newContext({ viewport: { width, height }, locale: "es-VE", timezoneId: "America/Caracas", hasTouch: width < 500, permissions: ["clipboard-read", "clipboard-write"] }), page = await context.newPage(); page.on("pageerror", error => errors.push(error.message)); await page.clock.setFixedTime(world.now()); await page.goto(`${home}/agents-office/redes-kong`); await page.getByTestId("kong-social-days").waitFor(); return page; };

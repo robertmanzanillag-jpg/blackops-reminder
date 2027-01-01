@@ -32,7 +32,9 @@ Agents call in-process: `queueAgentSocialPost("factory:clippers", input)`.
 
 - `expiresAt` (optional ISO): past it a waiting post is `cancelled` (`error: expired`) and never published late. Hubs that enforce it answer `X-Social-Hub-Features: post-expiry` on `GET /social-hub-agent/accounts`.
 
-- Nothing of the brand `kong` is ever approved by `SOCIAL_HUB_AUTO_APPROVE_BRANDS`.
+- Nothing that goes to an account of KONG (or says the brand `kong`) is ever approved by `SOCIAL_HUB_AUTO_APPROVE_BRANDS`, whatever brand the post says.
+- Right before it sends a piece of Redes KONG the hub asks that team (`guard`): KONG has to have confirmed the event less than half an hour ago. Otherwise the post waits with its reason (`held` + `recheck`), is looked at again on every visit, and is never sent more than 55 minutes late.
+- Files go in and out in pieces of at most 4 MB, one upload at a time. `SOCIAL_HUB_MEDIA_MAX_MB` is 200 by default and 300 at most.
 - Inside this server, `create(input, id)` gives the same post when asked twice, and `withdraw(id, planned)` takes one back for good: no copy of the server can start it later.
 - Instagram target option `shareToFeed: false`: the Reel stays out of the feed.
 
@@ -55,4 +57,4 @@ Redirect URI to register in every app: `<SOCIAL_HUB_PUBLIC_URL>/api/social-hub/o
 Open `/api/social-hub/oauth/start/<network>` logged in as Robert. One Meta login connects every Page and its Instagram. Tokens: `data/social-hub/tokens.enc` (AES-256-GCM, git-ignored).
 
 ## Redes KONG (`server/kong-social*.ts`, off without `KONG_SOCIAL_ENABLED=true`)
-The factory's team for KONG's own pages. It reads KONG's public agenda, fills the week (three videos a day for Instagram, YouTube and Facebook, two flyer photos for Facebook, and TikTok's own pieces), and waits for the owner. His yes is tied to a hash of text, title, file, networks and hour; any change voids it. Approved pieces go to this queue once (`createdBy: factory:redes-kong`). TikTok is never sent by the API: he programs it in TikTok Studio. Real videos and songs are only the files that he uploads. No AI.
+The factory's team for KONG's own pages. It reads KONG's public agenda, fills the week (three videos a day for Instagram, YouTube and Facebook, two flyer photos for Facebook, and TikTok's own pieces), and waits for the owner. His yes is tied to a hash of text, title, file, networks and hour; any change voids it. Approved pieces go to this queue once (`createdBy: factory:redes-kong`). TikTok is never sent by the API: he programs it in TikTok Studio. Real videos and songs are only the files that he uploads. No AI. A file is deleted when its piece is rejected, a day after it stops, or after the reading of the seventh day.

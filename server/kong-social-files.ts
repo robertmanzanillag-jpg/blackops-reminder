@@ -1,8 +1,7 @@
 // The files of "Redes KONG" before they go in the queue: the master as it was made, and each network's own limits, as it
 // documents them. Nothing is shrunk here: what does not fit waits, with the reason.
-import { createHash } from "node:crypto";
 import { KONG_NETWORK_NAME, type KongMedia, type KongNetwork, type KongSocialKind } from "@shared/kong-social";
-import type { MediaStore } from "./social-hub/media";
+import { mediaSha256, type MediaStore } from "./social-hub/media";
 
 const MB = 1024 * 1024;
 /** YouTube and Facebook take the 4K master when there is one; the others, the 1080p one. */
@@ -18,6 +17,6 @@ export function kongFileProblem(network: KongNetwork, kind: KongSocialKind, file
 }
 /** The stored file is the one that he approved, byte by byte. */
 export async function kongStoredProblem(store: MediaStore, file: KongMedia): Promise<string | null> {
-  const stored = await store.get(file.url.split("/").at(-1)!); if (!stored) return "El archivo ya no está guardado.";
-  return createHash("sha256").update(stored.data).digest("hex") === file.sha256 ? null : "El archivo guardado no es el que aprobaste.";
+  const head = await store.head(file.url.split("/").at(-1)!); if (!head) return "El archivo ya no está guardado.";
+  return await mediaSha256(store, head) === file.sha256 ? null : "El archivo guardado no es el que aprobaste.";
 }

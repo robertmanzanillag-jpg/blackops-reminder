@@ -257,6 +257,14 @@ test("the same clock gives the Social Hub its visit: after KONG's round, whateve
   order.length = 0; await door({ env: ready, run: async () => ({ kongTech: "ran" }), hub }, async call => { await call(); assert.deepEqual(order, []); });
 });
 
+test("Scouts KONG and Redes KONG with the hub each get their own visit of the same call, and the server stays awake for both", async () => {
+  const quiet = (async () => Response.json({})) as unknown as typeof fetch, rest = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  for (const env of [{ ...ready, SOCIAL_HUB_SCHEDULER: "on" }, { ...ready, KONG_SOCIAL_ENABLED: "true" }]) for (const kongTech of ["ran", "not_due", "busy"]) { const seen: string[] = [];
+    await door({ env, fetch: quiet, run: async () => ({ kongTech }), scouts: async () => { seen.push("scouts"); return {}; }, hub: async () => { seen.push("hub"); return {}; } }, async call => { await call(); await rest(20); assert.deepEqual(seen.sort(), ["hub", "scouts"], kongTech); }); }
+  // Whichever is still working keeps it open; a hanging one does not stop the other at the next call.
+  for (const slow of ["scouts", "hub"]) { const seen: string[] = []; const work = (name: string) => () => { seen.push(name); return name === slow ? new Promise<never>(() => undefined) : Promise.resolve({}); };
+    await door({ env: { ...ready, SOCIAL_HUB_SCHEDULER: "on" }, holdMs: 15, overlapMs: 1, fetch: quiet, scoutsMs: 5_000, hubMs: 5_000, run: async () => ({ kongTech: "ran" }), scouts: work("scouts"), hub: work("hub") }, async call => { await call(); await rest(5); assert.deepEqual(await call({ body: '{"follow":true}' }), { status: 202, body: { state: "running" } }, slow); await call(); await rest(5); assert.deepEqual(seen.sort(), slow === "hub" ? ["hub", "scouts", "scouts"] : ["hub", "hub", "scouts"]); }); }
+});
 test("busy turns: the looks after them give the hub no visit of their own, and the hub does not stop or slow them", async () => {
   const on = { ...ready, SOCIAL_HUB_SCHEDULER: "on" }, quiet = (async () => new Response("{}")) as unknown as typeof fetch, rest = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
   const never = () => new Promise<never>(() => undefined), broken = async () => { throw Error("x"); };

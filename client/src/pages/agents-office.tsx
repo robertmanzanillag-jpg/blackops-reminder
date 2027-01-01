@@ -50,6 +50,7 @@ import { KongMirrorPanel } from "@/components/kong-mirror-panel";
 import { ClippersOfficeArea } from "@/components/clippers-office-area";
 import { BlackRoomBridgeDesks } from "@/components/blackroom-bridge-desks";
 import { AgentVitalityButton } from "@/components/agent-vitality-roster";
+import { readKongSocialEnabled } from "@/components/kong-social/kong-social-api";
 import { scoutsApi } from "@/components/scouts-kong/scouts-kong-data";
 import type { AgentLiveStatus } from "@/lib/agent-live-status";
 
@@ -1065,6 +1066,7 @@ const githubAppTeams = [
 function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
   const workspace = useWorkspaceRole();
   // The way in to the scouts is only there when this server has them on. No answer = not shown.
+  const redesOn = useQuery({ queryKey: ["kong-social", "enabled"], queryFn: () => readKongSocialEnabled(), enabled: !!workspace.isOwner, retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false });
   const scoutsOn = useQuery({ queryKey: ["scouts", "enabled"], queryFn: ({ signal }) => scoutsApi.enabled(signal), enabled: !!workspace.isOwner, retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false });
   const handoffKey = ownerOfficeStorageKey(OFFICE_GITHUB_HANDOFF_KEY, ownerId);
   const officeMapRef = useRef<HTMLDivElement | null>(null);
@@ -1445,7 +1447,7 @@ function LiveAgentsOffice({ ownerId }: { ownerId: string }) {
                 Panel completo
               </Link>}
               {workspace.isOwner && <Link href="/agents-office/kong" className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white shadow-xl shadow-black/30 hover:bg-violet-500" data-testid="open-kong-crew">Equipo de KONG</Link>}
-              {workspace.isOwner && <Link href="/agents-office/redes-kong" className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white shadow-xl shadow-black/30 hover:bg-violet-500" data-testid="open-kong-social">Redes KONG</Link>}
+              {workspace.isOwner && redesOn.data === true && <Link href="/agents-office/redes-kong" className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white shadow-xl shadow-black/30 hover:bg-violet-500" data-testid="open-kong-social">Redes KONG</Link>}
               {workspace.isOwner && scoutsOn.data === true && <Link href="/agents-office/scouts" className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white shadow-xl shadow-black/30 hover:bg-violet-500" data-testid="open-scouts-kong">Scouts KONG</Link>}
               {workspace.isOwner && <OfficeRepairsPanel />}
               {workspace.isOwner && <AgentVitalityButton />}

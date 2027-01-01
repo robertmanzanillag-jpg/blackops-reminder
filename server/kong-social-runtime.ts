@@ -1,16 +1,18 @@
 // "Redes KONG" with the real pieces of this server: its database, the Social Hub and the clock. Loaded only when somebody asks.
 import type { FactoryAgentRow } from "@shared/software-factory-agents";
-import { kongSocialEnabled, kongTeamCard, visitKongSocial, type KongDeps } from "./kong-social";
+import { kongMayGo, kongSocialEnabled, kongTeamCard, visitKongSocial, type KongDeps } from "./kong-social";
 
 let made: Promise<KongDeps> | null = null;
 export function configuredKongSocial(env: NodeJS.ProcessEnv = process.env): Promise<KongDeps> {
   return made ??= (async () => {
     const [{ createKongStore }, { createCouncilPool }, { getSystemUserId }, { getSocialHub, socialHubReady }, { kvFlushOrThrow, kvRefresh }, { loadTokens, tokenStoreStatus }, { postgresMediaStore }, { kongRenderer, kongRendererLacks }] = await Promise.all([import("./kong-social-store"), import("./agent-council-store"), import("./user-context"), import("./social-hub/routes"), import("./social-hub/persist"), import("./social-hub/oauth"), import("./social-hub/media"), import("./kong-social-render")]);
     const owner = getSystemUserId();
-    return { owner, env, store: createKongStore(await createCouncilPool("redes-kong") as never, owner), now: Date.now, request: fetch, media: postgresMediaStore(), render: kongRenderer, lacks: kongRendererLacks,
+    return { owner, env, store: createKongStore(await createCouncilPool("redes-kong") as never, owner), now: Date.now, request: fetch, media: postgresMediaStore(), render: kongRenderer, lacks: kongRendererLacks, publish: () => getSocialHub().runDue(),
       hub: { ready: socialHubReady, refresh: async () => { await kvRefresh("state"); await kvRefresh("tokens"); }, flush: kvFlushOrThrow, hub: getSocialHub, accounts: () => { const rows = loadTokens().map(({ network, accountId, label, connectedAt }) => ({ network, accountId, label, connectedAt })); return { rows, problem: tokenStoreStatus().readError }; } } };
   })().catch(error => { made = null; throw error; });
 }
+/** For the hub, right before it sends one of our pieces. With the team off, nothing of it goes out. */
+export async function configuredKongGuard(hubId: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> { return kongSocialEnabled(env) ? kongMayGo(await configuredKongSocial(env), hubId) : "Redes KONG está apagado: lo que estaba en cola espera."; }
 let running: Promise<Record<string, unknown>> | null = null;
 /** Never throws: the clock that starts it has other work. One at a time in this server. */
 export function runConfiguredKongSocial(env: NodeJS.ProcessEnv = process.env): Promise<Record<string, unknown>> {

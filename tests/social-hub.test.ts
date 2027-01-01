@@ -138,18 +138,17 @@ test("tiktok label falls back to display name when username is not granted", asy
 });
 
 test("uploads: only images/videos, served by id with byte ranges", async () => {
-  const { memoryMediaStore, saveUpload, serveMedia, MediaRejected } = await import("../server/social-hub/media");
+  const { memoryMediaStore, saveUpload, mediaRange, readMedia, mediaMaxBytes, MediaRejected } = await import("../server/social-hub/media");
   const store = memoryMediaStore();
   await assert.rejects(saveUpload(store, Buffer.from("x"), "text/html", "a.html"), MediaRejected);
   const out = await saveUpload(store, Buffer.from("0123456789"), "video/mp4", "clip.mp4");
   assert.equal(out.kind, "video");
   assert.match(out.id, /^[A-Za-z0-9_-]{24}\.mp4$/);
-  const row = (await store.get(out.id))!;
-  assert.equal(serveMedia(row).status, 200);
-  const part = serveMedia(row, "bytes=2-5");
-  assert.equal(part.status, 206);
-  assert.equal(part.body.toString(), "2345");
-  assert.equal(part.headers["Content-Range"], "bytes 2-5/10");
+  const head = (await store.head(out.id))!, read = async (range?: string) => { const asked = mediaRange(head.bytes, range)!; let text = ""; for await (const part of readMedia(store, head, asked.start, asked.end)) text += part; return [asked.status, text]; };
+  assert.deepEqual([await read(), await read("bytes=2-5"), await read("bytes=-3"), await read("bytes=8-")], [[200, "0123456789"], [206, "2345"], [206, "789"], [206, "89"]]);
+  assert.equal(mediaRange(10, "bytes=10-12"), null);
+  await assert.rejects(saveUpload(store, Buffer.from("12345"), "video/mp4", "x", 4), MediaRejected); await assert.rejects(saveUpload(store, Buffer.alloc(0), "video/mp4", "x"), MediaRejected);
+  assert.deepEqual([undefined, "50", "nothing", "0", "999999"].map((mb) => mediaMaxBytes(mb) / 1048576), [200, 50, 200, 200, 300], "there is always a limit");
 });
 
 test("NY time conversion survives a disabled calendar and scheduled reads stay offline", async () => {

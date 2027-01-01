@@ -6,9 +6,10 @@ import { getCurrentUserId, getSystemUserId } from "../user-context";
 import { envCredentialStore, listEnvAccounts, tiktokInboxOn, tiktokProviderFor } from "./providers";
 import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredentialStore, oauthMissing, oauthRedirectUri, removeToken, tokenStoreStatus, YOUTUBE_CALLBACK_PATH } from "./oauth";
 import { publishingCapability } from "../social-publishing/provider";
-import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
+import { MediaRejected, postgresMediaStore, receiveUpload, sendMedia, type MediaStore } from "./media";
 import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvRefresh, kvSet, kvStatus } from "./persist";
 import { classifyDriveSetsError, createSetUploadSession, directSetAccess, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
+import { isKongAccount } from "./kong-accounts";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
 import { BRIDGE_STATE_KEY, registerBlackRoomBridgeRoutes } from "./blackroom-bridge";
 
@@ -20,6 +21,10 @@ export function getSocialHub(): SocialHub {
     credentials: oauthCredentialStore(envCredentialStore()),
     providers: { tiktok: tiktokProviderFor(process.env.SOCIAL_HUB_TIKTOK_PROVIDER?.trim() || undefined) },
     publishingEnabled: process.env.SOCIAL_HUB_PUBLISHING_ENABLED === "true",
+    // Whatever brand a post says: on an account of KONG nothing goes out without the owner's yes.
+    isKong: (network, accountId) => { let tokens: ReturnType<typeof loadTokens> = []; try { tokens = loadTokens(); } catch { /* the known ones still count */ } return isKongAccount(network, accountId, [...tokens, ...listEnvAccounts()]); },
+    // What "Redes KONG" queued is looked at once more right before it leaves.
+    guard: async (post) => post.createdBy === "factory:redes-kong" ? (await import("../kong-social-runtime")).configuredKongGuard(post.id) : null,
     autoApproveBrands: (process.env.SOCIAL_HUB_AUTO_APPROVE_BRANDS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   });
 }
@@ -133,11 +138,11 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   app.get("/api/social-hub/youtube/redirect-uri", h((req) => ({ redirectUri: oauthRedirectUri("youtube", `https://${req.get("host")}`) })));
   app.post("/api/social-hub/connections/:network/:accountId/disconnect", h((req) => { removeToken(asNetwork(req.params.network), String(req.params.accountId)); return { ok: true }; }));
   // ---- Archivos (subir desde el panel) ----
-  app.post("/api/social-hub/media", express.raw({ type: () => true, limit: MEDIA_MAX_BYTES }), async (req, res) => {
+  app.post("/api/social-hub/media", async (req, res) => {
     if (!isOwner(req)) return res.status(403).json({ error: "Solo el propietario puede subir archivos." });
     try {
       const name = decodeURIComponent(String(req.headers["x-filename"] ?? "archivo"));
-      const out = await saveUpload(media, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers["content-type"] ?? ""), name);
+      const out = await receiveUpload(media, req, name);
       const base = (process.env.SOCIAL_HUB_PUBLIC_URL ?? `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
       res.json({ url: `${base}/social-hub-media/${out.id}`, kind: out.kind });
     } catch (e) {
@@ -149,11 +154,8 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     const id = String(req.params.id);
     if (!/^[A-Za-z0-9_-]{24}\.[a-z0-9]{2,4}$/.test(id)) return res.status(404).end();
     try {
-      const row = await media.get(id);
-      if (!row) return res.status(404).end();
-      const out = serveMedia(row, req.headers.range);
-      res.status(out.status).set(out.headers).end(out.body);
-    } catch { res.status(500).end(); }
+      await sendMedia(media, id, req, res);
+    } catch { if (res.headersSent) res.destroy(); else res.status(500).end(); }
   });
   // Read-only: what Metricool still has scheduled, shown in the calendar during the migration.
   app.get("/api/social-hub/metricool", h(async (req) => {
@@ -186,10 +188,10 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     res.set("X-Social-Hub-Features", `post-expiry,post-metrics${tiktokInboxOn() ? ",tiktok-inbox" : ""}`);
     res.json(tokens.map((t) => ({ network: t.network, accountId: t.accountId, label: t.label, connectedAt: t.connectedAt })));
   });
-  app.post("/social-hub-agent/media", express.raw({ type: () => true, limit: MEDIA_MAX_BYTES }), async (req, res) => {
+  app.post("/social-hub-agent/media", async (req, res) => {
     if (!agentAuth(req, res)) return;
     try {
-      const out = await saveUpload(media, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers["content-type"] ?? ""), decodeURIComponent(String(req.headers["x-filename"] ?? "clip")));
+      const out = await receiveUpload(media, req, decodeURIComponent(String(req.headers["x-filename"] ?? "clip")));
       const base = (process.env.SOCIAL_HUB_PUBLIC_URL ?? `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
       res.json({ url: `${base}/social-hub-media/${out.id}`, kind: out.kind });
     } catch (e) {
@@ -204,7 +206,7 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     // A draft in the inbox is TikTok's copy: ours is not needed any more.
     if (!post || !post.results.every((r) => r.status === "published" || (r.status === "draft" && r.inInbox))) return res.status(409).json({ error: "El post aún no está publicado." });
     const ids = post.mediaUrls.map((u) => u.match(/\/social-hub-media\/([A-Za-z0-9_-]+)/)?.[1]).filter(Boolean) as string[];
-    for (const id of ids) await media.remove?.(id);
+    for (const id of ids) await media.remove(id);
     res.json({ removed: ids.length });
   });
   app.post("/social-hub-agent/posts", async (req, res) => {

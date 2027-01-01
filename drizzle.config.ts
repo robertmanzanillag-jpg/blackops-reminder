@@ -25,6 +25,7 @@ export default defineConfig({
     "!kong_social_*",
     "!office_*",
     "!scout_*",
+    "!social_hub_media_parts",
     "!software_factory_*",
     "!user_sessions",
   ],

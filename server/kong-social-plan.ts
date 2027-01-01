@@ -7,13 +7,15 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** `lane`: v = video for YouTube and Facebook; i = the one for Instagram, apart because its music may be put by hand; t = TikTok's own file; p = flyer photo, only on Facebook. */
 export type KongRow = Omit<KongSocialItem, "hash"> & { day: string; lane: string; revision: number; events: KongEvent[]; /** Which layout the picture takes. */ look: number; clipId: string | null; /** Its file carries the DJ's song, from a file of the owner. */ withSong: boolean; byHand: "pending" | "scheduled" | null };
 export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand">;
+/** Two names joined by "&" are kept as one act: a song may be known by either of them. */
+const isDj = (artist: string, dj: string) => [artist, ...artist.split(/\s+(?:&|and|x)\s+/i)].some(name => kongPlain(name) === kongPlain(dj));
 /** The owner's own file of a song, for the nights of that DJ. */
 export type KongSong = { id: string; dj: string; startSeconds: number };
 /** Without accents, capitals or signs. */
 export const kongPlain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-export const kongSongFor = (row: Pick<KongRow, "events">, songs: readonly KongSong[]) => { for (const name of row.events.flatMap(event => event.artists)) { const song = songs.find(item => kongPlain(item.dj) === kongPlain(name)); if (song) return song; } return null; };
+export const kongSongFor = (row: Pick<KongRow, "events">, songs: readonly KongSong[]) => { for (const name of row.events.flatMap(event => event.artists)) { const song = songs.find(item => isDj(name, item.dj)); if (song) return song; } return null; };
 /** The most played song of the first who plays and whose song is known. */
-export const kongSongName = (row: Pick<KongRow, "events">, names: readonly KongSongName[]) => { for (const artist of row.events.flatMap(event => event.artists)) { const name = names.find(item => kongPlain(item.dj) === kongPlain(artist)); if (name) return name; } return null; };
+export const kongSongName = (row: Pick<KongRow, "events">, names: readonly KongSongName[]) => { for (const artist of row.events.flatMap(event => event.artists)) { const name = names.find(item => isDj(artist, item.dj)); if (name) return name; } return null; };
 /** TikTok always, and Instagram when its file has no song: the music is added inside the app, so he posts it there. */
 export const kongByHand = (row: Pick<KongRow, "networks" | "withSong">) => row.networks.includes("tiktok") || (row.networks.includes("instagram") && !row.withSong);
 export type KongClip = { id: string; venue: string; mediaId: string; createdAt: string };
@@ -28,8 +30,10 @@ export const KONG_DAILY_MAX = 3;
 
 /** What the owner sees, and nothing else: change any of it and his yes is gone. */
 export const kongHash = (row: Pick<KongSocialItem, "caption" | "hashtags" | "youtubeTitle" | "media" | "media4k" | "song" | "networks" | "slotAt">) => createHash("sha256").update(JSON.stringify([row.caption, row.hashtags, row.youtubeTitle, row.media?.sha256 ?? null, row.media4k?.sha256 ?? null, row.song ? [row.song.dj, row.song.title, row.song.searchText] : null, [...row.networks].sort(), new Date(row.slotAt).toISOString()])).digest("hex");
-/** After this it is no longer worth sending: the night began, or its hour passed long ago. */
-export const kongUntil = (row: Pick<KongRow, "slotAt" | "events">) => Math.min(Date.parse(row.slotAt) + 6 * HOUR, ...row.events.map(event => Date.parse(event.startsAt)));
+/** The most that a piece may be late. The office's clock comes every quarter of an hour. */
+export const KONG_LATE_MS = 55 * 60_000;
+/** After this it is no longer worth sending: the night began, or its hour passed. */
+export const kongUntil = (row: Pick<KongRow, "slotAt" | "events">) => Math.min(Date.parse(row.slotAt) + KONG_LATE_MS, ...row.events.map(event => Date.parse(event.startsAt)));
 /** A flyer post needs a real flyer and somebody who plays. Sold out with no guestlist: there is nothing to go to. */
 export const kongPostable = (event: KongEvent) => !!event.flyerUrl && event.artists.length > 0 && !(event.soldOut && !event.guestlistFor);
 
@@ -74,7 +78,7 @@ export function kongChanged(row: Pick<KongRow, "events" | "guestlistFor">, agend
   const file = (url: string | null) => url && url.split("?")[0] + (/[?&]url=([^&]+)/.exec(url)?.[1] ?? "");
   for (const was of row.events) {
     const is = agenda.find(event => event.id === was.id) ?? agenda.find(event => event.venue === was.venue && event.startsAt === was.startsAt && event.title.toLowerCase() === was.title.toLowerCase());
-    if (!is) return `KONG ya no muestra «${was.title}».`; if (is.startsAt !== was.startsAt) return `KONG cambió la fecha o la hora de «${was.title}».`; if (is.venue !== was.venue || is.title !== was.title) return `KONG cambió el nombre o el local de «${was.title}».`;
+    if (!is) return `KONG ya no muestra «${was.title}».`; if (was.hourKnown && !is.hourKnown) return `KONG ya no confirma la hora de «${was.title}».`; if (is.startsAt !== was.startsAt) return `KONG cambió la fecha o la hora de «${was.title}».`; if (is.venue !== was.venue || is.title !== was.title) return `KONG cambió el nombre o el local de «${was.title}».`;
     if (row.guestlistFor && is.guestlistFor !== row.guestlistFor) return `La guestlist de «${was.title}» cambió en KONG.`; if (is.soldOut && !is.guestlistFor) return `«${was.title}» está agotado.`; if (file(is.flyerUrl) !== file(was.flyerUrl)) return `KONG cambió el flyer de «${was.title}».`;
   }
   return null;

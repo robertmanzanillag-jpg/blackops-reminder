@@ -112,6 +112,8 @@ export interface SocialPost extends SocialPostInput {
   tries?: number;
   /** Why it waits for the owner instead of going out by itself (plain Spanish). */
   held?: string;
+  /** It waits for something that is looked at again on every visit, and then goes out by itself if it is still in time. */
+  recheck?: boolean;
 }
 
 export interface SocialMetricSnapshot {

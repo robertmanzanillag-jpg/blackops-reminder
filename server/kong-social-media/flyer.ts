@@ -7,7 +7,7 @@ import sharp from "sharp";
 
 export const KONG_ORIGIN = "https://kongnightlife.com";
 /** Hosts seen in KONG's public events (January 2027). Exact names: a new one is added here on purpose. */
-export const FLYER_HOSTS: ReadonlySet<string> = new Set(["kongnightlife.com", "www.kongnightlife.com", "dice-media.imgix.net", "cdn.prod.website-files.com", "assets.shotgun.live", "images.squarespace-cdn.com"]);
+export const FLYER_HOSTS: ReadonlySet<string> = new Set(["kongnightlife.com", "www.kongnightlife.com", "dice-media.imgix.net", "cdn.prod.website-files.com", "assets.shotgun.live", "images.squarespace-cdn.com", "venueeventartist.com", "kong--app.replit.app", "joiabeachmiami.com", "images.posh.vip", "static.wixstatic.com", "www.faena.com", "rosaskyrooftop.com", "bagatelle.com", "fourvenues.com", "symphony.cdn.tambourine.com", "img.evbuc.com", "baolimiami.com", "yk4hgtnhme9mbw06.public.blob.vercel-storage.com"]);
 export const FLYER_MAX_BYTES = 12 * 1024 * 1024, FLYER_MAX_PIXELS = 40_000_000, FLYER_MIN_SIDE = 240;
 const TIMEOUT_MS = 20_000, MAX_REDIRECTS = 3;
 

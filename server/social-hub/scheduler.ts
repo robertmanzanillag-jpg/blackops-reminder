@@ -14,6 +14,7 @@ import {
   type SocialPostStatus,
 } from "@shared/social-hub";
 import { COLLECTORS, collectPostMetrics, summarizeMetrics, tiktokVideoId } from "./analytics";
+import { isKongAccount } from "./kong-accounts";
 import { kvClaim, kvGet, kvMergeWith, kvPeek, kvRefresh, kvSet, kvSettle } from "./persist";
 import { SOCIAL_PROVIDERS, SocialPublishError, TIKTOK_PENDING_DRAFTS, YOUTUBE_DAILY_UPLOAD_CAP, type FetchLike, type SocialAccountCredential, type SocialCredentialStore, type SocialProvider } from "./providers";
 
@@ -52,10 +53,9 @@ function distrust(state: SocialHubState): SocialHubState {
 /** A scheduled post later than this never goes out by itself: a server that slept for days must not empty an old queue. */
 export const LATE_MS = 24 * 3_600_000;
 const HELD_LATE = "Detenido: su hora pasó hace más de 24 horas y no sale solo. Muévelo a otra hora, publícalo ahora o cancélalo.";
-/** What may be asked for again: it surely did not go out. */
 /** KONG goes out only with the owner's own yes: one that an older list approved by itself waits for him. */
 const HELD_KONG = "Detenido: KONG no sale sin tu sí. Publícalo ahora o cancélalo.";
-const kongWithoutYes = (p: SocialPost) => p.brand.trim().toLowerCase() === "kong" && p.createdBy !== "robert" && p.approvedBy !== "robert";
+/** What may be asked for again: it surely did not go out. */
 const canRetry = (p: SocialPost) => p.results.some((r) => (r.status === "failed" || r.status === "pending") && !r.unconfirmed);
 /** After this, a publication that another copy started and never finished is called unconfirmed. */
 const CLAIM_WAIT_MS = 15 * 60_000;
@@ -147,6 +147,10 @@ export interface SocialHubOptions {
   now?: () => Date;
   /** Brands Robert pre-approved for agent auto-posting (SOCIAL_HUB_AUTO_APPROVE_BRANDS). Default: none. */
   autoApproveBrands?: string[];
+  /** KONG's accounts as they are connected now. Without it, only the ones that the code knows. */
+  isKong?: (network: SocialNetwork, accountId: string) => boolean;
+  /** Last look right before a post goes out. A reason = it waits, and is looked at again on the next visit. */
+  guard?: (post: SocialPost) => Promise<string | null>;
   /** Global kill switch: SOCIAL_HUB_PUBLISHING_ENABLED must be "true" to post externally. */
   publishingEnabled?: boolean;
   maxAttempts?: number;
@@ -172,6 +176,15 @@ export class SocialHub {
     this.providers = { ...SOCIAL_PROVIDERS, ...(opts.providers ?? {}) } as Record<SocialNetwork, SocialProvider>;
     this.fetchImpl = checkedSocialFetch(opts.fetchImpl ?? fetch);
     this.now = opts.now ?? (() => new Date());
+  }
+
+  /** By its brand or by where it goes: the brand is only a word that whoever makes the post writes. */
+  private ofKong(p: Pick<SocialPostInput, "brand" | "targets">): boolean {
+    return p.brand.trim().toLowerCase() === "kong" || p.targets.some((t) => isKongAccount(t.network, t.accountId) || !!this.opts.isKong?.(t.network, t.accountId));
+  }
+
+  private kongWithoutYes(p: SocialPost): boolean {
+    return p.createdBy !== "robert" && p.approvedBy !== "robert" && this.ofKong(p);
   }
 
   private load(): SocialHubState {
@@ -205,7 +218,7 @@ export class SocialHub {
       : new Date(input.publishAt).toISOString();
     const byRobert = input.createdBy === "robert";
     // Nothing of KONG goes out without the owner's yes, whatever the list says.
-    const preApproved = input.brand.trim().toLowerCase() !== "kong" && (this.opts.autoApproveBrands ?? []).includes(input.brand);
+    const preApproved = !this.ofKong(input) && (this.opts.autoApproveBrands ?? []).includes(input.brand);
     const post: SocialPost = {
       ...input,
       id: id ?? randomUUID(),
@@ -262,6 +275,7 @@ export class SocialHub {
       if (left.length && left.every((r) => r.unconfirmed)) throw new Error("Quedó sin confirmar: puede estar publicado. Míralo en la red; si no salió, crea un post nuevo.");
       p.publishAt = new Date(publishAt).toISOString();
       delete p.held;
+      delete p.recheck;
       if (p.status === "failed") p.status = "scheduled";
     });
   }
@@ -444,15 +458,17 @@ export class SocialHub {
       this.expireStale();
       this.holdLate();
       const nowIso = this.now().toISOString();
-      const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso && !p.held && !kongWithoutYes(p));
+      const due = this.list({ status: "scheduled" }).filter((p) => p.publishAt <= nowIso && (!p.held || p.recheck) && !this.kongWithoutYes(p));
+      // Looking at KONG's agenda can take a while: the posts that need no look go first.
+      const first = due.filter((p) => !this.ofKong(p));
       const done: SocialPost[] = [];
       // A held legacy post must not stop unrelated clips or consume attempts.
-      for (const p of due) if (!mediaProblem(p.mediaUrls)) {
+      for (const p of [...first, ...due.filter((x) => !first.includes(x))]) if (!mediaProblem(p.mediaUrls)) {
         // Earlier uploads in this batch can take minutes: check the limit again right before each one.
         if (this.expired(p)) this.expireStale();
         else try { done.push(await this.publishNow(p.id)); }
-        // Another copy of the server took it in the meantime: go on with the rest.
-        catch (e) { if (this.get(p.id)?.status === "scheduled") throw e; }
+        // It waits with its reason, and the rest goes on. Another copy of the server took it in the meantime: the same.
+        catch (e) { if (e instanceof SocialHubHeld) { if (this.get(p.id)?.status === "scheduled" && this.get(p.id)?.held !== e.message) this.mutate(p.id, (x) => { x.held = e.message; x.recheck = true; }); } else if (this.get(p.id)?.status === "scheduled") throw e; }
       }
       return done;
     } finally {
@@ -463,10 +479,10 @@ export class SocialHub {
   /** Leaves very late posts for the owner to decide. */
   private holdLate() {
     const state = this.load(), limit = this.now().getTime() - LATE_MS;
-    const late = state.posts.filter((p) => p.status === "scheduled" && !p.held && Date.parse(p.publishAt) < limit);
-    for (const p of late) p.held = HELD_LATE;
-    const unasked = state.posts.filter((p) => p.status === "scheduled" && !p.held && kongWithoutYes(p));
-    for (const p of unasked) p.held = HELD_KONG;
+    const late = state.posts.filter((p) => p.status === "scheduled" && (!p.held || p.recheck) && Date.parse(p.publishAt) < limit);
+    for (const p of late) { p.held = HELD_LATE; delete p.recheck; }
+    const unasked = state.posts.filter((p) => p.status === "scheduled" && (!p.held || p.recheck) && this.kongWithoutYes(p));
+    for (const p of unasked) { p.held = HELD_KONG; delete p.recheck; }
     if (late.length || unasked.length) this.opts.store.save(state);
   }
 
@@ -475,6 +491,12 @@ export class SocialHub {
     if (!this.opts.publishingEnabled) throw new Error("Publicación externa apagada (SOCIAL_HUB_PUBLISHING_ENABLED≠true).");
     await this.opts.store.refresh?.();
     await this.opts.credentials.refresh?.();
+    const askedPost = this.get(id);
+    if (askedPost && this.opts.guard && ["scheduled", "partially_published"].includes(askedPost.status)) {
+      // If it cannot be looked at, it does not go out.
+      const why = await this.opts.guard(askedPost).catch(() => "No se pudo comprobar si todavía debe salir.");
+      if (why) throw new SocialHubHeld(why);
+    }
     let before: SocialPostStatus = "scheduled";
     const post = this.mutate(id, (p) => {
       before = p.status;
@@ -488,6 +510,7 @@ export class SocialHub {
       p.claim = claimOf(p);
       p.startedAt = this.now().toISOString();
       delete p.held;
+      delete p.recheck;
     });
     // `running` only protects one process. The claim is a row of its own, so an old copy of the queue saved by
     // another server cannot undo it: whatever that copy says, this publication starts once.
@@ -585,6 +608,9 @@ export class SocialHub {
     return structuredClone(p);
   }
 }
+
+/** It must not go out now. The message is the reason, for the owner. */
+export class SocialHubHeld extends Error {}
 
 export class SocialHubValidationError extends Error {
   problems: string[];

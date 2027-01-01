@@ -26,6 +26,8 @@ function problemOf(status: number, answer: any): KongSocialError {
   return new KongSocialError(kind, kind === "rule" && typeof answer?.error === "string" ? answer.error : WORDS[kind], problems);
 }
 const one = (answer: any) => typeof answer?.item?.id === "string" && typeof answer.item.hash === "string";
+/** Only whether the team is on in this server. */
+export const readKongSocialEnabled = async () => (await ask<{ enabled: boolean }>("/enabled", answer => typeof answer?.enabled === "boolean")).enabled;
 export const readWeek = (weekOf: string | null) => ask<KongWeek>(`/week${weekOf ? `?weekOf=${weekOf}` : ""}`, answer => Array.isArray(answer?.items) && typeof answer.weekOf === "string");
 export const readReport = (day: string) => ask<KongReport>(`/report?day=${day}`, answer => typeof answer?.day === "string");
 /** Always with the hashes that were on screen: the server approves only what still is that same piece. */

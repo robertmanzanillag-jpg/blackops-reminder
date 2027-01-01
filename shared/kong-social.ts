@@ -41,7 +41,7 @@ export type KongReport = {
 /** One event as KONG tells it. What KONG does not say is null and is never filled in. */
 export type KongEvent = {
   id: string; title: string; venue: string; startsAt: string; /** False: only the day is known. */ hourKnown: boolean;
-  guestlistFor: KongGuestlist; flyerUrl: string | null; artists: string[]; soldOut: boolean;
+  guestlistFor: KongGuestlist; flyerUrl: string | null; artists: string[]; soldOut: boolean; /** As KONG writes it: some clubs are not in Miami. */ city?: string | null;
 };
 
 // ---- Days and hours in Miami ----
@@ -74,14 +74,16 @@ const tagOf = (name: string) => { const words = name.normalize("NFD").replace(/[
 export function kongClub(venue: string): { tag: string; rank: number; tables: boolean } { const club = CLUBS.find(item => item.match.test(venue)); return { tag: club?.tag ?? tagOf(venue) ?? "#MiamiClubs", rank: club?.rank ?? 20, tables: !!club?.tables }; }
 
 // ---- Who plays: KONG has no field for it, so it is read from the title, and a title that only says a day or a party names nobody ----
-const NOBODY = /\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?|january|february|march|april|june|july|august|september|october|november|december|nye|new years?|day one|weeks?|weekend|nights?|days?|pass|party|parties|sessions?|brunch|dinner|happy hour|vip|tables?|now open|trivia|comedy|wrestling|vs|industry|vibes?|rooms?|showcase|takeover|festival|tickets?|tba|special guests?|friends|more|live music|celebration|anniversary|birthday)\b/i;
+const NOBODY = /\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?|january|february|march|april|june|july|august|september|october|november|december|nye|new years?|day one|weeks?|weekend|nights?|days?|pass|party|parties|sessions?|brunch|dinner|happy hour|vip|tables?|now open|trivia|comedy|wrestling|vs|industry|vibes?|rooms?|showcase|takeover|festival|tickets?|tba|special guests?|friends|more|live music|celebration|anniversary|birthday|reggaet[oó]n|perreo|hip[- ]?hop|old school|viejo|nuevo)\b/i;
 const PHRASE = /^(?:into|the|she|he|we|no|all|don'?t|off|based|get|call|still|something)\b/i;
 export function kongArtists(title: string, venue = ""): string[] {
   // A match or a comedy night is not a line-up, whoever plays in it.
   if (/\bvs\b|\bcomedy\b|\bwrestling\b|\btribute\b/i.test(title)) return [];
   let text = title.replace(/\s+/g, " ").replace(/\s+·.*$/, "").replace(/\s+@\s.*$/, "").replace(/\s*[([][^)\]]*[)\]]/g, "").replace(/['’]s birthday\b.*$/i, "").replace(/\s+birthday celebration$/i, "").replace(/\s+presents\b.*$/i, "").replace(/\s[-–—]\s(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s\d{1,2}$/i, "").trim();
   const at = /^(.+?)\s+at\s+(.+)$/i.exec(text); if (at && (!venue || venue.toLowerCase().includes(at[2].toLowerCase()) || at[2].toLowerCase().includes(venue.toLowerCase()))) text = at[1];
-  const names = (from: string) => from.split(/\s+(?:\+|&|×|x|and|b2b|\/)\s+|\s*,\s*/i).map(name => name.replace(/^and\s+/i, "").trim()).filter(name => name && !NOBODY.test(name) && name.length <= 60 && /\p{L}/u.test(name));
+  // "Ana Uno & Beto Dos" may be two people, and "Above & Beyond" is one: they are parted only when both sides have a whole name.
+  const whole = (part: string) => { const sides = part.split(/\s+(?:&|and|x)\s+/i); return sides.length > 1 && sides.filter(side => !NOBODY.test(side)).every(side => side.trim().split(/\s+/).length > 1 && !/^(?:the|his|her|los|las)\b/i.test(side)) ? sides : sides.some(side => NOBODY.test(side)) ? sides : [part]; };
+  const names = (from: string) => from.split(/\s+(?:\+|×|b2b|\/)\s+|\s*,\s*(?:and\s+|&\s+)?/i).flatMap(whole).map(name => name.replace(/^and\s+/i, "").trim()).filter(name => name && !NOBODY.test(name) && name.length <= 60 && /\p{L}/u.test(name));
   const tail = /\bwith\s+(.+)$/i.exec(text)?.[1] ?? /:\s+(.+)$/.exec(text)?.[1] ?? /\s[-–—]\s(.+)$/.exec(text)?.[1], kept = tail && names(tail).length ? names(tail) : names(text.split(/\s[-–—]\s|:\s/)[0]);
   return kept.length === 1 && PHRASE.test(kept[0]) ? [] : kept.slice(0, 8);
 }
@@ -92,17 +94,23 @@ const WHO = { ladies: "LADIES GUESTLIST", everyone: "GUESTLIST FOR EVERYONE", me
 export type KongFacts = { guestlistFor: KongGuestlist; venues: string[]; titles: string[]; /** As written in the text: "11 PM". */ hours: string[] };
 export const kongFacts = (events: readonly KongEvent[], guestlistFor: KongGuestlist): KongFacts => ({ guestlistFor, venues: [...new Set(events.map(event => event.venue))], titles: events.map(event => event.title), hours: events.filter(event => event.hourKnown).map(event => hourOf(event.startsAt)) });
 const FORBIDDEN: [RegExp, string][] = [
-  [/\bfree\b|\bgratis\b|\bgratuit[oa]s?\b|\bno cover\b/i, "No se dice «free» ni «gratis»: se dice «complimentary entry»."],
+  [/\bfree\b|\bgratis\b|\bgratuit[oa]s?\b|\b(?:no|0|zero|without(?: a)?|skip the) (?:cover|charge|fee)s?\b|\bon (?:us|the house)\b/i, "No se dice «free» ni «gratis»: se dice «complimentary entry»."],
   [/nightlife\s*app/i, "KONG es «the all-in-one app», nunca una «nightlife app»."],
   [/[$€£]|\b(?:usd|dollars?|bucks)\b|\d\s*%|\bdiscounts?\b|\bcheap/i, "No se ponen precios ni descuentos."],
-  [/\b(?:18|19|20|21|25)\s*(?:\+|and over|y\/?o\b|years)|\bover (?:18|21)\b|\bages?\b/i, "No se ponen edades."],
-  [/\b(?:last (?:tickets?|spots?|chance)|almost (?:sold out|full)|sold out|selling fast|limited|(?:spots?|tickets?) left|guaranteed?|skip the line|open bar|free drinks|best (?:party|club)|vip)\b/i, "No se promete disponibilidad ni nada que no esté confirmado."],
+  [/\b(?:18|19|20|21|25)\s*(?:\+|and over|and (?:up|older)|& (?:over|up)|or (?:over|older)|y\/?o\b|years|plus\b)|\b(?:over|must be|ladies|women|men|girls) (?:18|19|20|21|25)\b|\b(?:eighteen|twenty[- ]?one)\b|\bages?\b|\badults? only\b|\ball ages\b/i, "No se ponen edades."],
+  [/\b(?:last (?:tickets?|spots?|chance)|almost (?:sold out|full|gone)|only \d+|first \d+|\d+ (?:spots?|tickets?|places?|seats?|passes)|(?:few|limited) (?:spots?|tickets?|places?)|spots? (?:available|remaining|going)|sold out|selling fast|limited|(?:spots?|tickets?) left|guaranteed?|skip the line|open bar|free drinks|best (?:party|club)|vip)\b/i, "No se promete disponibilidad ni nada que no esté confirmado."],
   [/\blink in (?:our |the |my )?bio\b|\b(?:download|dm us|dm me|message us|text us|call us|sign up|rsvp|book now|buy (?:now|tickets?)|follow us|tag (?:a|your)|comment below|swipe|tap (?:the|to)|click)\b/i, `Una sola llamada a la acción: «${KONG_CTA}».`],
   [/https?:|www\.|@\w/i, "No se ponen otros enlaces ni cuentas."],
 ];
 /** The words of an event are not ours: one that says what KONG may not say is left out whole. */
 export const kongTitleUsable = (title: string) => title.length >= 2 && title.length <= 140 && !/[\u0000-\u001f<>]/.test(title) && !FORBIDDEN.some(([bad]) => bad.test(title)) && !/#|kongnightlife|guest\s*list/i.test(title);
 const HOURS = /\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:until|till?|before) (?:\d|midnight|noon|late)/gi;
+const LIKE_HOUR = /\b(?:from|at|by|doors?|opens?|starts?)\s+(?:at\s+)?(?:\d{1,2}|ten|eleven|twelve|nine)\b(?![:/-])|\bmidnight\b|\bnoon\b|o'?clock|\b\d{1,2}\s*p\b|\ball night\b/gi;
+/** Every hour that the text says and KONG does not. */
+function unconfirmedHours(own: string, hours: readonly string[]): string[] {
+  const bare = (text: string) => text.toLowerCase().replace(/[\s.]/g, ""), out = (own.match(HOURS) ?? []).filter(match => !hours.some(hour => bare(hour) === bare(match)));
+  return out.length ? out : own.replace(HOURS, " ").match(LIKE_HOUR) ?? [];
+}
 const SPANISH = /[¿¡ñ]|(?<!\p{L})(?:esta noche|entrada|fiesta|mujeres|para|con|los|las|nuestra|app de|lista de|viernes|sábado|domingo|hoy|mañana|ven|gente)(?!\p{L})/iu;
 /** Why a text may not go out, in plain Spanish. Empty = it may. The same for what the factory writes and for what the owner changes. */
 export function kongCaptionProblems(caption: string, hashtags: readonly string[], facts: KongFacts): string[] {
@@ -111,7 +119,7 @@ export function kongCaptionProblems(caption: string, hashtags: readonly string[]
   if (!lines[0]?.trim() || lines[0].length > 150 || lines[0].includes("kongnightlife")) out.add("La primera línea tiene que ser el gancho, de 150 letras como mucho.");
   if (caption.split(KONG_CTA).length !== 2 || /kongnightlife/i.test(body)) out.add(`Lleva una sola vez «${KONG_CTA}».`);
   for (const [bad, why] of FORBIDDEN) if (bad.test(own) || bad.test(tags)) out.add(why);
-  for (const match of own.match(HOURS) ?? []) if (!facts.hours.some(hour => hour.toLowerCase().replace(/\s/g, "") === match.toLowerCase().replace(/[\s.]/g, ""))) out.add(`KONG no confirma la hora «${match.trim()}».`);
+  for (const match of unconfirmedHours(own, facts.hours)) out.add(`KONG no confirma la hora «${match.trim()}».`);
   if (/\bapps?\b/i.test(own.replace(/the all-in-one app\b/gi, ""))) out.add("De KONG se dice «the all-in-one app».");
   if (SPANISH.test(own)) out.add("El texto va en inglés.");
   const lists = own.match(/guest[\s-]*list/gi)?.length ?? 0;
@@ -131,7 +139,7 @@ export function kongYoutubeTitleProblems(title: string, facts: KongFacts): strin
   const out = new Set<string>(); let own = title; for (const name of [...facts.titles, ...facts.venues].sort((a, b) => b.length - a.length)) own = own.split(name).join(" ");
   if (!title.trim() || title.length > 90 || /[\n<>]/.test(title)) out.add("El título de YouTube lleva de 1 a 90 letras, sin < ni >.");
   for (const [bad, why] of FORBIDDEN) if (bad.test(own)) out.add(why); if (/#|kongnightlife/i.test(own)) out.add("El título de YouTube va sin hashtags ni enlaces."); if (SPANISH.test(own)) out.add("El título de YouTube va en inglés.");
-  for (const match of own.match(HOURS) ?? []) if (!facts.hours.some(hour => hour.toLowerCase().replace(/\s/g, "") === match.toLowerCase().replace(/[\s.]/g, ""))) out.add(`KONG no confirma la hora «${match.trim()}».`);
+  for (const match of unconfirmedHours(own, facts.hours)) out.add(`KONG no confirma la hora «${match.trim()}».`);
   const lists = own.match(/guest[\s-]*list/gi)?.length ?? 0; if (lists && (!facts.guestlistFor || !own.includes(WHO[facts.guestlistFor]) || (facts.guestlistFor === "ladies" && (own.match(/LADIES GUESTLIST/g)?.length ?? 0) !== lists))) out.add("El título no dice bien para quién es la guestlist.");
   return [...out];
 }
@@ -146,8 +154,8 @@ const when = (event: KongEvent) => longDate(event.startsAt) + (event.hourKnown ?
 export function kongCaption(events: readonly KongEvent[], guestlistFor: KongGuestlist, variant: KongVariant): { caption: string; hashtags: string[] } {
   const who = guestlistFor && WHO[guestlistFor], entry = guestlistFor ? "Complimentary entry through KONG, the all-in-one app." : events.every(event => kongClub(event.venue).tables) ? "Promo tables on KONG, the all-in-one app." : "See it on KONG, the all-in-one app."; let lines: string[];
   if (events.length === 1) { const [event] = events; lines = variant === "a" ? [who ? `${who}: ${place(event)}` : `${place(event)}, ${shortDate(event.startsAt)}`, when(event) + ".", entry] : [`Who are you bringing to ${event.title}?`, `${who ? `${who}: ` : ""}${place(event)}, ${when(event)}.`, entry]; }
-  else { const rows = events.map(event => `• ${place(event)}, ${shortDate(event.startsAt)}`); lines = variant === "a" ? [who ? `${who}: ${events.length} nights in Miami` : `${events.length} nights in Miami, all on KONG`, ...rows, entry] : ["Which night are you picking?", ...(who ? [`${who}:`] : []), ...rows, entry]; }
-  const tags = [...events.flatMap(event => event.artists.slice(0, events.length > 1 ? 1 : 3)).map(tagOf), ...events.map(event => kongClub(event.venue).tag)].filter((tag): tag is string => !!tag && tag.length > 2), seen = new Set<string>(), hashtags: string[] = [];
+  else { const rows = events.map(event => `• ${place(event)}, ${shortDate(event.startsAt)}`), cities = new Set(events.map(event => event.city)), [city] = cities, where = cities.size === 1 && city ? `in ${city}` : `at ${events[0].venue}`; lines = variant === "a" ? [who ? `${who}: ${events.length} nights ${where}` : `${events.length} nights ${where}, all on KONG`, ...rows, entry] : ["Which night are you picking?", ...(who ? [`${who}:`] : []), ...rows, entry]; }
+  const tags = [...events.flatMap(event => event.artists.filter(name => !/\s(?:&|and|x)\s/i.test(name)).slice(0, events.length > 1 ? 1 : 3)).map(tagOf), ...events.map(event => kongClub(event.venue).tag)].filter((tag): tag is string => !!tag && tag.length > 2), seen = new Set<string>(), hashtags: string[] = [];
   // The club and Miami always fit: names of artists give way first.
   const clubs = [...new Set(events.map(event => kongClub(event.venue).tag))]; for (const tag of [...clubs, "#Miami", ...tags, "#MiamiEvents", "#MiamiMusic", "#MiamiParty"]) if (!seen.has(tag.toLowerCase()) && hashtags.length < 8) { seen.add(tag.toLowerCase()); hashtags.push(tag); }
   return { caption: `${lines.join("\n")}\n\n${KONG_CTA}`, hashtags };

@@ -72,6 +72,7 @@ test("the week on a phone and on a computer, with the real app and a made-up ser
     if (hold) await hold;
     if (mode === "session") return res.status(401).json({ error: "Authentication required" }); if (mode === "broken") return res.status(500).json({ error: "secreto interno" }); if (mode === "html") return res.type("html").send("<html></html>"); if (mode === "owner") return res.status(403).json({ error: "no" }); next();
   });
+  app.get("/api/kong-social/enabled", (_req, res) => res.json({ enabled: mode !== "off" }));
   app.get("/api/kong-social/week", (req, res) => res.json(mode === "off" ? { enabled: false, weekOf: week, items: [], accounts: [], missing: [] } : { enabled: true, weekOf: req.query.weekOf ?? week, items: (req.query.weekOf ?? week) === week ? items : [], accounts, missing: lacking }));
   const find = req => items.find(row => row.id === req.params.id), swap = row => { items = items.map(old => old.id === row.id ? row : old); return row; };
   app.post("/api/kong-social/approve", (req, res) => { const approved = [], changed = []; req.body.ids.forEach((id, index) => { const row = items.find(item => item.id === id); if (row?.hash !== req.body.hashes[index]) changed.push(id); else { approved.push(id); swap({ ...row, state: "approved", approvedHash: row.hash }); } }); res.json({ items: items.filter(row => req.body.ids.includes(row.id)), approved, changed }); });
@@ -188,6 +189,8 @@ test("the week on a phone and on a computer, with the real app and a made-up ser
   await t.test("a light phone looks the same, and the office menu leads here", async () => {
     items = full(); const light = await visit(390, 844, { colorScheme: "light" }); await card(light, "video-lunes").waitFor(); assert.equal(await light.getByTestId("kong-social").evaluate(node => getComputedStyle(node).backgroundColor), "rgb(0, 0, 0)"); await light.context().close();
     for (const [width, height] of [[390, 844], [1440, 900]]) { const page = await visit(width, height); await page.goto(`${url}/agents-office`); const link = page.getByTestId("open-kong-social"); await link.waitFor({ timeout: 60_000 }); const box = await link.boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= width, "the link is inside the screen"); await shot(page, `${width}-menu-oficina`); await link.click(); await page.getByTestId("kong-social").waitFor(); await page.context().close(); }
+    // Off in this server: no button that leads to an empty page.
+    mode = "off"; const quiet = await visit(1440, 900), told = quiet.waitForResponse(/kong-social\/enabled/); await quiet.goto(`${url}/agents-office`); await told; await quiet.getByTestId("open-kong-crew").waitFor({ timeout: 60_000 }); await quiet.waitForTimeout(300); assert.equal(await quiet.getByTestId("open-kong-social").count(), 0); await quiet.context().close();
   });
   assert.deepEqual(errors.filter(text => !/WebGL/i.test(text)), []);
 });
