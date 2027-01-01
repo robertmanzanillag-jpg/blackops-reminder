@@ -74,10 +74,12 @@ export function createScoutMoney(deps: { owner: string; store: Pick<ScoutStore, 
   const ids = (key: string) => ({ ledger: `scouts:${scoutSha(key)}`, authority: `api:scouts:${scoutSha(key)}` });
   /** Safe to repeat: the real cost is written down first, and what a shared account had already closed is taken as it is. */
   const close = async (key: string, microUsd: number, evidence: string) => {
-    await store.run(c => c.query("UPDATE scout_spend SET actual_micro_usd = $2 WHERE key = $1 AND state = 'held'", [key, microUsd]));
-    const book = await accounts(), id = ids(key), row = await book.ledger.reservation(id.ledger); let amount = Math.min(microUsd, row?.reservedMicroUsd ?? microUsd);
+    const own = await store.run(async c => (await c.query("UPDATE scout_spend SET actual_micro_usd = $2 WHERE key = $1 AND state = 'held' RETURNING maximum_micro_usd", [key, microUsd])).rows[0]);
+    // What this team set aside is the limit too: the shared ledger may no longer have the row (another month).
+    const most = Math.min(microUsd, own ? Number(own.maximum_micro_usd) : microUsd);
+    const book = await accounts(), id = ids(key), row = await book.ledger.reservation(id.ledger); let amount = Math.min(most, row?.reservedMicroUsd ?? most);
     if (row?.status === "settled") amount = row.actualMicroUsd ?? amount; else if (row?.status === "reserved") await book.ledger.settle({ key: id.ledger, actualMicroUsd: amount, evidenceId: `scouts:${scoutSha(`${key}:${evidence}`)}` });
-    try { if (!await book.authority.settle(id.authority, amount, scoutSha(`${key}:${evidence}`))) throw Error("SCOUT_SETTLE_FAILED"); } catch (error) { if (!/^FACTORY_API_(?:RESERVATION_REQUIRED|SETTLEMENT_CONFLICT)$/.test((error as Error).message)) throw error; }
+    try { if (!await book.authority.settle(id.authority, amount, scoutSha(`${key}:${evidence}`))) throw Error("SCOUT_SETTLE_FAILED"); } catch (error) { if (!/^FACTORY_API_(?:RESERVATION_REQUIRED|SETTLEMENT_CONFLICT|UNKNOWN_REQUIRES_RECONCILIATION)$/.test((error as Error).message)) throw error; }
     await store.run(c => c.query("UPDATE scout_spend SET state = 'settled' WHERE key = $1 AND state = 'held'", [key]));
   };
   const hold = async (key: string, purpose: string, microUsd: number) => {
@@ -96,7 +98,7 @@ export function createScoutMoney(deps: { owner: string; store: Pick<ScoutStore, 
   return {
     budget,
     /** Calls whose process died: nobody knows if they were billed, so they count whole. */
-    async recover() { const old = await store.run(async c => (await c.query("SELECT key, COALESCE(actual_micro_usd, maximum_micro_usd) AS cost FROM scout_spend WHERE owner_user_id = $1 AND state = 'held' AND created_at < $2 ORDER BY created_at LIMIT 50", [owner, new Date(now() - HELD_MS)])).rows); for (const row of old) await close(row.key, Number(row.cost), "sin respuesta"); return old.length; },
+    async recover() { const old = await store.run(async c => (await c.query("SELECT key, COALESCE(actual_micro_usd, maximum_micro_usd) AS cost FROM scout_spend WHERE owner_user_id = $1 AND state = 'held' AND created_at < $2 ORDER BY created_at LIMIT 50", [owner, new Date(now() - HELD_MS)])).rows); let failed: unknown; for (const row of old) try { await close(row.key, Number(row.cost), "sin respuesta"); } catch (error) { failed ??= error; } if (failed) throw failed; return old.length; },
     async call(raw: ScoutCall, signal?: AbortSignal): Promise<ScoutAnswer> {
       const input = { ...raw, key: named(raw.key) };
       const price = (await accounts().catch(() => { throw new ScoutMoneyError("NO_MONEY", "la caja de la oficina no está disponible"); })).price;
