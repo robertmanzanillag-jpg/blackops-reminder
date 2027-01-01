@@ -43,6 +43,10 @@ las 10". With `KONG_TECH_WATCH_V2` off a night without news has no report on pur
   so while it runs the server keeps one call to itself open. That call never starts a round, there is one chain of them
   whoever is waiting, and a fixed maximum in each round.
 
+- **The Social Hub shares the clock, not the turn.** With `SOCIAL_HUB_SCHEDULER=on` each call also gives the hub one visit (publish what
+  is due, read metrics every 6 hours). It starts when KONG's round has ended, failed, hung past its limit or was not due, KONG's answer does
+  not wait for it, and the server is kept awake for it four minutes at most. The looks after a busy turn give it no visit of their own. If KONG lacks a setting, the hub still gets its visit.
+
 ## Reasons to refuse
 
 GitHub's job goes first, so it is always this app that waits. `refused` says it in Spanish:
