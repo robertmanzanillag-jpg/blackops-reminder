@@ -24,6 +24,7 @@ export default defineConfig({
     "!blackops_ai_provider_ledger",
     "!kong_social_*",
     "!office_*",
+    "!scout_*",
     "!software_factory_*",
     "!user_sessions",
   ],

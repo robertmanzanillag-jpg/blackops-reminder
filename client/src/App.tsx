@@ -26,6 +26,7 @@ const ToolsPage = lazy(() => import("@/pages/tools"));
 const AgentsOfficePage = lazy(() => import("@/pages/agents-office"));
 const KongCrewPage = lazy(() => import("@/pages/kong-crew"));
 const KongSocialPage = lazy(() => import("@/pages/kong-social"));
+const ScoutsKongPage = lazy(() => import("@/pages/scouts-kong"));
 const AgentChatPage = lazy(() => import("@/pages/agent-chat"));
 const RevenueEnginePage = lazy(() => import("@/pages/revenue-engine-simple"));
 const RevenueEngineAdvancedPage = lazy(() => import("@/pages/revenue-engine"));
@@ -106,7 +107,7 @@ function AuthenticatedRouter() {
 
   return (
     <>
-      <div className={`${path === "/agents-office/kong" || path === "/agents-office/redes-kong" ? "absolute" : "fixed"} right-3 top-3 z-50 flex items-center gap-2 rounded-lg border border-white/10 bg-black/80 px-2 py-1 text-xs text-zinc-300 backdrop-blur`}>
+      <div className={`${path === "/agents-office/kong" || path === "/agents-office/redes-kong" || path === "/agents-office/scouts" ? "absolute" : "fixed"} right-3 top-3 z-50 flex items-center gap-2 rounded-lg border border-white/10 bg-black/80 px-2 py-1 text-xs text-zinc-300 backdrop-blur`}>
         <span className="max-w-[160px] truncate">{auth.user?.username || auth.user?.id}</span>
         {auth.usingDevFallback && <span className="rounded border border-amber-400/30 px-1.5 py-0.5 text-amber-200">dev</span>}
         {auth.sessionBacked && (
@@ -134,6 +135,7 @@ function AuthenticatedRouter() {
           <Route path="/agents-office/panel" component={AgentsOfficePage} />
           <Route path="/agents-office/kong" component={KongCrewPage} />
           <Route path="/agents-office/redes-kong" component={KongSocialPage} />
+          <Route path="/agents-office/scouts" component={ScoutsKongPage} />
           <Route path="/agent-chat" component={AgentChatPage} />
           <Route path="/revenue-engine/advanced" component={RevenueEngineAdvancedPage} />
           <Route path="/revenue-engine" component={RevenueEnginePage} />

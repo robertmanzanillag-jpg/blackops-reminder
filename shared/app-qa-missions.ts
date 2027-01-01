@@ -1,5 +1,5 @@
 export const QA_MISSIONS = [
-  { id: 'direction', label: 'Dirección y equipo', paths: ['/', '/dashboard', '/assistant', '/ceo', '/agents-office', '/agents-office/panel', '/agents-office/kong', '/agents-office/redes-kong', '/agent-chat'] },
+  { id: 'direction', label: 'Dirección y equipo', paths: ['/', '/dashboard', '/assistant', '/ceo', '/agents-office', '/agents-office/panel', '/agents-office/kong', '/agents-office/redes-kong', '/agents-office/scouts', '/agent-chat'] },
   { id: 'business', label: 'Negocio y finanzas', paths: ['/revenue-engine', '/revenue-engine/advanced', '/dropshipping-ceo', '/portfolio', '/portfolio/:symbol'] },
   { id: 'operations', label: 'Producto y operaciones', paths: ['/tools', '/projects', '/automations', '/code-agent', '/github-agent', '/app-qa-agent'] },
   { id: 'trust', label: 'Seguridad y legal', paths: ['/cybersecurity-agent', '/legal-compliance'] },

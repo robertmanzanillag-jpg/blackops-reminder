@@ -1,3 +1,5 @@
+import { policyOpenAiPrice } from "../server/ai-model-pricing";
+import { createScoutMoney } from "../server/scouts-kong-money";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -85,11 +87,32 @@ test("source inventory: the reserve is display only and no OpenAI/Claude generat
   assert.deepEqual(using(/new OpenAI\(/).filter(path => !/guardFactoryOpenAiClient/.test(readFileSync(path, "utf8"))), []);
   // Raw endpoints: every file here is a guarded transport or the free token-count endpoint. A new one needs review.
   assert.deepEqual(using(/https:\/\/api\.openai\.com/), ["server/ai-provider-credit-cooldown.ts", "server/factory-api-sdk.ts", "server/kong-cloud-budget.ts", "server/office-openai.ts",
-    "server/software-factory-openai-count.ts", "server/software-factory-openai-transport.ts", "server/software-factory-openai.ts"]);
+    "server/scouts-kong-money.ts", "server/software-factory-openai-count.ts", "server/software-factory-openai-transport.ts", "server/software-factory-openai.ts"]);
+  // "Scouts KONG" has one paid call, because the guarded transport has no price for web search. Its behaviour is tested below.
+  const scouts = readFileSync("server/scouts-kong-money.ts", "utf8"); assert.equal(scouts.match(/api\.openai\.com/gi)?.length, 1); assert.equal(scouts.match(/\bfetch\)?\(/g)?.length, 1, "one way out");
+  assert.ok(scouts.indexOf("await hold(input.key, input.purpose, maximum)") > 0 && scouts.indexOf("await hold(input.key") < scouts.indexOf("https://api.openai.com/v1/responses"));
   assert.deepEqual(using(/https:\/\/api\.anthropic\.com/), ["server/kong-api-checks.ts", "server/office-anthropic-credits.ts", "server/software-factory-anthropic.ts"]);
   // Reviewed 2026-12-31: the only paid call there is a new session. It starts after the whole maximum is set aside in both budgets, with its own limit.
   const checks = readFileSync("server/kong-api-checks.ts", "utf8"), paid = checks.split('claude("POST", "sessions",');
   assert.equal(paid.length, 2);
   assert.match(paid[0], /if \(!await deps\.money\.hold\(key, KONG_API_CHECK_HOLD_MICRO_USD\)/); assert.match(paid[1].slice(0, 400), /budget: \{ type: "limit"/);
   assert.match(readFileSync("server/kong-check-money.ts", "utf8"), /if \(!await authority\.reserve\(/);
+});
+
+/** The accounts of "Scouts KONG" in memory, with the answers that each of them gives. */
+function scoutsMoney(over: { monthly?: boolean; shared?: boolean; input?: number } = {}) {
+  const spend: any[] = [], reserved: Array<[string, string, number]> = [], order: string[] = [], rows = new Map<string, any>(), now = Date.parse("2027-01-15T15:00:00Z"); let calls = 0;
+  const query = async (sql: string, values: any[] = []) => { if (/^INSERT INTO scout_spend/.test(sql)) { spend.push({ key: values[0], maximum: values[4], actual: null }); return { rows: [] }; } if (/^UPDATE scout_spend/.test(sql)) { const row = spend.find(item => item.key === values[0]); if (row && values.length > 1) row.actual = values[1]; return { rows: [] }; } if (/^SELECT 1 FROM scout_spend/.test(sql)) return { rows: spend.filter(item => item.key === values[0]) }; if (/GROUP BY 1/.test(sql)) return { rows: [] }; const n = spend.reduce((sum, row) => sum + (row.actual ?? row.maximum), 0); return { rows: [{ n, today: n, over: spend.some(row => row.actual > row.maximum) }] }; };
+  const store = { run: async (work: any) => work({ query, release() {} }), settings: async () => ({}) } as any, price = policyOpenAiPrice("gpt-6-luna", {})!;
+  const ledger = { reserve: async (input: any) => { if (over.shared === false) throw Error("CREDIT_UNAVAILABLE"); reserved.push(["shared", input.key, input.maximumMicroUsd]); order.push("shared"); rows.set(input.key, { status: "reserved", reservedMicroUsd: input.maximumMicroUsd }); return { admitted: true, reservation: {} }; }, settle: async (input: any) => { Object.assign(rows.get(input.key), { status: "settled", actualMicroUsd: input.actualMicroUsd }); }, reservation: async (key: string) => rows.get(key) ?? null, executionWindow: async () => 1000, paceSnapshot: async () => ({ ledgerId: "x", grantMicroUsd: 150e6, observedAt: "2027-01-01T00:00:00.000Z", expiresAt: "2027-02-01T00:00:00.000Z", rows: [] }) } as any;
+  const authority = { reserve: async (key: string, _sha: string, n: number) => { if (over.monthly === false) return false; reserved.push(["monthly", key, n]); order.push("monthly"); return true; }, settle: async () => true, left: async () => 150e6 };
+  const money = createScoutMoney({ owner: "o", store, now: () => now, accounts: async () => ({ ledger, authority, price, apiKey: "sk-test-not-a-real-key-000000" }), fetch: (async () => { calls++; order.push("call"); return Response.json({ id: "r", model: "gpt-6-luna", status: "completed", usage: { input_tokens: over.input ?? 200_000, output_tokens: 1000, total_tokens: (over.input ?? 200_000) + 1000, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } }, output: [{ type: "web_search_call", action: {} }, { type: "message", content: [{ type: "output_text", text: "{}" }] }] }); }) as typeof fetch });
+  return { money, reserved, order, spend, calls: () => calls, search: (key: string) => money.call({ purpose: "p", key, system: "s", input: "i", maxOutputTokens: 1000, search: { blocked: [] } }).then(() => "ok", (error: any) => error.code as string) };
+}
+test("source inventory, Scouts KONG: nothing leaves before its whole maximum is set aside in both accounts, and a refusal of either stops it", async () => {
+  const good = scoutsMoney(); assert.equal(await good.search("a"), "ok"); assert.deepEqual(good.order, ["monthly", "shared", "call"]); for (const [account, , amount] of good.reserved) assert.equal(amount, 74_500, `${account}: 256,000 tokens at the dearest rate, the answer and one search`); assert.deepEqual(good.spend.map(row => [row.maximum, row.actual]), [[74_500, 30_500]]); assert.equal(await good.search("a"), "REPEATED"); assert.equal(good.calls(), 1);
+  for (const refusal of [{ monthly: false }, { shared: false }]) { const no = scoutsMoney(refusal); assert.equal(await no.search("a"), "NO_MONEY"); assert.equal(no.calls(), 0); assert.deepEqual(no.spend.map(row => row.actual), [0]); }
+});
+test("source inventory, Scouts KONG: 2 USD a day is never passed", async () => {
+  const day = scoutsMoney(), ends: string[] = []; for (let index = 0; index < 90; index++) ends.push(await day.search(`k${index}`)); const spent = day.spend.reduce((sum, row) => sum + row.actual, 0); assert.ok(spent <= 2_000_000 && spent > 1_900_000, String(spent)); assert.equal(day.calls(), ends.filter(end => end === "ok").length); assert.equal(ends.at(-1), "NO_MONEY");
 });
