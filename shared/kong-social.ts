@@ -5,6 +5,9 @@ export const KONG_SOCIAL_NETWORKS = ["facebook", "instagram", "tiktok", "youtube
 export type KongNetwork = (typeof KONG_SOCIAL_NETWORKS)[number];
 export const KONG_NETWORK_NAME: Record<KongNetwork, string> = { facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 export type KongSocialKind = "flyer_photo" | "flyer_video" | "real_video";
+/** The owner's first day in a network (in Miami). Before it nothing of KONG is planned, asked for or sent there. */
+export const KONG_STARTS: Partial<Record<KongNetwork, string>> = { instagram: "2027-01-04" };
+export const kongTooEarly = (row: { networks: readonly KongNetwork[]; slotAt: string }) => row.networks.length > 0 && row.networks.every(network => kongDay(row.slotAt) < (KONG_STARTS[network] ?? ""));
 /** The kinds of video that are compared. The photo of Facebook stays apart. */
 export const KONG_FORMATS = ["animated", "still", "short", "hook", "club", "list"] as const;
 export type KongFormat = (typeof KONG_FORMATS)[number] | "photo";
@@ -31,20 +34,22 @@ export type KongSocialItem = {
   /** TikTok is always programmed by hand. Null = still to do. */
   tiktok?: { media: null; scheduledAt: string | null; url?: string | null };
   /** What is there now: text, file, networks and time. An approval is worth only for the one that the owner saw. */
-  hash: string; approvedHash?: string;
+  hash: string; approvedHash?: string; /** "standing": by "Publicar solo", and not by a tap of his. */ approvedBy?: "owner" | "standing"; /** With "Publicar solo" on: why this one still waits for him. */ waits?: string;
   experiment?: { variable: KongVariable; variant: string }; results?: { at24h?: KongMetrics; at7d?: KongMetrics };
 };
 /** The same post made for several networks (each one is its own piece in the queue) is one thing for the owner: he sees and counts it once. */
 export const kongGroupKey = (item: Pick<KongSocialItem, "slotAt" | "kind" | "format" | "eventIds" | "venue">) => [Date.parse(item.slotAt), item.kind === "flyer_photo" ? "photo" : ["still", "short", "hook", "list"].includes(kongFormatOf(item)) ? kongFormatOf(item) : "video", item.venue, [...item.eventIds].sort().join()].join("|");
 export type KongAccount = { network: KongNetwork; label: string; connected: boolean };
 /** What is known of each kind of post in one network. `posts` went out; `measured` of them have their views of the first day; `views` is the one in the middle. */
-export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; text: string };
+export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; /** Only seems better for now. */ hint?: KongFormat | null; text: string };
 /** `proposal`: pieces that still wait for his yes and could take another kind. Nothing changes until he says so. */
-export type KongWeek = { enabled: boolean; weekOf: string; items: KongSocialItem[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; proposal?: { id: string; hash: string; format: KongFormat }[] };
+export type KongWeek = { enabled: boolean; weekOf: string; items: KongSocialItem[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; proposal?: { id: string; hash: string; format: KongFormat }[]; /** One line for the week: a network that has not started. */ note?: string; auto?: KongAuto };
+/** "Publicar solo": off until the owner switches it on in his own session. `at`: the last time that he touched it. */
+export type KongAuto = { on: boolean; at: string | null };
 export type KongReport = {
   day: string; generatedAt: string | null;
-  published: { id: string; at: string; networks: KongNetwork[]; title: string; url?: string }[] | null;
-  results: string[] | null; waiting: number | null; failures: { title: string; reason: string }[] | null;
+  published: { id: string; at: string; networks: KongNetwork[]; title: string; url?: string; /** It went out by "Publicar solo". */ alone?: boolean }[] | null;
+  results: string[] | null; waiting: number | null; failures: { title: string; reason: string; alone?: boolean }[] | null;
   scouts: { written: number | null; replies: number | null };
 };
 /** One event as KONG tells it. What KONG does not say is null and is never filled in. */

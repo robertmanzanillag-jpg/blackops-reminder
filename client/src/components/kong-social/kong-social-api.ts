@@ -1,4 +1,4 @@
-import type { KongApproveAnswer, KongFormat, KongHandNetwork, KongMySongs, KongMyVideos, KongSongNames, KongPiece, KongPieceEdit, KongReport, KongWeek } from "./kong-social-types";
+import type { KongApproveAnswer, KongAutoAnswer, KongFormat, KongHandNetwork, KongMySongs, KongMyVideos, KongSongNames, KongPiece, KongPieceEdit, KongReport, KongWeek } from "./kong-social-types";
 
 export const KONG_SOCIAL_API = "/api/kong-social";
 /** no-answer: it may have arrived, nobody knows. */
@@ -37,6 +37,9 @@ export const markScheduled = (piece: KongPiece, network: KongHandNetwork, schedu
 /** Where the post is, pasted by him. null takes it away. */
 export const savePieceLink = (piece: KongPiece, network: KongHandNetwork, url: string | null) => ask<{ item: KongPiece }>(`/items/${encodeURIComponent(piece.id)}/${network}-link`, one, { hash: piece.hash, url });
 export const changeFormats = (changes: { id: string; hash: string; format: KongFormat }[]) => ask<{ items: KongPiece[]; changed: string[] }>("/formats", answer => Array.isArray(answer?.items) && Array.isArray(answer.changed), { changes });
+const auto = (answer: any) => typeof answer?.auto?.on === "boolean";
+export const switchAuto = (on: boolean) => ask<KongAutoAnswer>("/auto", auto, { on });
+export const stopAll = () => ask<KongAutoAnswer>("/stop", auto, {});
 export const rejectPiece = (piece: KongPiece) => ask<{ item: KongPiece }>(`/items/${encodeURIComponent(piece.id)}/reject`, one, { hash: piece.hash });
 const videos = (answer: any) => Array.isArray(answer?.clips) && Array.isArray(answer.venues), songs = (answer: any) => Array.isArray(answer?.songs) && Array.isArray(answer.djs);
 export const readVideos = () => ask<KongMyVideos>("/clips", videos);

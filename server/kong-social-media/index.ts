@@ -31,6 +31,8 @@ export type KongPieceInput = {
   clipStart?: number; clipEnd?: number;
   /** false = without "kongnightlife.com" on the picture (TikTok). */
   webAddress?: boolean;
+  /** The video may not weigh more than this: it is made again from its own master, in two passes. */
+  maxBytes?: number;
   /** "2160p" = 2160x3840 for YouTube and Facebook, only when the clip really is that large; otherwise the piece comes in 1080x1920. */
   resolution?: "1080p" | "2160p";
 };
@@ -176,6 +178,17 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
   await run("ffmpeg", args, 20 * 60_000);
 }
 
+/** The same video in a smaller file: same size in pixels, and every bit where it is seen most. Over 30 frames it keeps one of every two. */
+async function lighten(master: string, folder: string, out: string, seconds: number, max: number): Promise<void> {
+  const info = await probe(master, "del video"), fps = rate(info.fps) > 31 ? rate(info.fps) / 2 : 0, sound = info.audio ? 128_000 : 0, log = join(folder, "pass");
+  for (const part of [0.96, 0.88, 0.78]) {
+    const bits = Math.floor(max * 8 * part / seconds - sound); if (bits < 300_000) break;
+    const pass = (n: 1 | 2) => run("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-filter_threads", "2", "-i", `file:${master}`, "-map", "0:v:0", ...(n === 2 && sound ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", String(sound)] : ["-an"]), ...(fps ? ["-r", String(fps)] : []), "-c:v", "libx264", "-preset", "slow", "-rc-lookahead", "30", "-b:v", String(bits), "-maxrate", String(bits * 3), "-bufsize", String(bits * 4), "-pass", String(n), "-passlogfile", log, "-threads", "2", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", "120", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", ...(n === 1 ? ["-f", "null", "-"] : ["-movflags", "+faststart", "-f", "mp4", out])], 10 * 60_000);
+    await pass(1); await pass(2); if ((await stat(out)).size <= max) return;
+  }
+  hold(`el video no cabe en ${(max / 1e6).toFixed(1)} MB sin perder demasiada calidad`);
+}
+
 async function photo(canvas: Canvas, layers: Layer[], out: string): Promise<void> {
   const { W, H } = canvas, parts = await Promise.all(layers.map(async layer => {
     // sharp refuses a part outside the canvas: keep only what is inside.
@@ -231,8 +244,9 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   const folder = await mkdtemp(join(outDir, ".parts-")), extension = canvas.video ? "mp4" : "jpg", draft = join(folder, `piece.${extension}`);
   try {
     if (canvas.video) await encode(folder, canvas, design.layers, design.seconds, draft, clip, input.songPath ? { path: input.songPath, from } : null); else await photo(canvas, design.layers, draft);
-    const file = await readFile(draft), sha256 = createHash("sha256").update(file).digest("hex"), path = join(outDir, `${sha256}.${extension}`);
-    await rename(draft, path);
+    let done = draft; if (canvas.video && input.maxBytes && (await stat(draft)).size > input.maxBytes) { done = join(folder, "light.mp4"); await lighten(draft, folder, done, design.seconds, input.maxBytes); }
+    const file = await readFile(done), sha256 = createHash("sha256").update(file).digest("hex"), path = join(outDir, `${sha256}.${extension}`);
+    await rename(done, path);
     return { path, sha256, width: canvas.W * canvas.scale, height: canvas.H * canvas.scale, ...(canvas.video ? { seconds: design.seconds } : {}), layout: used, audio: canvas.video && input.songPath ? "song" : "none", bytes: file.length };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }

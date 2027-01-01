@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { KONG_SOCIAL_API, KongSocialError, readReport } from "./kong-social-api";
-import { KONG_FORMAT_NAME, NETWORK_NAME, UNKNOWN, addDays, count, dayName, dayOf, hourOf, networkList, readNumber } from "./kong-social-model";
-import { focus, other } from "./kong-social-piece";
-import type { KongWeek, KongWorking } from "./kong-social-types";
+import { KONG_FORMAT_NAME, NETWORK_NAME, UNKNOWN, addDays, count, dayName, dayOf, hourOf, networkList, readNumber, whenOf } from "./kong-social-model";
+import { focus, main, other } from "./kong-social-piece";
+import type { KongAuto, KongWeek, KongWorking } from "./kong-social-types";
 
 export function Missing({ rows }: { rows: string[] }) {
   return <section aria-labelledby="kong-missing" id="falta" className="scroll-mt-4 rounded-2xl border border-[#25212f] bg-[#100d16] p-4" data-testid="kong-social-missing">
@@ -14,6 +14,16 @@ export function Missing({ rows }: { rows: string[] }) {
   </section>;
 }
 
+/** His standing yes. What it does is said before he switches it on, and stopping everything asks once more. */
+export function AutoPanel({ auto, queued, busy, onSwitch, onStop }: { auto: KongAuto; queued: number; busy: boolean; onSwitch: (on: boolean) => void; onStop: () => void }) {
+  const [asking, setAsking] = useState(false), said = auto.at ? ` ${auto.on ? "Lo encendiste" : "Lo apagaste"} tú el ${whenOf(auto.at)}` : "";
+  return <section aria-labelledby="kong-auto" className={`mb-4 rounded-2xl border bg-[#100d16] p-4 ${auto.on ? "border-[#a274ff]" : "border-[#4a4458]"}`} data-testid="kong-social-auto" data-on={auto.on}>
+    <h2 id="kong-auto" className="text-lg font-semibold">Publicar solo: {auto.on ? "encendido" : "apagado"}</h2>
+    <p className="mt-1 max-w-2xl text-[15px] leading-snug text-[#c4bfd2]">{auto.on ? "Lo que hace el equipo sale a su hora sin esperar tu sí. Lo ves aquí al menos dos horas antes y puedes pulsar «No publicar». Lo que cambies tú espera tu sí." : "Cada pieza espera tu sí. Si lo enciendes, lo que hace el equipo con los eventos de KONG sale a su hora, y aquí lo puedes parar."}{said}</p>
+    {asking ? <div role="group" aria-label="Parar todo" className="mt-3"><p className="text-[15px] leading-snug text-[#ffb98a]">¿Parar todo? Apaga «Publicar solo» y saca de la cola también lo que aprobaste tú. Todo vuelve a esperar tu sí.</p><div className="mt-2 flex flex-wrap gap-2"><Button className={`${main} bg-[#b4232f] hover:bg-[#c92d3a]`} disabled={busy} onClick={() => { setAsking(false); onStop(); }}>Sí, parar todo</Button><Button variant="outline" className={other} onClick={() => setAsking(false)}>No</Button></div></div>
+      : <div className="mt-3 flex flex-wrap gap-2"><Button variant={auto.on ? "outline" : undefined} className={auto.on ? other : main} disabled={busy} onClick={() => onSwitch(!auto.on)}>{auto.on ? "Apagar" : "Encender"}</Button>{(auto.on || queued > 0) && <Button variant="outline" className={`${other} border-[#ff3347] text-[#ff8b96]`} disabled={busy} onClick={() => setAsking(true)}>Parar todo</Button>}</div>}
+  </section>;
+}
 /** What was tried in each network and what can be said of it today. */
 export function Working({ rows }: { rows: KongWorking[] }) {
   const tried = rows.filter(row => row.formats.length), quiet = rows.filter(row => !row.formats.length);
@@ -51,10 +61,10 @@ export function DailyReport({ now }: { now: number }) {
       : query.isError ? <div role="alert" className="mt-4 space-y-3 text-[15px]"><p>No se pudo leer el reporte. {query.error instanceof KongSocialError ? query.error.message : ""}</p><Button variant="outline" className={other} onClick={() => void query.refetch()}>Volver a leer</Button></div>
         : !report!.generatedAt ? <p className="mt-4 text-[15px] text-[#c4bfd2]">{day === today ? "Todavía no está escrito." : "Ese día no hubo reporte."}</p>
           : <dl className="mt-4 space-y-4">
-            <Row title="Publicado">{!report!.published ? unknown : !report!.published.length ? "Nada." : <ul className="space-y-2">{report!.published.map(row => <li key={row.id}>{hourOf(row.at)} · {row.title}, en {networkList(row.networks)}{row.url && /^https:\/\//.test(row.url) && <> <a href={row.url} target="_blank" rel="noreferrer" className={`text-[#c9b2ff] underline underline-offset-4 ${focus}`}>Ver<span className="sr-only"> {row.title} en la red</span></a></>}</li>)}</ul>}</Row>
+            <Row title="Publicado">{!report!.published ? unknown : !report!.published.length ? "Nada." : <ul className="space-y-2">{report!.published.map(row => <li key={row.id}>{hourOf(row.at)} · {row.title}, en {networkList(row.networks)}{row.alone && " (salió solo)"}{row.url && /^https:\/\//.test(row.url) && <> <a href={row.url} target="_blank" rel="noreferrer" className={`text-[#c9b2ff] underline underline-offset-4 ${focus}`}>Ver<span className="sr-only"> {row.title} en la red</span></a></>}</li>)}</ul>}</Row>
             <Row title="Qué funcionó">{!report!.results ? unknown : !report!.results.length ? "Todavía no hay resultados." : <ul className="space-y-1">{report!.results.map(row => <li key={row}>{row}</li>)}</ul>}</Row>
             <Row title="Esperan tu sí">{typeof report!.waiting !== "number" ? unknown : count(report!.waiting, "pieza", "piezas")}</Row>
-            <Row title="Fallas">{!report!.failures ? unknown : !report!.failures.length ? "Ninguna." : <ul className="space-y-2">{report!.failures.map((row, index) => <li key={index}>{row.title}: {row.reason}</li>)}</ul>}</Row>
+            <Row title="Fallas">{!report!.failures ? unknown : !report!.failures.length ? "Ninguna." : <ul className="space-y-2">{report!.failures.map((row, index) => <li key={index}>{row.title}: {row.reason}{row.alone && " (iba solo)"}</li>)}</ul>}</Row>
             <Row title="Scouts">Personas a las que se escribió: {readNumber(report!.scouts?.written)}.<br />Personas que respondieron: {readNumber(report!.scouts?.replies)}.</Row>
           </dl>}
   </section>;

@@ -77,6 +77,8 @@ export const allByHand = (piece: KongPiece) => hands(piece).length === piece.net
 export const aloneNetworks = (piece: KongPiece) => piece.networks.filter(network => !hands(piece).some(hand => hand === network));
 /** What the owner pastes in TikTok. */
 export const fullText = (piece: KongPiece) => [piece.caption, hashtagText(piece.hashtags)].filter(Boolean).join("\n\n");
+/** "Publicar solo" gave it its yes, and it has not gone out yet. */
+export const goesAlone = (piece: KongPiece) => isApproved(piece) && piece.approvedBy === "standing";
 export const isApproved = (piece: KongPiece) => piece.state === "approved" || piece.state === "queued";
 /** Why it does not go out, in plain words. The server says it; without its reason the screen does not make one up. */
 export function stoppedReason(piece: KongPiece): string | null {

@@ -2,7 +2,7 @@
 import express, { type Express, type Request, type Response } from "express";
 import { z } from "zod";
 import { isKongDay, KONG_FORMATS, KONG_SOCIAL_NETWORKS, kongDay, kongMonday } from "@shared/kong-social";
-import { addKongClip, addKongSong, approveKongItems, changeKongFormats, editKongItem, judgeKongClip, kongClubNames, kongComingDjs, kongReport, kongSocialEnabled, kongWeekView, linkKongByHand, markKongByHand, rejectKongItem, uploadKongClip, type KongDeps } from "./kong-social";
+import { addKongClip, addKongSong, approveKongItems, changeKongFormats, editKongItem, judgeKongClip, kongClubNames, kongComingDjs, kongReport, kongSocialEnabled, kongTiktokList, kongWeekView, linkKongByHand, orderKongAuto, markKongByHand, rejectKongItem, uploadKongClip, type KongDeps } from "./kong-social";
 import { configuredKongSocial } from "./kong-social-runtime";
 import { kongItem, KongSocialError } from "./kong-social-store";
 import { arriving, MediaRejected, oneUpload, upload } from "./social-hub/media";
@@ -39,6 +39,11 @@ export function registerKongSocialRoutes(app: Pick<Express, "get" | "post">, opt
   for (const network of ["tiktok", "instagram"] as const) door("post", `/items/:id/${network}-link`, async (req, deps) => { const input = z.object({ hash: mark, url: z.string().trim().min(8).max(500).nullable() }).strict().parse(req.body); return { item: kongItem(await linkKongByHand(deps, id(req), network, input.hash, input.url)) }; });
   // He asked for another kind of video in pieces that still wait for him.
   door("post", "/formats", async (req, deps) => { const { changes } = z.object({ changes: z.array(z.object({ id: z.string().uuid(), hash: mark, format: z.enum(KONG_FORMATS) }).strict()).min(1).max(60) }).strict().parse(req.body), done = await changeKongFormats(deps, changes); return { items: done.rows.map(row => kongItem(row)), changed: done.changed }; });
+  // "Publicar solo" and "Parar todo": his own session in this app. A call that brings a key is a machine, whoever it says it is.
+  const his = (req: Request) => { if (req.get("authorization")) throw new KongSocialError(400, "Eso solo se cambia en la pantalla, con tu sesión."); return user(req)!; };
+  door("post", "/auto", async (req, deps) => orderKongAuto(deps, z.object({ on: z.boolean() }).strict().parse(req.body).on ? "on" : "off", his(req)));
+  door("post", "/stop", async (req, deps) => { z.object({}).strict().parse(req.body); return orderKongAuto(deps, "stop", his(req)); });
+  door("get", "/tiktok", (_req, deps) => kongTiktokList(deps), () => ({ items: [] }));
   // The names of the songs to look for inside TikTok and Instagram: his private list, kept in the database and never in the code.
   const names = z.object({ songs: z.array(z.object({ dj: z.string().trim().min(1).max(80).nullable(), song: z.string().trim().min(1).max(200).nullable(), search_text: z.string().trim().min(1).max(200).nullable() })).min(1).max(500) });
   door("get", "/song-names", async (_req, deps) => ({ songs: await deps.store.songNames() }));

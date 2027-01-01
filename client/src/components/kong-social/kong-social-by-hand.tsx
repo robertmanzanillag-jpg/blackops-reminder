@@ -17,7 +17,7 @@ export function ByHandList({ pieces, files, now, busy, onDone }: { pieces: KongP
   if (!rows.length) return null;
   const copy = async (id: string, what: "song" | "text", text: string) => { let ok = true; try { await navigator.clipboard.writeText(text); } catch { ok = false; } setCopied({ id, what, text, ok }); };
   return <section id="a-mano" aria-labelledby="kong-by-hand" className="mt-6 scroll-mt-4 rounded-2xl border border-[#4a4458] bg-[#100d16] p-4" data-testid="kong-social-by-hand">
-    <h2 id="kong-by-hand" className="text-lg font-semibold">Para programar a mano{pending.length > 0 && ` (${pending.length})`}</h2>
+    <h2 id="kong-by-hand" className="text-lg font-semibold">{rows.some(row => row.network === "instagram") ? "Para programar a mano" : "Para programar en TikTok"}{pending.length > 0 && ` (${pending.length})`}</h2>
     <p className="mt-1 text-[15px] leading-snug text-[#c4bfd2]">{!pending.length ? "Ya están todas programadas." : `Descarga el video, copia el texto, busca la canción dentro de la app y prográmalo a esta hora de Miami.${rows.some(row => row.network === "instagram") ? " En Instagram va como Reel, sin compartirlo en el feed." : ""}`}</p>
     <ul className="mt-2 divide-y divide-[#25212f]">{(all ? rows : rows.slice(0, FIRST)).map(({ piece, network, id }) => {
       const media = (network === "tiktok" ? piece.tiktok?.media : null) ?? piece.media, done = !!scheduledAt(piece, network), name = `${NETWORK_NAME[network]}, ${pieceName(piece)}`, { song } = piece, mine = copied?.id === id ? copied : null, good = (what: "song" | "text") => mine?.what === what && mine.ok;

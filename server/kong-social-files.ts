@@ -4,6 +4,8 @@ import { KONG_NETWORK_NAME, type KongMedia, type KongNetwork, type KongSocialKin
 import { mediaSha256, type MediaStore } from "./social-hub/media";
 
 const MB = 1024 * 1024;
+/** TikTok is posted by hand from the browser, which takes files of 3.8 MB at most. Only TikTok's own file is made this small. */
+export const KONG_TIKTOK_MAX_BYTES = 3_600_000;
 /** YouTube and Facebook take the 4K master when there is one; the others, the 1080p one. */
 export const kongFileFor = (row: { kind: KongSocialKind; media: KongMedia | null; media4k?: KongMedia | null }, network: KongNetwork) => row.kind !== "flyer_photo" && (network === "youtube" || network === "facebook") && row.media4k ? row.media4k : row.media;
 export function kongFileProblem(network: KongNetwork, kind: KongSocialKind, file: KongMedia): string | null {

@@ -2,12 +2,13 @@
 // run again every day: new events come in, and what is already there is not touched.
 import { createHash } from "node:crypto";
 import { chooseKongFormat, kongExplores, kongInCharge, kongMedian, KONG_MIN_LIFT, KONG_MIN_SAMPLES, type KongLeads, type KongUse } from "./kong-social-formats";
-import { kongAddDays, kongCaption, kongCaptionProblems, kongClub, kongDay, kongFacts, kongFormatOf, KONG_SOCIAL_NETWORKS, kongMonday, kongTime, kongWeekend, kongYoutubeTitle, kongYoutubeTitleProblems, type KongEvent, type KongFormat, type KongMetrics, type KongNetwork, type KongSocialItem, type KongSocialKind, type KongSongName, type KongVariable, type KongVariant } from "@shared/kong-social";
+import { kongAddDays, kongCaption, kongCaptionProblems, kongClub, kongDay, kongFacts, kongFormatOf, kongTooEarly, KONG_SOCIAL_NETWORKS, kongMonday, kongTime, kongWeekend, kongYoutubeTitle, kongYoutubeTitleProblems, type KongEvent, type KongFormat, type KongMetrics, type KongNetwork, type KongSocialItem, type KongSocialKind, type KongSongName, type KongVariable, type KongVariant } from "@shared/kong-social";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** `lane`: v = video for YouTube and Facebook; i = the one for Instagram, apart because its music may be put by hand; t = TikTok's own file; p = flyer photo, only on Facebook. */
-export type KongRow = Omit<KongSocialItem, "hash"> & { day: string; lane: string; revision: number; events: KongEvent[]; /** Which layout the picture takes. */ look: number; clipId: string | null; /** Its file carries the DJ's song, from a file of the owner. */ withSong: boolean; byHand: "pending" | "scheduled" | null; /** A post that he made himself: where it is, and when it came out if the network says it. */ posted?: { url: string; ref: string | null; at: string | null } | null };
-export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand" | "posted">;
+export type KongRow = Omit<KongSocialItem, "hash"> & { day: string; lane: string; revision: number; events: KongEvent[]; /** Which layout the picture takes. */ look: number; clipId: string | null; /** Its file carries the DJ's song, from a file of the owner. */ withSong: boolean; byHand: "pending" | "scheduled" | null; /** A post that he made himself: where it is, and when it came out if the network says it. */ posted?: { url: string; ref: string | null; at: string | null } | null;
+  /** He changed it, or asked for another kind: from then on it only goes out with his own yes. */ touched?: boolean; approvedBy?: "owner" | "standing"; /** The last order about "Publicar solo" when it got its yes. */ yesSeq?: number };
+export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand" | "posted" | "touched" | "approvedBy" | "yesSeq">;
 /** Two names joined by "&" are kept as one act: a song may be known by either of them. */
 const isDj = (artist: string, dj: string) => [artist, ...artist.split(/\s+(?:&|and|x)\s+/i)].some(name => kongPlain(name) === kongPlain(dj));
 /** The owner's own file of a song, for the nights of that DJ. */
@@ -48,7 +49,7 @@ function weekendList(near: readonly KongEvent[], weekOf: string, had: (ids: stri
     for (const a of fri) for (const b of sat) for (const c of sun) { const events = [a, b, c], cost = (3 - new Set(events.map(event => kongClub(event.venue).tag)).size) * 40 + (who ? 0 : 12) + events.reduce((sum, event) => sum + kongClub(event.venue).rank, 0); if ((!best || cost < best.cost) && !had(events.map(event => event.id))) best = { events, cost }; } }
   return best?.events ?? null;
 }
-export type KongPlanInput = { now: number; weekOf: string; agenda: readonly KongEvent[]; /** Also the weeks beside it: nothing is repeated across a Monday. */ rows: readonly KongRow[]; clips: readonly KongClip[]; defaults: KongDefaults; testing: KongVariable; /** Who leads in each network, and who led some time. */ leads: KongLeads; led: Partial<Record<KongNetwork, KongFormat[]>>; /** What went out in the weeks before `rows`. */ history: readonly KongRow[]; songs: readonly KongSong[] };
+export type KongPlanInput = { now: number; weekOf: string; agenda: readonly KongEvent[]; /** Also the weeks beside it: nothing is repeated across a Monday. */ rows: readonly KongRow[]; clips: readonly KongClip[]; defaults: KongDefaults; testing: KongVariable; /** Who won in each network, who only seems better, and who won some time. */ leads: KongLeads; hints?: KongLeads; led: Partial<Record<KongNetwork, KongFormat[]>>; /** What went out in the weeks before `rows`. */ history: readonly KongRow[]; songs: readonly KongSong[] };
 export function planKongWeek(input: KongPlanInput): KongDraft[] {
   const { now, weekOf, defaults, testing } = input, usable = input.agenda.filter(kongPostable), taken: (KongRow | KongDraft)[] = [...input.rows], out: KongDraft[] = [];
   const family = (row: KongRow | KongDraft, lane: string) => row.lane.startsWith(lane), vacant = (row: KongRow | KongDraft) => "state" in row && kongVacant(row), key = (ids: readonly string[]) => [...ids].sort().join("|");
@@ -61,24 +62,26 @@ export function planKongWeek(input: KongPlanInput): KongDraft[] {
       const settled = lane === "v" && networks.every(network => input.leads[network]);
       (lane === "p" ? PHOTO_TIMES : KONG_TIMES[settled ? timeArm : defaults.time]).forEach((hour, position) => {
       const slot = kongTime(day, hour), name = `${lane}${position}`, today = taken.filter(row => row.day === day && family(row, lane) && !vacant(row));
-      if (slot < now + LEAD_MS || today.length >= KONG_DAILY_MAX || today.some(row => row.lane === name)) return;
+      if (slot < now + LEAD_MS || kongTooEarly({ networks, slotAt: new Date(slot).toISOString() }) || today.length >= KONG_DAILY_MAX || today.some(row => row.lane === name)) return;
       const ahead = (event: KongEvent) => Date.parse(event.startsAt) - slot, near = usable.filter(event => ahead(event) > HOUR && ahead(event) <= AHEAD_DAYS * DAY);
+      // A night that he said no to does not come back inside a list, and after a list that he said no to there is no other one that day.
+      const no = new Set(taken.filter(row => family(row, lane) && "state" in row && row.state === "rejected" && row.eventIds.length === 1).map(row => row.eventIds[0])), listed = taken.some(row => row.day === day && family(row, lane) && row.eventIds.length > 1 && blocks(row));
       const mine = taken.filter(row => family(row, lane) && blocks(row)), alone = mine.filter(row => row.eventIds.length === 1), others = taken.filter(row => row.day === day && !vacant(row) && (lane === "v" ? family(row, "p") : lane === "p" && family(row, "v")));
       // Near nights first, so that the weekend is not spent on Monday; then the owner's order of clubs; a guestlist weighs, and the same club twice in a day does not help.
       const score = (event: KongEvent) => Math.floor(ahead(event) / DAY) * 6 + kongClub(event.venue).rank + (event.guestlistFor ? 0 : 4) + (today.some(row => row.venue === event.venue) ? 8 : 0) + (others.some(row => row.eventIds.includes(event.id)) ? 10 : 0), order = (a: KongEvent, b: KongEvent) => score(a) - score(b) || a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id);
       // A night that already had its piece gets another one only if its guestlist opened (or is for others) since then: that is news.
       const single = near.filter(event => !alone.some(row => row.eventIds[0] === event.id && (!event.guestlistFor || row.guestlistFor === event.guestlistFor))).sort(order)[0]; let events = single ? [single] : null;
       // No new night left: one round-up a day, of nights in one club with the same kind of guestlist, and never the same one twice.
-      if (!events && lane !== "p" && !today.some(row => row.eventIds.length > 1)) {
-        const groups = new Map<string, KongEvent[]>(); for (const event of near.filter(item => kongClub(item.venue).rank < 20).sort(order)) { const name = `${event.venue}|${event.guestlistFor}`; groups.set(name, [...groups.get(name) ?? [], event]); }
+      if (!events && lane !== "p" && !listed) {
+        const groups = new Map<string, KongEvent[]>(); for (const event of near.filter(item => kongClub(item.venue).rank < 20 && !no.has(item.id)).sort(order)) { const name = `${event.venue}|${event.guestlistFor}`; groups.set(name, [...groups.get(name) ?? [], event]); }
         for (const all of groups.values()) { const group = all.slice(0, ROUNDUP_MAX); if (group.length > 1 && !mine.some(row => key(row.eventIds) === key(group.map(event => event.id)))) { events = group.sort((a, b) => a.startsAt.localeCompare(b.startsAt)); break; } } }
       if (!events) return;
-      const turn = number * 3 + position, clipOf = (event: KongEvent) => input.clips.find(item => kongClub(item.venue).tag === kongClub(event.venue).tag && !mine.some(row => row.clipId === item.id)), inCharge = kongInCharge(networks, turn), lead = input.leads[inCharge] ?? null;
+      const turn = number * 3 + position, clipOf = (event: KongEvent) => input.clips.find(item => kongClub(item.venue).tag === kongClub(event.venue).tag && !mine.some(row => row.clipId === item.id)), inCharge = kongInCharge(networks, turn), lead = input.leads[inCharge] ?? null, hint = input.hints?.[inCharge] ?? null;
       // Which kind of video. A still photo is made to carry a song: on YouTube and Facebook it only goes with the owner's file.
       let format: KongFormat = "photo", list: KongEvent[] | null = null;
-      if (lane !== "p") { const nights = index >= 2 && index <= 4 && !today.some(row => row.eventIds.length > 1) ? weekendList(near, weekOf, ids => mine.some(row => key(row.eventIds) === key(ids))) : null, clip = clipOf(events[0]);
+      if (lane !== "p") { const nights = index >= 2 && index <= 4 && !listed ? weekendList(near.filter(event => !no.has(event.id)), weekOf, ids => mine.some(row => key(row.eventIds) === key(ids))) : null, clip = clipOf(events[0]);
         const able: KongFormat[] = events.length > 1 ? [clip ? "club" : "list"] : ["animated", ...(lane !== "v" || kongSongFor({ events }, input.songs) ? ["still" as const] : []), "short", "hook", ...(clip ? ["club" as const] : []), ...(nights ? ["list" as const] : [])];
-        format = chooseKongFormat({ at: slot, weekOf, hour: position, club: kongClub(events[0].venue).tag, weekend: isWeekend(day) }, able, [...input.history, ...taken].filter(row => family(row, lane) && !vacant(row)).map(kongUse), turn, lead, input.led[inCharge] ?? []);
+        format = chooseKongFormat({ at: slot, weekOf, hour: position, club: kongClub(events[0].venue).tag, weekend: isWeekend(day) }, able, [...input.history, ...taken].filter(row => family(row, lane) && !vacant(row)).map(kongUse), turn, lead ?? hint, input.led[inCharge] ?? [], !!lead);
         if (format === "list" && events.length === 1) list = nights; }
       if (list) events = list; const weekend = format === "list" && kongWeekend(events, weekOf);
       // Turn by turn: each arm meets every hour and every one of the four layouts.
@@ -94,6 +97,30 @@ export function planKongWeek(input: KongPlanInput): KongDraft[] {
   }
   return out;
 }
+// ---- "Publicar solo" ----
+/** What the owner last said. `off`: the last order that ended it (also "Parar todo"); `stop`: the last "Parar todo". */
+export type KongAutoState = { on: boolean; at: string | null; seq: number; off: number; stop: number };
+/** A standing yes is worth while it goes on without a break. His own tap is worth until he stops everything. */
+export const kongYesHolds = (row: Pick<KongRow, "approvedBy" | "yesSeq">, auto: KongAutoState) => row.approvedBy === "standing" ? auto.on && auto.off <= (row.yesSeq ?? 0) : auto.stop <= (row.yesSeq ?? 0);
+/** He has at least this long to see it on the screen and say no. */
+export const KONG_NOTICE_MS = 2 * HOUR;
+/** Three videos a day in each network. Facebook has its photos too. */
+const dailyMax = (network: KongNetwork) => network === "facebook" ? KONG_DAILY_MAX + PHOTO_TIMES.length : KONG_DAILY_MAX;
+/** Word for word what the team writes for those nights. */
+export function kongFromTemplate(row: Pick<KongRow, "events" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "weekOf" | "networks">): boolean {
+  const weekend = kongFormatOf(row) === "list" && kongWeekend(row.events, row.weekOf); if (!row.events.length || row.events.some(event => event.guestlistFor !== row.guestlistFor)) return false;
+  return (["a", "b"] as const).some(variant => { const made = kongCaption(row.events, row.guestlistFor, variant, weekend); return made.caption === row.caption && made.hashtags.join() === row.hashtags.join(); }) && (!row.networks.includes("youtube") || row.youtubeTitle === kongYoutubeTitle(row.events, weekend));
+}
+/** Why a piece waits for his own yes also with "Publicar solo" on, in plain Spanish. Null = it may go by itself. */
+export function kongStandingProblem(row: KongRow, look: { now: number; agenda: readonly KongEvent[]; siblings: readonly KongRow[]; clips: ReadonlySet<string>; connected: (network: KongNetwork) => boolean }): string | null {
+  if (row.touched) return "La cambiaste tú, así que espera tu sí."; if (row.state !== "waiting_owner" || !row.media) return "Todavía no está lista."; if (kongTooEarly(row)) return "Esa red todavía no ha empezado.";
+  if (row.kind === "real_video" && !(row.clipId && look.clips.has(row.clipId))) return "Lleva un video que no has revisado.";
+  const facts = kongFacts(row.events, row.guestlistFor), rules = [...kongCaptionProblems(row.caption, row.hashtags, facts), ...(row.youtubeTitle ? kongYoutubeTitleProblems(row.youtubeTitle, facts) : [])]; if (rules.length) return rules[0]; if (!kongFromTemplate(row)) return "El texto no es el que escribe el equipo.";
+  const untrue = kongChanged(row, look.agenda); if (untrue) return untrue; if (!row.networks.some(look.connected)) return "La cuenta de KONG no está conectada.";
+  if (Date.parse(row.slotAt) < look.now + KONG_NOTICE_MS) return "Falta poco para su hora: solo sale si la apruebas tú.";
+  const full = row.networks.find(network => look.siblings.filter(other => other.id !== row.id && other.day === row.day && other.networks.includes(network) && ["approved", "queued", "published"].includes(other.state)).length >= dailyMax(network)); return full ? "Ese día ya salen todas las que caben en esa red." : null;
+}
+
 /** This week, and from Friday also the next one. */
 export const kongWeeks = (now: number) => { const monday = kongMonday(kongDay(now)), friday = kongTime(kongAddDays(monday, 4), "00:00"); return now >= friday ? [monday, kongAddDays(monday, 7)] : [monday]; };
 
@@ -110,11 +137,11 @@ export function kongChanged(row: Pick<KongRow, "events" | "guestlistFor">, agend
 
 // ---- One change at a time ----
 export const KONG_VARIABLES: KongVariable[] = ["caption", "time"];
-/** `variable`: the text or the hour, or "format:" and the network, with the kind of video that leads there ("none" = nobody any more). */
+/** `variable`: the text or the hour, or "format:" and the network, with the kind of video that won there, "maybe:" and the one that only seems better, or "none". */
 export type KongDecision = { variable: string; winner: string; decidedAt: string };
 const arms = (decisions: readonly KongDecision[]) => decisions.filter((row): row is KongDecision & { variable: "caption" | "time"; winner: KongVariant } => (row.variable === "caption" || row.variable === "time") && (row.winner === "a" || row.winner === "b"));
-/** Who leads now in each network, and every one that led some time. */
-export function kongLeads(decisions: readonly KongDecision[]): { leads: KongLeads; led: Partial<Record<KongNetwork, KongFormat[]>> } { const leads: KongLeads = {}, led: Partial<Record<KongNetwork, KongFormat[]>> = {}; for (const network of KONG_SOCIAL_NETWORKS) for (const row of decisions.filter(item => item.variable === `format:${network}`)) if (row.winner === "none") delete leads[network]; else { leads[network] = row.winner as KongFormat; led[network] = [...new Set([...led[network] ?? [], leads[network]!])]; } return { leads, led }; }
+/** Who won in each network, who only seems better, and every one that won some time. */
+export function kongLeads(decisions: readonly KongDecision[]): { leads: KongLeads; hints: KongLeads; led: Partial<Record<KongNetwork, KongFormat[]>> } { const leads: KongLeads = {}, hints: KongLeads = {}, led: Partial<Record<KongNetwork, KongFormat[]>> = {}; for (const network of KONG_SOCIAL_NETWORKS) for (const row of decisions.filter(item => item.variable === `format:${network}`)) { delete leads[network]; delete hints[network]; if (row.winner === "none") continue; if (row.winner.startsWith("maybe:")) { hints[network] = row.winner.slice(6) as KongFormat; continue; } leads[network] = row.winner as KongFormat; led[network] = [...new Set([...led[network] ?? [], leads[network]!])]; } return { leads, hints, led }; }
 export const kongTesting = (decisions: readonly KongDecision[]) => KONG_VARIABLES[arms(decisions).length % KONG_VARIABLES.length];
 export const kongDefaults = (decisions: readonly KongDecision[]): KongDefaults => { const out: KongDefaults = { caption: "a", time: "a" }; for (const row of arms(decisions)) out[row.variable] = row.winner; return out; };
 const median = kongMedian;

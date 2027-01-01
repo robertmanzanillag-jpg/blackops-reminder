@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkedSocialFetch, mediaProblem } from "./checked-media";
+import { KONG_STANDING_YES, KONG_TEAM } from "@shared/social-hub";
 import {
   engagementOf,
   validateSocialPost,
@@ -184,7 +185,7 @@ export class SocialHub {
   }
 
   private kongWithoutYes(p: SocialPost): boolean {
-    return p.createdBy !== "robert" && p.approvedBy !== "robert" && this.ofKong(p);
+    return p.createdBy !== "robert" && p.approvedBy !== "robert" && !(p.createdBy === KONG_TEAM && p.approvedBy === KONG_STANDING_YES) && this.ofKong(p);
   }
 
   private load(): SocialHubState {
