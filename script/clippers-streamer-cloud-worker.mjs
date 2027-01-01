@@ -37,9 +37,9 @@ import { KNOWN_PROHIBITED_CREATORS } from '../shared/clippers-priority-creators.
 import { DESTINATIONS, destinationKey, findDestination, TIME_ZONE, localDay, localHour, canonicalDestinationKey, tiktokTitle } from './clippers-portfolio-metricool.mjs';
 export { facebookOwnerActionReason, providerHealthFromRows } from './clippers-portfolio-metricool.mjs';
 import { downloadSource, renderVerticalClip, makeWorkDir, hookText, creditText, detectSpeechLanguage, whisperConfigured } from './clippers-streamer-cloud-render.mjs';
-import { computeLearning, chooseHookVariant, creatorBoostFor, OBSERVATION_WINDOW, computeGrowth, growthWeight, killedHooks, killedHours, promotedHours } from './clippers-streamer-cloud-learning.mjs';
+import { computeLearning, chooseHookVariant, creatorBoostFor, OBSERVATION_WINDOW, computeGrowth, growthWeight, killedHooks, killedHours, promotedHours, learnedHours, weeklySummary, weekKey } from './clippers-streamer-cloud-learning.mjs';
 import { emptyCloudPublish, cloudPublishOf, mediaEntriesOf, isProtectedMediaClaim, retainLegacyUncertainReservation, legacyUncertainAttemptKey, upsertMediaLedgerClaim } from '../shared/clippers-media-ledger.mjs';
-import { laneById, routeCandidate, sourceSegment, streamKeyOf, mediaConflict, mediaEntry, streamOwnerLane, laneHook, laneCaption, laneSchedule, parseBestTimes, autoPublishAllowed, parseAutopublishOverride, CLIP_SECONDS, resolveCandidateLanguage, LANGUAGE_DETECT_MIN_CONFIDENCE, normalizeLanguage, SERVED_LANGUAGES } from '../shared/clippers-account-lanes.mjs';
+import { laneById, routeCandidate, sourceSegment, streamKeyOf, mediaConflict, mediaEntry, streamOwnerLane, laneHook, laneCaption, laneSchedule, parseBestTimes, autoPublishAllowed, parseAutopublishOverride, CLIP_SECONDS, resolveCandidateLanguage, LANGUAGE_DETECT_MIN_CONFIDENCE, normalizeLanguage, SERVED_LANGUAGES, BASE_SLOT_HOURS, SPARE_HOURS } from '../shared/clippers-account-lanes.mjs';
 
 const LATE_OBSERVATION_MAX_HOURS = 168;
 const HOUR = 3_600_000;
@@ -297,10 +297,22 @@ export function dropClaim(c, item) {
 }
 export { mediaEntriesOf } from '../shared/clippers-media-ledger.mjs';
 
-/** Slots + cap for one account today (weekly median, Metricool best time, killed and promoted hours). */
-export function accountSchedule(c, destination, now) {
+/**
+ * Slots + cap for one account today (weekly median, Metricool best time, killed and promoted hours).
+ * Direct publishing sends few clips a day, so the hours come from that account's own results (learnedHours).
+ */
+export function accountSchedule(c, destination, now, config = null) {
   const key = destinationKey(destination);
   const account = c?.growth?.accounts?.[key] ?? null;
+  if (config?.directPublish) {
+    const day = localDay(new Date(now)), killed = killedHours(c?.growth, key, now);
+    const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now)).split(':').map(Number);
+    const taken = (c?.posts ?? []).filter(p => canonicalDestinationKey(p.destinationKey) === key && p.status !== 'deferred' && localDay(new Date(p.scheduledAt)) === day).map(p => Number(localHour(p.scheduledAt)));
+    const hours = [...BASE_SLOT_HOURS, ...SPARE_HOURS].filter(x => !killed.includes(x)).slice(0, BASE_SLOT_HOURS.length);
+    const { slots, source } = learnedHours({ posts: c?.posts, destinationKey: key, day, hours, cap: config.dailyCap, taken, notBefore: Math.ceil((h * 60 + m + config.leadMinutes) / 60),
+      first: promotedHours(c?.growth, key, now).filter(x => !killed.includes(x)) });
+    return { cap: config.dailyCap, slots: slots.map(x => `${String(x).padStart(2, '0')}:00`), source, account };
+  }
   const plan = laneSchedule({ day: localDay(new Date(now)), scaled: !!account?.scaled, bestTimes: c?.bestTimes?.[key]?.rows ?? null, killedHours: killedHours(c?.growth, key, now) });
   const promoted = promotedHours(c?.growth, key, now).map(h => `${String(h).padStart(2, '0')}:00`).filter(h => !plan.slots.includes(h));
   if (promoted.length) plan.slots = [...plan.slots.slice(0, Math.max(0, plan.cap - promoted.length)), ...promoted.slice(0, plan.cap)].sort();
@@ -329,7 +341,7 @@ export function laneTarget({ state, ledger, candidate, config, now }) {
     if (ledger?.holds?.[key]?.status === 'held_owner_action') { tries.push('destination_held'); continue; }
     const weight = growthWeight(ledger?.growth, { destinationKey: key, creatorKey: candidate.creatorKey, streamKey: streamKeyOf(candidate) }, now);
     if (weight.killed) { tries.push('lane_creator_killed'); continue; }
-    const plan = accountSchedule(ledger, destination, now);
+    const plan = accountSchedule(ledger, destination, now, config);
     if (config.directPublish) plan.cap = Math.min(plan.cap, config.dailyCap);
     const scheduledAt = nextSlot({ now, config: { ...config, slots: plan.slots, dailyCap: plan.cap }, destination, index: 0, posts: ledger?.posts ?? [] });
     if (!scheduledAt) { tries.push('no_free_slots'); continue; }
@@ -684,9 +696,14 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   };
 
   // 1) Reconcile uncertain writes (read-only; never resend) and collect 24-48 h analytics.
+  let hubResults = null;
   if (hub) {
     try { await hub.reconcile({ posts: ledger0.posts, update, report }); }
     catch (e) { return { report: { ...report, status: 'hub_unavailable', heldReasons: [`hub_read:${code(e)}`] }, skipped: true }; }
+  }
+  if (hub) { // Results of what already went out. A failed read never stops publishing; it is reported.
+    try { hubResults = await hub.observe({ posts: cloudPublishOf(parseStreamerState(await store.read(ns))).posts, update, report }); }
+    catch (e) { report.heldReasons.push(`hub_metrics:${code(e)}`); }
   }
   if (metricool && !hub && !config.missing.length) {
     for (const post of ledger0.posts) {
@@ -762,6 +779,19 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
   }
   const learning = await update((s, c) => (c.learning = { ...computeLearning(c.posts, { now }), seriesPerformance: c.seriesPerformance ?? {} }));
 
+  // The holds came from Metricool's errors and only Metricool cleared them. Here they end when the owner connects the page after them.
+  if (hub?.connectedAt) await update((s, c) => { for (const d of config.destinations) { const k = destinationKey(d), r = nextHold(c.holds[k], null, { now, ownerResolvedAt: hub.connectedAt(d) });
+    if (r.change) { c.holds[k] = r.hold; report.holdChanges = [...(report.holdChanges ?? []), `${k}:${r.change}`]; } } });
+  if (hub) { // Applied to the choices of this same run; nobody has to approve a lesson.
+    const growth = await update((s, c) => {
+      if (hubResults) c.growth = computeGrowth({ posts: c.posts, accountPosts: hubResults, previous: c.growth ?? null, now, exact: true });
+      if (c.weeklySummary?.week !== weekKey(now) && c.posts.some(p => p.via === 'social_hub'))
+        c.weeklySummary = weeklySummary({ posts: c.posts, learning, growth: c.growth, now, creatorName: k => s.creators?.[k]?.displayName ?? s.creators?.[k]?.handle ?? k });
+      return c.growth;
+    });
+    if (growth && hubResults) report.growth = { accounts: growth.accounts, decisions: growth.decisions.slice(0, 20) };
+  }
+
   // 1b) Owner-action holds (e.g. Facebook "Confirm your identity"): read-only provider probe, one per network.
   if (metricool?.providerHealth && !config.missing.length) {
     const watched = DESTINATIONS.filter(d => d.network === 'facebook' && (config.destinations.some(x => destinationKey(x) === destinationKey(d)) || ledger0.holds?.[destinationKey(d)]));
@@ -816,7 +846,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
       }
       if (!mediaUrl || !await verifyPublicMedia(mediaUrl, fetchImpl)) { await drop(); report.heldReasons.push('held_release:media_unavailable'); continue; }
       // Lane copies keep the lane's per-account slots/cap; the 1k auto-publish gate is re-evaluated now.
-      const plan = q.lane ? accountSchedule(fresh, destination, now) : null;
+      const plan = q.lane ? accountSchedule(fresh, destination, now, config) : null;
       const slotConfig = plan ? { ...config, slots: plan.slots, dailyCap: plan.cap } : config;
       const scheduledAt = nextSlot({ now, config: slotConfig, destination, index: q.index ?? 0, posts: fresh.posts });
       if (!scheduledAt) { report.heldReasons.push('held_release:no_free_slots'); break; }
@@ -1008,7 +1038,7 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     const setClip = (patch) => update((s, c) => { c.clips[candidate.id] = { ...(c.clips[candidate.id] ?? { attempts: 0 }), ...patch, updatedAt: iso(clock()) }; });
     if (hub) { // Never spend an approval on a clip that has no place in the next few hours.
       const snapshot = cloudPublishOf(parseStreamerState(await store.read(ns)));
-      const open = config.destinations.some(d => { const plan = accountSchedule(snapshot, d, now);
+      const open = config.destinations.some(d => { const plan = accountSchedule(snapshot, d, now, config);
         return nextSlot({ now, config: { ...config, slots: plan.slots, dailyCap: Math.min(plan.cap, config.dailyCap) }, destination: d, posts: snapshot.posts }); });
       if (!open) { report.heldReasons.push('no_free_slots'); break; }
       const target = needsLanguage(candidate) ? null : laneTarget({ state, ledger: snapshot, candidate, config, now });
@@ -1195,8 +1225,8 @@ export async function runCloudPublisher({ env = process.env, now = Date.now(), o
     }
     if (!plan.length && !heldTargets.length) { await discardPre(); report.heldReasons.push('no_free_slots'); break; }
     tried++;
-    let { variant: hookVariant, mode: hookMode } = chooseHookVariant(learning, candidate.id);
-    if (lanePick?.killedHooks?.includes(hookVariant)) { hookVariant = hookVariant === 'title' ? 'teaser' : 'title'; hookMode = 'killed_arm_swap'; }
+    let { variant: hookVariant, mode: hookMode } = chooseHookVariant(learning, candidate.id, undefined, lanePick?.destinationKey ?? null);
+    if (lanePick?.killedHooks?.includes(hookVariant) && lanePick.killedHooks.length < 2) { hookVariant = hookVariant === 'title' ? 'teaser' : 'title'; hookMode = 'killed_arm_swap'; }
     const creatorName = state.creators?.[candidate.creatorKey]?.displayName ?? candidate.handle;
     let caption = lanePick
       ? laneCaption({ lane: lanePick.lane, title: candidate.title, name: creatorName, handle: candidate.handle, platform: candidate.platform, sourceUrl: candidate.sourceUrl })

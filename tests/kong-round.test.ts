@@ -241,6 +241,45 @@ test("a repair that hangs is given up after a while, without a restart", async (
   });
 });
 
+test("the same clock gives the Social Hub its visit: after KONG's round, whatever the round did, and never in its way", async () => {
+  const on = { ...ready, SOCIAL_HUB_SCHEDULER: "on" }, order: string[] = [], quiet = (async () => new Response("{}")) as unknown as typeof fetch, never = () => new Promise<never>(() => undefined), rest = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const hub = async () => { order.push("hub"); return {}; };
+  // After, not during; and KONG's answer does not wait for a hub that hangs.
+  await door({ env: on, fetch: quiet, run: async () => { order.push("round"); await rest(30); order.push("sent"); return { kongTech: "ran" }; }, hub: async () => { order.push("hub"); return never(); }, hubMs: 40, forgetMs: 60 }, async call => {
+    const from = Date.now(); assert.deepEqual(await call(), { status: 200, body: { state: "ended", kongTech: "ran" } }); assert.ok(Date.now() - from < 1_000); assert.deepEqual(order, ["round", "sent", "hub"]);
+    await call(); assert.deepEqual(order.slice(3), ["round", "sent"], "a hanging visit is not started twice, and the next round starts"); await rest(80); await call(); assert.equal(order.at(-1), "hub", "nor does it stop the hub for ever");
+  });
+  // A round that fails, is not due or hangs; a hub that fails.
+  for (const run of [async () => { throw Error("x"); }, async () => ({ kongTech: "not_due" }), never]) { order.length = 0; await door({ env: on, fetch: quiet, holdMs: 60, roundMs: 20, run: run as never, hub }, async call => { await call(); await rest(10); assert.deepEqual(order, ["hub"]); }); }
+  await door({ env: on, fetch: quiet, run: async () => ({ kongTech: "ran" }), hub: async () => { throw Error("postgres://secret"); } }, async call => { for (let i = 0; i < 2; i++) assert.equal((await call()).status, 200); });
+  // KONG half configured: same answer as always, and the hub still gets its visit. A stranger gives it nothing; switched off, neither.
+  order.length = 0; await door({ env: { ...on, KONG_RELEASE_BRANCH: "" }, fetch: quiet, run: never, hub }, async call => { assert.equal((await call({ token: "wrong" })).status, 401); assert.deepEqual(order, []); assert.deepEqual(await call(), { status: 503, body: { code: "KONG_ROUND_NOT_CONFIGURED" } }); assert.deepEqual(order, ["hub"]); });
+  order.length = 0; await door({ env: ready, run: async () => ({ kongTech: "ran" }), hub }, async call => { await call(); assert.deepEqual(order, []); });
+});
+
+test("busy turns: the looks after them give the hub no visit of their own, and the hub does not stop or slow them", async () => {
+  const on = { ...ready, SOCIAL_HUB_SCHEDULER: "on" }, quiet = (async () => new Response("{}")) as unknown as typeof fetch, rest = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const never = () => new Promise<never>(() => undefined), broken = async () => { throw Error("x"); };
+  for (const work of [async () => ({}), broken, never]) { let looks = 0, hubs = 0; const hub = () => { hubs++; return work() as Promise<unknown>; };
+    await door({ env: on, busyMs: 5, fetch: quiet, forgetMs: 1, hubMs: 400, run: async () => { looks++; return { kongTech: "busy" }; }, hub }, async call => {
+      assert.equal((await call()).body.kongTech, "busy"); await rest(200); assert.equal(looks, 1 + KONG_ROUND_BUSY_LOOKS); assert.equal(hubs, 1, "one call of the clock, one visit");
+      await call(); await rest(200); assert.equal(looks, 2 * (1 + KONG_ROUND_BUSY_LOOKS)); assert.equal(hubs, 2, "the next call gives it the next one");
+    }); }
+  // The look that finds the turn free does the round; the hub got its visit before, with the busy answer.
+  const order: string[] = []; await door({ env: on, busyMs: 20, fetch: quiet, run: async () => { const first = !order.length; order.push("round"); return { kongTech: first ? "busy" : "ran" }; }, hub: async () => { order.push("hub"); } }, async call => { await call(); await rest(120); assert.deepEqual(order, ["round", "hub", "round"]); });
+  // A call that arrives while a look is working joins it, and the hub gets that call's visit when it ends.
+  const free = gate(), seen: string[] = []; let rounds = 0; await door({ env: on, busyMs: 5, holdMs: 500, fetch: quiet, run: async () => { if (++rounds === 2) { seen.push("look"); await free.wait; } return { kongTech: rounds === 1 ? "busy" : "not_due" }; }, hub: async () => { seen.push("hub"); } }, async call => {
+    await call(); await rest(60); assert.deepEqual(seen, ["hub", "look"]); const joined = call(); await rest(20); free.open(); await joined; await rest(20); assert.deepEqual(seen, ["hub", "look", "hub"]); assert.equal(rounds, 2); });
+});
+
+test("a long hub visit keeps the server awake with the same single chain, and then silence", async () => {
+  let calls = 0, open = 0, most = 0, base = "";
+  const self = (async (_url: string, init: RequestInit) => { calls++; most = Math.max(most, ++open); try { return await fetch(base + KONG_ROUND_PATH, init); } finally { open--; } }) as unknown as typeof fetch;
+  for (const env of [ready, { ...ready, KONG_RELEASE_BRANCH: "" }]) { calls = 0; await door({ env: { ...env, SOCIAL_HUB_SCHEDULER: "on" }, holdMs: 15, overlapMs: 5, hubMs: 150, fetch: self, run: async () => ({ kongTech: "ran" }), hub: () => new Promise<never>(() => undefined) }, async (call, own) => {
+    base = own; await call(); await new Promise(resolve => setTimeout(resolve, 300)); const total = calls; assert.ok(total >= 3 && total <= 25, String(total)); assert.ok(most <= 2, String(most)); await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(calls, total);
+  }); }
+});
+
 test("a failure is a fixed code, never its text", async () => {
   await door({ env: ready, run: async () => { throw Object.assign(Error("postgres://user:pass@host"), { code: "ECONNREFUSED" }); } }, async call => assert.deepEqual(await call(), { status: 500, body: { state: "failed", code: "ECONNREFUSED" } }));
   await door({ env: ready, run: async () => { throw Error("postgres://user:pass@host"); } }, async call => assert.deepEqual((await call()).body, { state: "failed", code: "UNEXPECTED" }));

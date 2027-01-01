@@ -256,3 +256,40 @@ Para que publique hacen falta:
 4. Facebook de Clipwave Miami sólo entra si se lista en `CLIPPERS_STREAMER_CLOUD_DESTINATIONS`. El hub no tiene borradores: listarla aquí equivale a publicar directo, sin la puerta de mediana de 1k que usaba Metricool.
 
 Bloqueos en el log: `account_not_connected`, `tiktok_audit_pending`, `hub_brand_not_preapproved`, `hub_not_publishing`, `hub_update_required`, `recent_failures`. Apagar: `CLIPPERS_STREAMER_HUB_PUBLISH_ENABLED=false`. La API de agentes del hub no permite cancelar, así que un clip se programa como mucho 4 horas antes: tras un takedown, una prohibición o el interruptor, lo ya programado puede salir en ese plazo salvo que se cancele en el panel. Cada post vence 1 hora después de su hora (`expiresAt`): el hub lo cancela en vez de publicarlo tarde. Hace falta republicar el servidor con ese cambio; hasta entonces el paso se detiene con `hub_update_required`. `published` en TikTok significa que TikTok aceptó el envío, no que el video ya sea visible.
+
+### Aprender de lo publicado
+
+Cada visita del worker pide al hub `POST /social-hub-agent/tick` (publica lo que toca y lee métricas si pasaron 6 h de reloj) y luego `GET /social-hub-agent/metrics?history=1`. Sólo se une un resultado con su post por red, cuenta e id exactos; nunca por la hora. TikTok contesta primero con un `publish_id`: el hub lo cambia por el id público del video antes de medir, y marca como fallido lo que TikTok rechaza después.
+
+- Se guarda la primera lectura entre 24 y 48 h desde la hora real de publicación. Una lectura más tardía se guarda con su edad real y no cuenta para aprender.
+- Se aplica solo, en la misma visita: gancho ganador por cuenta (5 clips por opción y 20 % de mejora; 8 de cada 10), orden de creadores y horas (5 clips medidos por hora; parte de los días se sigue probando otra hora). Ninguna de estas lecciones pasa por el Trust Center.
+- Se pausa 14 días el gancho, la hora o el creador con mediana menor de 300 vistas tras 6 clips medidos. Si los dos ganchos quedan en pausa se siguen comparando.
+- El tope de tres por cuenta y día, las prohibiciones, los retiros y el interruptor de emergencia van antes que cualquier lección.
+- No se mide: cuánto del video se ve ni los guardados en TikTok; en Facebook el hub no recibe vistas, así que esas páginas no aprenden todavía.
+- Resumen semanal en español en la nota del puesto de aprendizaje de Clippers y en `cloudPublish.weekly`. No manda mensajes.
+
+El hub vive en Replit Autoscale: dormido no publica, y un clip vence una hora después de su turno. Lo despierta el reloj compartido (`docs/kong-round-clock.md`), sin GitHub: cada llamada hace primero la ronda de KONG y después la visita del hub (`runSocialHubTick`), aunque la ronda falle. Hace falta `SOCIAL_HUB_SCHEDULER=on`.
+
+**Una sola vez.** Antes de publicar, el servidor reserva esa publicación en una fila propia de la base de datos. Si hay dos copias del servidor sólo una la envía; la otra toma su resultado. Si la que empezó murió, a los 15 minutos queda como `sin confirmar` y no se repite. Un post que una versión anterior del servidor dejó en `Publicando` tampoco se repite: queda `sin confirmar` en la primera visita. En todas las redes, si se envió el paso que lo hace público y no llegó respuesta (o llegó un 5xx), queda `sin confirmar` y no se repite: hay que mirarlo en la red y, si no salió, crear un post nuevo. Sólo se reintenta cuando hay prueba de que no salió: la red lo rechazó (429), nunca hubo conexión, o falló un paso anterior al público.
+
+**La cola no se pisa.** Cada copia guarda sólo si nadie cambió la fila desde que la leyó; si cambió, junta los dos cambios post por post y vuelve a guardar. No hace falta migración. Si dos copias tocan el mismo post, gana lo que ya pasó sobre lo planeado, y una cancelación sobre un envío que aún no salió. Las cuentas conectadas se juntan igual, cuenta por cuenta.
+
+**TikTok por una sola puerta.** Publicar, saber el id público y leer números pasan por `SocialProvider` (`server/social-hub/providers.ts`). Sólo existe `official`, nuestra propia app: no se paga ningún servicio externo. Las normas de TikTok para publicar directo dan por no aceptables las herramientas para subir a cuentas propias y las que copian contenido de otras plataformas, así que la auditoría puede ser rechazada.
+
+### TikTok como borrador (gratis, apagado por defecto)
+
+Con `SOCIAL_HUB_TIKTOK_INBOX_ENABLED=true` en el servidor del hub, mientras no haya auditoría, el clip llega a la bandeja de TikTok de la cuenta (`/v2/post/publish/inbox/video/init/`, permiso `video.upload`). El dueño abre el aviso, pega el texto (botón **Copiar texto** en `/social-hub`) y publica. TikTok no admite texto en este envío; el crédito al streamer va además grabado en el video.
+
+- El hub dice **Borrador enviado**. Sólo pasa a **Publicado** cuando TikTok contesta `PUBLISH_COMPLETE`, y sólo se aprende con el id público, contando desde la hora real de publicación.
+- TikTok admite 5 borradores sin publicar por cuenta en 24 horas; el hub no manda el sexto. Sigue nuestro tope de 3 por día.
+- La app tiene que estar aprobada para `video.upload` y el dominio del hub verificado. Si una app sin auditoría puede usar esta vía: **no se sabe**. Las páginas de TikTok hablan de la auditoría sólo para publicar directo.
+
+### Facebook (gratis)
+
+Los clips salen como Reel de la página propia (`/video_reels`, v25.0) y sus vistas se leen con `video_insights` (`blue_reels_play_count`). Para encenderlo:
+
+1. En `/social-hub`, conectar Facebook con `SH_META_CLIENT_ID` y `SH_META_CLIENT_SECRET`, con una persona que administre la página y tenga un papel en la app. La app en modo *Live*: en desarrollo, lo publicado sólo lo ven quienes tienen un papel en ella. La página correcta es la `1193011863901514` (Miami News): el número sale al lado del nombre en `/social-hub`.
+2. En GitHub, `CLIPPERS_STREAMER_CLOUD_DESTINATIONS=6591612:facebook:1193011863901514`. Esta lista reemplaza a la de por defecto: para seguir con TikTok hay que añadir sus tres cuentas.
+3. Los mismos interruptores del hub de arriba, y republicar.
+
+Sólo recibe clips en español o de Miami. La página de Nueva York no tiene carril asignado. Una retención vieja de Facebook termina al reconectar la página. Las páginas de Meta no coinciden en el permiso para las vistas (`read_insights` con `pages_read_engagement`, que el hub ya pide, o con `pages_manage_engagement`, que no pide): si lo niega, no se mide y se dice. La versión de Meta de todo el hub está en un solo sitio, `server/social-hub/meta.ts` (v25.0, disponible hasta el 29 de julio de 2028).

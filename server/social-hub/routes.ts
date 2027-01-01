@@ -3,11 +3,11 @@ import { timingSafeEqual } from "node:crypto";
 import express, { type Express, type Request, type Response } from "express";
 import { NETWORK_CAPABILITIES, SOCIAL_NETWORKS, type SocialNetwork, type SocialPostInput, type SocialPostStatus } from "@shared/social-hub";
 import { getCurrentUserId, getSystemUserId } from "../user-context";
-import { envCredentialStore, listEnvAccounts } from "./providers";
+import { envCredentialStore, listEnvAccounts, tiktokInboxOn, tiktokProviderFor } from "./providers";
 import { buildAuthUrl, completeOAuth, loadTokens, oauthConfigured, oauthCredentialStore, oauthMissing, oauthRedirectUri, removeToken, tokenStoreStatus, YOUTUBE_CALLBACK_PATH } from "./oauth";
 import { publishingCapability } from "../social-publishing/provider";
 import { MEDIA_MAX_BYTES, MediaRejected, postgresMediaStore, saveUpload, serveMedia, type MediaStore } from "./media";
-import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvSet, kvStatus } from "./persist";
+import { hydrateSocialHub, kvFlush, kvFlushOrThrow, kvGet, kvRefresh, kvSet, kvStatus } from "./persist";
 import { classifyDriveSetsError, createSetUploadSession, directSetAccess, driveAccountEmail, listSetVideos, setsFolderId, streamSetVideo, trashSetVideo } from "./drive-sets";
 import { persistentSocialHubStore, SocialHub, SocialHubValidationError } from "./scheduler";
 import { BRIDGE_STATE_KEY, registerBlackRoomBridgeRoutes } from "./blackroom-bridge";
@@ -18,6 +18,7 @@ export function getSocialHub(): SocialHub {
   return hub ||= new SocialHub({
     store: persistentSocialHubStore(),
     credentials: oauthCredentialStore(envCredentialStore()),
+    providers: { tiktok: tiktokProviderFor(process.env.SOCIAL_HUB_TIKTOK_PROVIDER?.trim() || undefined) },
     publishingEnabled: process.env.SOCIAL_HUB_PUBLISHING_ENABLED === "true",
     autoApproveBrands: (process.env.SOCIAL_HUB_AUTO_APPROVE_BRANDS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   });
@@ -35,14 +36,29 @@ export function socialHubReady(): Promise<void> {
   return ready ||= hydrateSocialHub().catch((e) => { ready = undefined; throw e; });
 }
 
+export interface SocialHubTick { published: number | null; metricsCollected: boolean; failed: string[] }
+/**
+ * One visit: publish what is due, read the metrics if it is time, save. Each part on its own, so that one that fails
+ * does not stop the next. Fixed codes only. It publishes nothing that the timers would not.
+ */
+export async function runSocialHubTick(getHub: () => SocialHub = getSocialHub): Promise<SocialHubTick> {
+  const out: SocialHubTick = { published: null, metricsCollected: false, failed: [] };
+  const part = async (code: string, work: () => Promise<unknown>) => { try { await work(); return true; } catch { out.failed.push(code); return false; } };
+  if (!await part("HUB_STORAGE", () => socialHubReady())) return out;
+  if (process.env.SOCIAL_HUB_SCHEDULER === "on" && process.env.SOCIAL_HUB_PUBLISHING_ENABLED === "true")
+    await part("HUB_PUBLISH", async () => { out.published = (await getHub().runDue()).filter((p) => p.status === "published" || p.status === "partially_published").length; });
+  await part("HUB_DRAFTS", () => getHub().checkDrafts());
+  await part("HUB_METRICS", async () => { out.metricsCollected = await getHub().collectMetricsIfDue(); });
+  await part("HUB_SAVE", () => kvFlushOrThrow());
+  return out;
+}
+
 let timer: NodeJS.Timeout | undefined;
 export function startSocialHubScheduler(intervalMs = 60_000) {
   socialHubReady().catch((e) => console.error("[social-hub] no pude cargar el almacenamiento:", e?.message ?? e));
   if (timer || process.env.SOCIAL_HUB_SCHEDULER !== "on") return;
-  let tick = 0;
   timer = setInterval(() => {
-    // Metrics every 6 hours (360 ticks) to stay inside API quotas.
-    if (++tick % 360 === 0) socialHubReady().then(() => getSocialHub().collectMetrics()).catch((e) => console.error("[social-hub metrics]", e?.message ?? e));
+    socialHubReady().then(() => getSocialHub().collectMetricsIfDue()).catch((e) => console.error("[social-hub metrics]", e?.message ?? e));
     socialHubReady().then(() => getSocialHub().runDue()).catch((e) => console.error("[social-hub]", e?.message ?? e));
   }, intervalMs);
   timer.unref?.();
@@ -55,7 +71,14 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   const h = (work: (req: Request) => unknown | Promise<unknown>) => async (req: Request, res: Response) => {
     if (!isOwner(req)) return res.status(403).json({ error: "Solo el propietario puede usar el Social Hub." });
     res.set("Cache-Control", "no-store");
-    try { await socialHubReady(); res.json(await work(req)); await kvFlush(); }
+    try {
+      await socialHubReady();
+      await Promise.all(["state", "tokens"].map((k) => kvRefresh(k).catch(() => undefined))); // another copy of the server may have changed the queue
+      const out = await work(req);
+      if (req.method === "POST") await kvFlushOrThrow(); // never say it is done before it is saved
+      res.json(out);
+      await kvFlush();
+    }
     catch (e) {
       if (e instanceof SocialHubValidationError) return res.status(400).json({ error: e.message, problems: e.problems });
       res.status(409).json({ error: e instanceof Error ? e.message : "Error" });
@@ -157,10 +180,11 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   app.get("/social-hub-agent/accounts", async (req, res) => {
     if (!agentAuth(req, res)) return;
     await socialHubReady();
+    await kvRefresh("tokens").catch(() => undefined);
     let tokens: ReturnType<typeof loadTokens> = [];
     try { tokens = loadTokens(); } catch { tokens = []; }
-    res.set("X-Social-Hub-Features", "post-expiry");
-    res.json(tokens.map((t) => ({ network: t.network, accountId: t.accountId, label: t.label })));
+    res.set("X-Social-Hub-Features", `post-expiry,post-metrics${tiktokInboxOn() ? ",tiktok-inbox" : ""}`);
+    res.json(tokens.map((t) => ({ network: t.network, accountId: t.accountId, label: t.label, connectedAt: t.connectedAt })));
   });
   app.post("/social-hub-agent/media", express.raw({ type: () => true, limit: MEDIA_MAX_BYTES }), async (req, res) => {
     if (!agentAuth(req, res)) return;
@@ -177,7 +201,8 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     if (!agentAuth(req, res)) return;
     await socialHubReady();
     const post = getHub().list().find((p) => p.id === String(req.body?.postId || ""));
-    if (!post || post.status !== "published") return res.status(409).json({ error: "El post aún no está publicado." });
+    // A draft in the inbox is TikTok's copy: ours is not needed any more.
+    if (!post || !post.results.every((r) => r.status === "published" || (r.status === "draft" && r.inInbox))) return res.status(409).json({ error: "El post aún no está publicado." });
     const ids = post.mediaUrls.map((u) => u.match(/\/social-hub-media\/([A-Za-z0-9_-]+)/)?.[1]).filter(Boolean) as string[];
     for (const id of ids) await media.remove?.(id);
     res.json({ removed: ids.length });
@@ -197,6 +222,8 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
   app.get("/social-hub-agent/posts", async (req, res) => {
     if (!agentAuth(req, res)) return;
     await socialHubReady();
+    // The caller decides what to send next from this list: an old one is worse than none.
+    try { await kvRefresh("state"); } catch { return res.status(503).json({ error: "HUB_STORAGE" }); }
     const who = `office:${agentName(req.query.agent)}`;
     res.json(getHub().list().filter((p) => p.createdBy === who).slice(-500));
   });
@@ -204,7 +231,16 @@ export function registerSocialHubRoutes(app: Pick<Express, "get" | "post">, deps
     if (!agentAuth(req, res)) return;
     await socialHubReady();
     const days = Math.min(90, Math.max(1, Number(req.query.days ?? 30)));
+    // history=1: every reading of the agent's own posts, not only the newest one.
+    if (req.query.history === "1") return res.json(getHub().metricsHistory(`office:${agentName(req.query.agent)}`, days));
     res.json(getHub().metricsSince(days));
+  });
+  // Work the timers would do, awaited inside a request: on Autoscale there is CPU only while one is being served.
+  // Same switches as the timers. It publishes nothing they would not publish and collects at most every 6 hours.
+  app.post("/social-hub-agent/tick", async (req, res) => {
+    if (!agentAuth(req, res)) return;
+    const done = await runSocialHubTick(getHub);
+    res.status(done.failed.length ? 500 : 200).json(done);
   });
   // Worker state (e.g. Black Room clip ledger) lives in the same Postgres kv, namespaced per agent.
   const stateKey = (k: unknown) => `agent-state:${agentName(k)}`;

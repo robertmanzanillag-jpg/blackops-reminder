@@ -1,7 +1,7 @@
 // Minimal, deterministic ($0) learning loop for the cloud streamer publisher.
 //
-// Input: the publisher's own post ledger (state.cloudPublish.posts) with Metricool post analytics
-// observations taken 24-48 h after the scheduled time (createPortfolioMetricool().publication/.metrics).
+// Input: the publisher's own post ledger (state.cloudPublish.posts) with observations taken 24-48 h after
+// publication: Metricool post analytics, or the Social Hub's readings (hub.observe) while clips go out through it.
 // Output, applied on the next run:
 //   - hook variant per clip ("title" vs "teaser"): an A/B test per destination evaluated with the
 //     existing evaluator (script/clippers-content-learning-ceo.mjs evaluateExperiments: >= 5 samples per
@@ -64,8 +64,10 @@ export function computeLearning(posts = [], { now = Date.now(), policy = LEARNIN
 }
 
 /** One hook per clip (the text is burned into the video, shared by every destination). */
-export function chooseHookVariant(learning, candidateId, policy = LEARNING_POLICY) {
-  const winners = Object.values(learning?.hookPreference ?? {}).filter(v => HOOK_VARIANTS.includes(v));
+export function chooseHookVariant(learning, candidateId, policy = LEARNING_POLICY, destinationKey = null) {
+  // A clip routed to one account follows that account's own winner; the vote is for clips without one.
+  const own = learning?.hookPreference?.[destinationKey];
+  const winners = (own ? [own] : destinationKey ? [] : Object.values(learning?.hookPreference ?? {})).filter(v => HOOK_VARIANTS.includes(v));
   const r = bucket(`hook:${candidateId}`);
   if (winners.length) {
     const counts = HOOK_VARIANTS.map(v => [v, winners.filter(w => w === v).length]).sort((a, b) => b[1] - a[1]);
@@ -95,19 +97,23 @@ const DAY = 86_400_000;
 const nyHour = at => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(new Date(at)));
 
 /** Latest known views for a ledger post: matched account analytics row (same account, published within 15 min of the slot) or the 24-48 h observation. */
-export function latestViews(post, accountPosts = [], { allowTimeFallback = true } = {}) {
+export function latestViews(post, accountPosts = [], { allowTimeFallback = true, exactId: knownId } = {}) {
   if (!legacyAttribution(post)) return null;
   const at = Date.parse(post.observation?.publishedAt ?? post.scheduledAt);
   // A nearby row must never shadow an exact identity; mixed accounts cannot prove which source a time-only row belongs to.
-  const exactId = post.observation?.platformPostId;
+  const exactId = post.observation?.platformPostId ?? knownId;
   const match = exactId ? accountPosts.find(r => r.id === exactId) : allowTimeFallback ? accountPosts.find(r => Math.abs(Date.parse(r.publishedAt) - at) <= 15 * 60_000) : null;
-  if (match && Number.isSafeInteger(match.views)) return { views: match.views, ageHours: Number.isFinite(match.actualAgeHours) ? match.actualAgeHours : (Date.parse(match.observedAt ?? '') - Date.parse(match.publishedAt)) / HOUR_MS, platformPostId: match.id, publishedAt: match.publishedAt };
+  if (match && Number.isSafeInteger(match.views)) return { views: match.views, ageHours: Number.isFinite(match.actualAgeHours) ? match.actualAgeHours : (Date.parse(match.observedAt ?? '') - Date.parse(match.publishedAt)) / HOUR_MS, platformPostId: match.id, publishedAt: match.publishedAt, ...(match.early !== undefined ? { early: match.early } : {}) };
   if (post.observation && Number.isSafeInteger(post.observation.views)) return { views: post.observation.views, ageHours: post.observation.ageHours, platformPostId: post.observation.platformPostId ?? null, publishedAt: post.observation.publishedAt };
   return null;
 }
 const HOUR_MS = 3_600_000;
 
-export function computeGrowth({ posts = [], accountPosts = {}, previous = null, now = Date.now(), override = new Set() }) {
+/**
+ * `exact` (Social Hub): rows are matched by platform id only, arms are paused on 24-48 h observations only (a clip
+ * published an hour ago says nothing about its hook), and a breakout is read from the last reading of the first 24 h.
+ */
+export function computeGrowth({ posts = [], accountPosts = {}, previous = null, now = Date.now(), override = new Set(), exact = false }) {
   const out = { evaluatedAt: new Date(now).toISOString(), accounts: {}, kills: [], breakouts: [], doubled: [], decisions: [] };
   const reviewedAccounts = new Set(posts.filter(p => !legacyAttribution(p) && typeof p.destinationKey === 'string').map(p => canonicalDestinationKey(p.destinationKey)));
   const legacyPosts = posts.filter(legacyAttribution);
@@ -115,19 +121,21 @@ export function computeGrowth({ posts = [], accountPosts = {}, previous = null, 
   const keys = new Set([...Object.keys(accountPosts), ...recent.map(p => canonicalDestinationKey(p.destinationKey))]);
   for (const key of keys) {
     const rows = (accountPosts[key] ?? []).filter(r => Number.isSafeInteger(r?.views) && now - Date.parse(r.publishedAt) <= 7 * DAY);
-    const mine = recent.filter(p => canonicalDestinationKey(p.destinationKey) === key).map(p => ({ ...p, latest: latestViews(p, accountPosts[key] ?? [], { allowTimeFallback: !reviewedAccounts.has(key) }) })).filter(p => p.latest);
+    const mine = recent.filter(p => canonicalDestinationKey(p.destinationKey) === key).map(p => ({ ...p, latest: latestViews(p, accountPosts[key] ?? [], { allowTimeFallback: !exact && !reviewedAccounts.has(key), exactId: exact ? p.platformPostId : undefined }) })).filter(p => p.latest);
+    const mature = new Set(exact ? observedPosts(mine).map(p => p.id) : []);
     const weekly = rows.length ? rows.map(r => r.views) : mine.filter(p => now - Date.parse(p.scheduledAt) <= 7 * DAY).map(p => p.latest.views);
-    const account = { lane: laneForDestinationKey(key)?.id ?? null, weeklyPosts: weekly.length, weeklyViews: weekly.reduce((a, b) => a + b, 0), weeklyMedian: median(weekly), source: rows.length ? 'metricool_account_analytics' : 'ledger_observations' };
+    const account = { lane: laneForDestinationKey(key)?.id ?? null, weeklyPosts: weekly.length, weeklyViews: weekly.reduce((a, b) => a + b, 0), weeklyMedian: median(weekly), source: !rows.length ? 'ledger_observations' : exact ? 'social_hub' : 'metricool_account_analytics' };
     const earned = autoPublishAllowed(account); // also requires source = metricool_account_analytics
     account.scaled = earned; // 6-8 posts/day only once the weekly median really passes 1k (override keeps 5/day)
     account.autoPublish = earned || override.has(key);
     account.autoPublishMode = earned ? 'auto' : account.autoPublish ? 'owner_override' : 'drafts';
+    if (exact) { account.autoPublish = true; account.autoPublishMode = 'direct'; } // the hub has no drafts
     out.accounts[key] = account;
     if (earned) out.decisions.push(`autopublish_on:${key}`);
     // Kill arms with a median below 300 after >= 6 posts on this account.
-    for (const [arm, pick] of [['creator', p => p.creatorKey], ['hook', p => p.hookVariant], ['slot', p => nyHour(p.scheduledAt)]]) {
+    for (const [arm, pick] of [['creator', p => p.creatorKey], ['hook', p => p.hookVariant], ['slot', p => nyHour(exact ? p.observation?.publishedAt ?? p.scheduledAt : p.scheduledAt)]]) {
       const groups = new Map();
-      for (const p of mine) { const v = pick(p); if (v == null) continue; const g = groups.get(v) ?? { views: [], last: 0 }; g.views.push(p.latest.views); g.last = Math.max(g.last, Date.parse(p.scheduledAt)); groups.set(v, g); }
+      for (const p of mine) { const v = pick(p); if (v == null || exact && !mature.has(p.id)) continue; const g = groups.get(v) ?? { views: [], last: 0 }; g.views.push(exact ? p.observation.views : p.latest.views); g.last = Math.max(g.last, Date.parse(p.scheduledAt)); groups.set(v, g); }
       for (const [value, { views, last }] of groups) {
         const m = median(views);
         // A pause expires PAUSE_DAYS after the arm's newest post (then it is tried again).
@@ -137,7 +145,7 @@ export function computeGrowth({ posts = [], accountPosts = {}, previous = null, 
     }
     // Breakouts (> 10k within 24 h) and mega posts (> 100k).
     for (const p of mine) {
-      const { views, ageHours } = p.latest;
+      const { views, ageHours } = exact ? p.latest.early ?? {} : p.latest;
       if (views > BREAKOUT_VIEWS_24H && Number.isFinite(ageHours) && ageHours <= 24) {
         const prior = (previous?.breakouts ?? []).find(b => b.postId === p.id);
         const detectedAt = prior?.detectedAt ?? out.evaluatedAt;
@@ -146,8 +154,8 @@ export function computeGrowth({ posts = [], accountPosts = {}, previous = null, 
         out.breakouts.push({ postId: p.id, destinationKey: key, creatorKey: p.creatorKey, streamKey: p.streamKey ?? null, slotHour: nyHour(p.scheduledAt), views, detectedAt, until: new Date(Date.parse(detectedAt) + DAY).toISOString(), remaining });
         out.decisions.push(`breakout:${key}:${p.creatorKey}`);
       }
-      if (views > MEGA_VIEWS && !out.doubled.some(d => d.destinationKey === key && d.creatorKey === p.creatorKey)) {
-        out.doubled.push({ destinationKey: key, creatorKey: p.creatorKey, views });
+      if (p.latest.views > MEGA_VIEWS && !out.doubled.some(d => d.destinationKey === key && d.creatorKey === p.creatorKey)) {
+        out.doubled.push({ destinationKey: key, creatorKey: p.creatorKey, views: p.latest.views });
         out.decisions.push(`double_creator:${key}:${p.creatorKey}`);
       }
     }
@@ -169,3 +177,63 @@ const livePause = (k, now) => !k.expiresAt || Date.parse(k.expiresAt) > now;
 export const killedHooks = (growth, destinationKey, now = Date.now()) => (growth?.kills ?? []).filter(k => k.destinationKey === destinationKey && k.arm === 'hook' && livePause(k, now)).map(k => k.value);
 export const killedHours = (growth, destinationKey, now = Date.now()) => (growth?.kills ?? []).filter(k => k.destinationKey === destinationKey && k.arm === 'slot' && livePause(k, now)).map(k => Number(k.value));
 export const promotedHours = (growth, destinationKey, now = Date.now()) => (growth?.breakouts ?? []).filter(b => b.destinationKey === destinationKey && Date.parse(b.until) > now).map(b => b.slotHour);
+
+// ---------- Hours learned from our own results (Social Hub: three clips per account and day) ----------
+export const HOUR_MIN_SAMPLES = 5;
+export const HOUR_EXPLORE_SHARE = 0.6; // of days, one of the three places tries another hour: about 20 % of clips
+
+/** Median 24-48 h views per New York hour on one account, best first. Only hours with enough clips. */
+export function hourResults(posts, destinationKey) {
+  const groups = new Map();
+  for (const p of observedPosts(posts)) if (canonicalDestinationKey(p.destinationKey) === destinationKey) { const h = nyHour(p.observation.publishedAt ?? p.scheduledAt); groups.set(h, [...(groups.get(h) ?? []), p.observation.views]); }
+  return [...groups].map(([hour, views]) => ({ hour, median: median(views), samples: views.length })).filter(r => r.samples >= HOUR_MIN_SAMPLES).sort((a, b) => b.median - a.median || a.hour - b.hour);
+}
+
+/**
+ * Hours of one account for one day. `hours` are the ones allowed (paused ones already out). Until every hour has
+ * enough results the least measured ones rotate, so all get measured; then the best ones lead and one place keeps
+ * exploring on some days. Same day and data, same answer. When a chosen hour has passed unused, the next best one
+ * still ahead takes its place: the daily cap decides how many go out, not this.
+ */
+export function learnedHours({ posts = [], destinationKey, day, hours, cap, first = [], notBefore = -1, taken = [] }) {
+  const results = hourResults(posts, destinationKey), best = results.map(r => r.hour).filter(h => hours.includes(h));
+  const spin = [...hours].sort((a, b) => bucket(`hour:${destinationKey}:${day}:${a}`) - bucket(`hour:${destinationKey}:${day}:${b}`));
+  const rest = spin.filter(h => !best.includes(h));
+  const trying = rest.length ? rest : spin.filter(h => best.indexOf(h) >= cap - 1);
+  const explore = rest.length > 0 || bucket(`explore:${destinationKey}:${day}`) < HOUR_EXPLORE_SHARE;
+  const lead = explore ? [...best.slice(0, Math.max(0, cap - 1)), ...trying.slice(0, 1)] : best;
+  const order = [...new Set([...first, ...lead, ...best, ...spin])];
+  const free = h => h >= notBefore && !taken.includes(h);
+  const slots = order.slice(0, cap).filter(free);
+  for (const h of order) if (slots.length < cap - taken.length && free(h) && !slots.includes(h)) slots.push(h);
+  return { slots: slots.slice(0, Math.max(0, cap - taken.length)).sort((a, b) => a - b), source: best.length ? 'own_results' : 'exploring' };
+}
+
+// ---------- Weekly summary for the owner (plain Spanish, stored in the ledger, no message sent) ----------
+const HOOK_ES = { title: 'con el título', teaser: 'con intriga' };
+const line = (label, parts, none) => { const t = `${label}: ${parts.length ? parts.join('; ') : none}.`; return t.length > 160 ? `${t.slice(0, 158).replace(/;[^;]*$/, '')}…` : t; };
+
+/** Monday (New York) of the week of `now`: one summary per week. */
+export function weekKey(now) {
+  const d = new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(now))}T12:00:00Z`);
+  return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * DAY).toISOString().slice(0, 10);
+}
+
+/** What worked, what was dropped and what changes by itself. Only facts the learning and growth steps already apply. */
+export function weeklySummary({ posts = [], learning, growth, creatorName = k => k, now = Date.now() }) {
+  const at = p => Date.parse(p.scheduledAt), acct = k => `@${String(k).split(':')[2] ?? k}`;
+  const week = posts.filter(p => legacyAttribution(p) && ['scheduled', 'published'].includes(p.status) && at(p) <= now && at(p) > now - 7 * DAY);
+  const waiting = week.filter(p => p.hubStatus === 'draft_sent').length;
+  const measured = observedPosts(week), keys = [...new Set(posts.filter(legacyAttribution).map(p => canonicalDestinationKey(p.destinationKey ?? '')))].filter(Boolean).sort();
+  const hooks = Object.entries(learning?.hookPreference ?? {}).filter(([, v]) => v);
+  const hours = keys.map(k => [k, hourResults(posts, k)]).filter(([, r]) => r.length > 1 && r[0].median >= (1 + LEARNING_POLICY.minimumWinnerLift) * median(r.map(x => x.median))); // a tie is not a best hour
+  const boosts = Object.entries(learning?.creatorBoost ?? {}).sort((a, b) => b[1] - a[1]);
+  const kills = (growth?.kills ?? []).filter(k => !k.expiresAt || Date.parse(k.expiresAt) > now);
+  const what = k => k.arm === 'creator' ? creatorName(k.value) : k.arm === 'hook' ? `gancho ${HOOK_ES[k.value] ?? k.value}` : `las ${k.value}:00`;
+  return { week: weekKey(now), at: new Date(now).toISOString(), lines: [
+    line('Semana de clips', [`${week.length - waiting} publicados, ${measured.length} medidos a las 24-48 h`, ...(measured.length ? [`mediana ${Math.round(median(measured.map(p => p.observation.views)))} vistas`] : []), ...(waiting ? [`${waiting} borradores en TikTok por publicar`] : []), 'no se mide cuánto del video ven'], ''),
+    line('Funcionó', [...hooks.map(([k, v]) => `gancho ${HOOK_ES[v] ?? v} en ${acct(k)}`), ...hours.map(([k, r]) => `las ${r[0].hour}:00 en ${acct(k)}`), ...boosts.filter(([, b]) => b >= 0.3).slice(0, 2).map(([k]) => `clips de ${creatorName(k)}`)], 'todavía no hay clips medidos suficientes para decidir'),
+    line('En pausa', kills.slice(0, 5).map(k => `${what(k)} en ${acct(k.destinationKey)}`), 'nada'),
+    line('Cambia solo', [...hooks.map(([k, v]) => `8 de cada 10 clips de ${acct(k)} ${HOOK_ES[v] ?? v}`), ...hours.map(([k, r]) => `${acct(k)} sale primero a las ${r.slice(0, 2).map(x => `${x.hour}:00`).join(' y ')}`)], 'sigue probando ganchos y horas para poder comparar'),
+  ] };
+}

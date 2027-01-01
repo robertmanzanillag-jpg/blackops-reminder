@@ -24,7 +24,11 @@ Agents call in-process: `queueAgentSocialPost("factory:clippers", input)`.
 
 **States**: `draft → pending_approval → scheduled → publishing → published | partially_published | failed`, plus `cancelled`.
 - `createdBy: "robert"` → `scheduled`. Agents → `pending_approval` unless brand is in `SOCIAL_HUB_AUTO_APPROVE_BRANDS`.
-- `partially_published` can be re-run with `publishNow`; already-published targets are skipped (no double post).
+- `partially_published` can be re-run with `publishNow`; already-published targets are skipped (no double post). So can a `draft_sent` post with a network that failed; the draft is not sent again.
+- A `scheduled` post more than 24 hours late never goes out by itself: it stays `scheduled` with `held` (the reason, in Spanish) until the owner moves it, cancels it or uses `publishNow`.
+- A failure written by the older server with one or more attempts does not say whether it went out. It is read as unconfirmed and never sent again; with 0 attempts it can be.
+- YouTube: at most 3 a day per channel, counted by the day they really went out (Pacific time) and by the day they were planned for.
+- Accounts are read from storage before each publication. If they cannot be read, nothing goes out on that visit.
 
 - `expiresAt` (optional ISO): past it a waiting post is `cancelled` (`error: expired`) and never published late. Hubs that enforce it answer `X-Social-Hub-Features: post-expiry` on `GET /social-hub-agent/accounts`.
 

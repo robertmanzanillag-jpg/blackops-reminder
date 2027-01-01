@@ -47,6 +47,8 @@ export type SocialPostStatus =
   | "publishing"
   | "published"
   | "partially_published"
+  /** It waits in the owner's app (TikTok inbox): nobody can see it until the owner publishes it there. */
+  | "draft_sent"
   | "failed"
   | "cancelled";
 
@@ -76,10 +78,22 @@ export interface SocialPostInput {
 export interface SocialTargetResult {
   network: SocialNetwork;
   accountId: string;
-  status: "pending" | "published" | "failed";
+  status: "pending" | "published" | "failed" | "draft";
   externalId?: string;
+  /** Public id when the network first answers with a job id (TikTok's publish_id). Metrics are read with it. */
+  postId?: string;
   url?: string;
+  /** Draft: the network confirmed that it is in the owner's inbox, so it already has its own copy of the file. */
+  inInbox?: boolean;
+  /** When the network accepted it. A snapshot carries the network's own time when it reports one. */
+  publishedAt?: string;
   error?: string;
+  /** It was sent and the answer never came: it may be live. Nobody sends it again. */
+  unconfirmed?: boolean;
+  /** Proof that it did not go out: how many attempts there were when the network refused it or nothing had been sent. */
+  notSent?: number;
+  /** When it was last sent, with or without an answer. */
+  triedAt?: string;
   attempts: number;
 }
 
@@ -90,6 +104,14 @@ export interface SocialPost extends SocialPostInput {
   createdAt: string;
   approvedBy?: string;
   results: SocialTargetResult[];
+  /** Only while publishing: the claim this version of the server takes before it sends anything. */
+  claim?: string;
+  /** When that claim was asked for. */
+  startedAt?: string;
+  /** How many times publishing it came to an end, whatever the outcome. */
+  tries?: number;
+  /** Why it waits for the owner instead of going out by itself (plain Spanish). */
+  held?: string;
 }
 
 export interface SocialMetricSnapshot {
@@ -97,6 +119,8 @@ export interface SocialMetricSnapshot {
   accountId: string;
   externalId?: string;
   capturedAt: string;
+  /** Publication time reported by the network itself. */
+  publishedAt?: string;
   followers?: number;
   impressions?: number;
   reach?: number;
@@ -106,6 +130,16 @@ export interface SocialMetricSnapshot {
   shares?: number;
   saves?: number;
   clicks?: number;
+}
+
+/** Every stored reading of one published target, for agents that learn from their own posts. */
+export interface SocialPostHistory {
+  hubPostId: string;
+  network: SocialNetwork;
+  accountId: string;
+  externalId: string;
+  publishedAt: string | null;
+  snapshots: SocialMetricSnapshot[];
 }
 
 export function engagementOf(m: SocialMetricSnapshot): number {

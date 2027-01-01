@@ -34,7 +34,7 @@ test("runDue publishes, retries retryable errors, marks partial", async () => {
       tiktok: { network: "tiktok", publish: async () => { throw new SocialPublishError("tiktok", "bad", false); } },
     },
   });
-  hub.create({ ...base, createdBy: "robert", publishAt: "2026-01-01T00:00:00Z" });
+  hub.create({ ...base, createdBy: "robert", publishAt: "2026-01-31T23:00:00Z" });
   const [done] = await hub.runDue();
   assert.equal(done.status, "partially_published");
   assert.equal(done.results[0].externalId, "ig1");
@@ -52,9 +52,9 @@ test("best time is in the future on the hour", () => {
 test("collectMetrics stores snapshots and analytics aggregates latest per post", async () => {
   const hub = new SocialHub({
     store: memorySocialHubStore(), credentials: creds, publishingEnabled: true, now: () => new Date("2026-02-01T00:00:00Z"),
-    providers: { instagram: { network: "instagram", publish: async () => ({ externalId: "ig9" }) }, tiktok: { network: "tiktok", publish: async () => ({ externalId: "tt9" }) } },
+    providers: { instagram: { network: "instagram", publish: async () => ({ externalId: "ig9" }) }, tiktok: { network: "tiktok", publish: async () => ({ externalId: "7400000000000000009" }) } },
     fetchImpl: (async (url: string) => new Response(JSON.stringify(
-      String(url).includes("tiktok") ? { data: { videos: [{ view_count: 100, like_count: 10, comment_count: 1, share_count: 2 }] } }
+      String(url).includes("tiktok") ? { data: { videos: [{ id: "7400000000000000009", view_count: 100, like_count: 10, comment_count: 1, share_count: 2 }] } }
         : { data: [{ name: "views", values: [{ value: 50 }] }, { name: "likes", values: [{ value: 5 }] }] },
     ), { status: 200 })) as any,
   });
@@ -115,7 +115,7 @@ test("social hub oauth callback is reachable without a browser session (state-pr
 
 test("a failed database write is reported, never confirmed as saved", async () => {
   const { hydrateSocialHub, kvSet, kvFlushOrThrow, kvStatus } = await import("../server/social-hub/persist");
-  await hydrateSocialHub(["state", "tokens"], { async read() { return null; }, async write() { throw new Error("db down"); } });
+  await hydrateSocialHub(["state", "tokens"], { async read() { return null; }, async write() { throw new Error("db down"); }, async claim() { throw new Error("db down"); }, async swap() { throw new Error("db down"); } });
   kvSet("tokens", "x");
   await assert.rejects(kvFlushOrThrow(), /db down/);
   assert.equal(kvStatus().lastWriteError?.key, "tokens");

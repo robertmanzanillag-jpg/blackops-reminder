@@ -1,6 +1,7 @@
 // "Conectar cuenta" — OAuth for every Social Hub network. Tokens are encrypted at rest.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { kvGet, kvSet } from "./persist";
+import { META_DIALOG, META_GRAPH } from "./meta";
+import { kvFlush, kvGet, kvMergeWith, kvRefresh, kvSet } from "./persist";
 import type { SocialNetwork } from "@shared/social-hub";
 import { youtubeErrorCode, type FetchLike, type SocialAccountCredential, type SocialCredentialStore } from "./providers";
 
@@ -32,8 +33,8 @@ export const YOUTUBE_CALLBACK_PATH = "/api/social-hub/youtube/oauth/callback";
 
 /** App credentials come from env: SH_<APP>_CLIENT_ID / SH_<APP>_CLIENT_SECRET. */
 export const OAUTH_APPS: Record<SocialNetwork, OAuthApp> = {
-  facebook: { authUrl: "https://www.facebook.com/v21.0/dialog/oauth", tokenUrl: "https://graph.facebook.com/v21.0/oauth/access_token", scopes: ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "read_insights", "instagram_basic", "instagram_content_publish", "instagram_manage_insights", "business_management"], clientIdEnv: "SH_META_CLIENT_ID", clientSecretEnv: "SH_META_CLIENT_SECRET", scopeSep: "," },
-  instagram: { authUrl: "https://www.facebook.com/v21.0/dialog/oauth", tokenUrl: "https://graph.facebook.com/v21.0/oauth/access_token", scopes: ["pages_show_list", "instagram_basic", "instagram_content_publish", "instagram_manage_insights", "business_management"], clientIdEnv: "SH_META_CLIENT_ID", clientSecretEnv: "SH_META_CLIENT_SECRET", scopeSep: "," },
+  facebook: { authUrl: META_DIALOG, tokenUrl: `${META_GRAPH}/oauth/access_token`, scopes: ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "read_insights", "instagram_basic", "instagram_content_publish", "instagram_manage_insights", "business_management"], clientIdEnv: "SH_META_CLIENT_ID", clientSecretEnv: "SH_META_CLIENT_SECRET", scopeSep: "," },
+  instagram: { authUrl: META_DIALOG, tokenUrl: `${META_GRAPH}/oauth/access_token`, scopes: ["pages_show_list", "instagram_basic", "instagram_content_publish", "instagram_manage_insights", "business_management"], clientIdEnv: "SH_META_CLIENT_ID", clientSecretEnv: "SH_META_CLIENT_SECRET", scopeSep: "," },
   threads: { authUrl: "https://threads.net/oauth/authorize", tokenUrl: "https://graph.threads.net/oauth/access_token", scopes: ["threads_basic", "threads_content_publish", "threads_manage_insights"], clientIdEnv: "SH_THREADS_CLIENT_ID", clientSecretEnv: "SH_THREADS_CLIENT_SECRET", scopeSep: "," },
   tiktok: { authUrl: "https://www.tiktok.com/v2/auth/authorize/", tokenUrl: "https://open.tiktokapis.com/v2/oauth/token/", scopes: ["user.info.basic", "user.info.profile", "video.publish", "video.upload", "video.list"], clientIdEnv: "SH_TIKTOK_CLIENT_KEY", clientSecretEnv: "SH_TIKTOK_CLIENT_SECRET", scopeSep: ",", clientKeyName: "client_key", pkce: true, fallbackIdEnv: "TIKTOK_CLIENT_KEY", fallbackSecretEnv: "TIKTOK_CLIENT_SECRET" },
   youtube: { authUrl: "https://accounts.google.com/o/oauth2/v2/auth", tokenUrl: "https://oauth2.googleapis.com/token", scopes: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"], clientIdEnv: "SH_GOOGLE_CLIENT_ID", clientSecretEnv: "SH_GOOGLE_CLIENT_SECRET", extraAuth: { access_type: "offline", prompt: "consent", include_granted_scopes: "false" }, fallbackIdEnv: ["GOOGLE_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_ID"], fallbackSecretEnv: ["GOOGLE_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET"], callbackPath: YOUTUBE_CALLBACK_PATH },
@@ -83,13 +84,33 @@ export function loadTokens(): StoredToken[] {
 function saveTokens(list: StoredToken[]) {
   kvSet("tokens", seal(JSON.stringify(list)));
 }
+const same = (a: { network: string; accountId: string }) => `${a.network}:${a.accountId}`;
+/**
+ * Joins the accounts of two copies of the server, one by one. An account that only one of them connected, renewed or
+ * removed stays that way. If both touched it, the newest connection wins, then the token that lasts longer, and a removal
+ * wins over a renewal. If it cannot be read it is not written, so nothing is lost.
+ */
+kvMergeWith("tokens", (baseRaw, oursRaw, theirsRaw) => {
+  const read = (raw: string | null) => new Map<string, StoredToken>(raw ? (JSON.parse(unseal(raw)) as StoredToken[]).map((t) => [same(t), t]) : []);
+  const base = read(baseRaw), ours = read(oursRaw), theirs = read(theirsRaw), text = (t?: StoredToken) => JSON.stringify(t), out: StoredToken[] = [];
+  const newer = (a: StoredToken, b: StoredToken) => a.connectedAt !== b.connectedAt ? (a.connectedAt > b.connectedAt ? a : b) : (a.expiresAt ?? "") >= (b.expiresAt ?? "") ? a : b;
+  for (const k of Array.from(new Set([...Array.from(theirs.keys()), ...Array.from(ours.keys())]))) {
+    const b = base.get(k), o = ours.get(k), t = theirs.get(k);
+    if (o && t) out.push(text(o) === text(b) ? t : text(t) === text(b) ? o : newer(o, t));
+    else { const left = (o ?? t)!; if (!b || left.connectedAt > b.connectedAt) out.push(left); }
+  }
+  return seal(JSON.stringify(out));
+});
 export function upsertTokens(rows: StoredToken[]) {
+  const known = loadTokens();
   if (tokenReadError) throw new Error(tokenReadError + " No sobrescribo para no perderlas.");
-  const list = loadTokens().filter((t) => !rows.some((r) => r.network === t.network && r.accountId === t.accountId));
+  const list = known.filter((t) => !rows.some((r) => r.network === t.network && r.accountId === t.accountId));
   saveTokens([...list, ...rows]);
 }
 export function removeToken(network: SocialNetwork, accountId: string) {
-  saveTokens(loadTokens().filter((t) => !(t.network === network && t.accountId === accountId)));
+  const list = loadTokens();
+  if (tokenReadError) throw new Error(tokenReadError + " No sobrescribo para no perderlas.");
+  saveTokens(list.filter((t) => !(t.network === network && t.accountId === accountId)));
 }
 
 // ---- auth flow ----
@@ -174,9 +195,9 @@ export async function completeOAuth(state: string, code: string, f: FetchLike = 
   if (p.network === "facebook" || p.network === "instagram") {
     // Long-lived user token → page tokens (never expire) → linked IG accounts.
     const app = OAUTH_APPS.facebook;
-    const ll: any = await (await f(`https://graph.facebook.com/v21.0/oauth/access_token?grant_type=fb_exchange_token&client_id=${process.env[app.clientIdEnv]}&client_secret=${process.env[app.clientSecretEnv]}&fb_exchange_token=${tok.access_token}`)).json();
+    const ll: any = await (await f(`${META_GRAPH}/oauth/access_token?grant_type=fb_exchange_token&client_id=${process.env[app.clientIdEnv]}&client_secret=${process.env[app.clientSecretEnv]}&fb_exchange_token=${tok.access_token}`)).json();
     const userToken = ll.access_token ?? tok.access_token;
-    const pages: any = await (await f(`https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=100&access_token=${userToken}`)).json();
+    const pages: any = await (await f(`${META_GRAPH}/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=100&access_token=${userToken}`)).json();
     for (const pg of pages.data ?? []) {
       rows.push({ network: "facebook", accountId: pg.id, label: pg.name, accessToken: pg.access_token, connectedAt: now });
       const ig = pg.instagram_business_account;
@@ -218,23 +239,55 @@ export async function completeOAuth(state: string, code: string, f: FetchLike = 
   return rows;
 }
 
-async function refreshIfNeeded(t: StoredToken, f: FetchLike): Promise<StoredToken> {
-  if (!t.expiresAt || !t.refreshToken || Date.parse(t.expiresAt) - Date.now() > 5 * 60_000) return t;
-  const tok = await exchange(t.network, { grant_type: "refresh_token", refresh_token: t.refreshToken }, f);
-  const fresh = { ...t, accessToken: tok.access_token, refreshToken: tok.refresh_token ?? t.refreshToken, expiresAt: expiry(tok.expires_in) };
+const usable = (t: StoredToken) => !t.expiresAt || !t.refreshToken || Date.parse(t.expiresAt) - Date.now() > 5 * 60_000;
+/** The account as it is now, here or in another copy of the server. Undefined: the owner removed it. */
+async function latest(t: StoredToken): Promise<StoredToken | undefined> {
+  await kvRefresh("tokens").catch(() => undefined);
+  const list = loadTokens();
+  return tokenReadError ? t : list.find((x) => same(x) === same(t));
+}
+/** Null: the account was removed meanwhile. A renewal never brings it back. */
+async function refreshIfNeeded(known: StoredToken, f: FetchLike): Promise<StoredToken | null> {
+  if (usable(known)) return known;
+  // Some networks accept a renewal token only once: look first whether another copy already used it.
+  const t = await latest(known);
+  if (!t) return null;
+  if (usable(t)) return t;
+  let tok: Awaited<ReturnType<typeof exchange>>;
+  try { tok = await exchange(t.network, { grant_type: "refresh_token", refresh_token: t.refreshToken! }, f); }
+  catch (e) {
+    await new Promise((r) => setTimeout(r, 500)); // the other copy may be saving it right now
+    const other = await latest(t);
+    if (!other) return null;
+    if (other.accessToken !== t.accessToken && usable(other)) return other;
+    throw e;
+  }
+  // The owner may have removed or connected the account again while the network answered: that wins.
+  const now = await latest(t);
+  if (!now) return null;
+  if (now.accessToken !== t.accessToken && usable(now)) return now;
+  const fresh = { ...now, accessToken: tok.access_token, refreshToken: tok.refresh_token ?? t.refreshToken, expiresAt: expiry(tok.expires_in) };
   upsertTokens([fresh]);
-  return fresh;
+  await kvFlush(); // the old renewal token may be worthless now: the new one is saved before it is used
+  const left = loadTokens().find((x) => same(x) === same(t)); // saving may have brought in a removal from another copy
+  return tokenReadError ? fresh : left ?? null;
 }
 
 /** OAuth tokens first; falls back to env tokens. TikTok/IG imported handles also match by label. */
 export function oauthCredentialStore(fallback: SocialCredentialStore, f: FetchLike = fetch): SocialCredentialStore {
   return {
+    async refresh() {
+      await kvRefresh("tokens");
+      loadTokens();
+      if (tokenReadError) throw new Error(tokenReadError);
+    },
     async get(network, accountId): Promise<SocialAccountCredential | null> {
-      let list: StoredToken[] = [];
-      try { list = loadTokens(); } catch { list = []; }
-      const t = list.find((x) => x.network === network && (x.accountId === accountId || x.label.replace(/^[@u/]+/, "") === accountId.replace(/^@/, "")));
+      const find = () => { try { return loadTokens().find((x) => x.network === network && (x.accountId === accountId || x.label.replace(/^[@u/]+/, "") === accountId.replace(/^@/, ""))); } catch { return undefined; } };
+      let t = find();
+      if (!t) { await kvRefresh("tokens").catch(() => undefined); t = find(); } // connected a moment ago in another copy
       if (t) {
         const fresh = await refreshIfNeeded(t, f);
+        if (!fresh) return null;
         return { network, accountId: fresh.accountId, accessToken: fresh.accessToken };
       }
       return fallback.get(network, accountId);
