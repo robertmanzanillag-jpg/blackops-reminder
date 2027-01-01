@@ -44,11 +44,14 @@ const STATUS: Record<SocialPost["status"], { label: string; cls: string }> = {
   publishing: { label: "Publicando", cls: "border-cyan-300/40 bg-cyan-500/10 text-cyan-100" },
   published: { label: "Publicado", cls: "border-emerald-300/40 bg-emerald-500/10 text-emerald-100" },
   partially_published: { label: "Parcial", cls: "border-amber-300/40 bg-amber-500/10 text-amber-100" },
+  draft_sent: { label: "Borrador enviado", cls: "border-sky-300/40 bg-sky-500/10 text-sky-100" },
   failed: { label: "Falló", cls: "border-red-300/40 bg-red-500/10 text-red-100" },
   cancelled: { label: "Cancelado", cls: "border-zinc-300/20 text-zinc-400" },
 };
 const BRANDS = ["blackroom", "kong", "miami-news", "ny-news", "personal"];
 
+/** Some network surely did not get it. What is unconfirmed is never asked again. */
+const canAskAgain = (p: SocialPost) => p.results.some((r) => r.status !== "published" && r.status !== "draft" && !r.unconfirmed);
 const fmt = (iso: string) => new Date(iso).toLocaleString("es", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const refresh = () => {
   queryClient.invalidateQueries({ queryKey: ["/api/social-hub/posts"] });
@@ -130,6 +133,7 @@ function AccountsCard({ data, loading }: { data?: Connections; loading: boolean 
               {(data?.connected ?? []).map((a) => (
                 <span key={a.network + a.accountId} className={cn("rounded-full border px-3 py-1 text-sm", NETWORK_COLOR[a.network])}>
                   {NETWORK_LABEL[a.network]} · {a.label}
+                  {a.network === "facebook" && <span className="ml-1 text-xs opacity-70" data-testid={`text-page-id-${a.accountId}`}>página {a.accountId}</span>}
                 </span>
               ))}
             </div>
@@ -298,11 +302,13 @@ function Composer({ accounts, presetAt }: { accounts: Connections["connected"]; 
 function QueueCard({ posts, loading, publishingOn }: { posts: SocialPost[]; loading: boolean; publishingOn: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const act = useMutation({
-    mutationFn: async ({ id, action }: { id: string; action: "approve" | "cancel" | "publish-now" }) => (await apiRequest("POST", `/api/social-hub/posts/${id}/${action}`)).json(),
+    mutationFn: async ({ id, action, publishAt }: { id: string; action: "approve" | "cancel" | "publish-now" | "reschedule"; publishAt?: string }) => (await apiRequest("POST", `/api/social-hub/posts/${id}/${action}`, publishAt ? { publishAt } : undefined)).json(),
     onSuccess: () => { setErr(null); refresh(); },
     onError: async (e) => setErr(await errorText(e)),
   });
-  const visible = [...posts].filter((p) => p.status !== "cancelled").sort((a, b) => b.publishAt.localeCompare(a.publishAt)).slice(0, 25);
+  const [moveTo, setMoveTo] = useState<Record<string, string>>({});
+  // What waits for the owner goes first: an old post would fall out of the list.
+  const visible = [...posts].filter((p) => p.status !== "cancelled").sort((a, b) => Number(Boolean(b.held)) - Number(Boolean(a.held)) || b.publishAt.localeCompare(a.publishAt)).slice(0, 25);
 
   return (
     <Card className="border-white/10 bg-[#080d18]/88">
@@ -321,15 +327,23 @@ function QueueCard({ posts, loading, publishingOn }: { posts: SocialPost[]; load
             <div className="mt-2 flex flex-wrap gap-1">
               {p.results.map((r) => (
                 <span key={r.network + r.accountId} className={cn("rounded-full border px-2 py-0.5 text-xs", NETWORK_COLOR[r.network])} title={r.error}>
-                  {NETWORK_LABEL[r.network]} {r.status === "published" ? "✓" : r.status === "failed" ? "✗" : "…"}
+                  {NETWORK_LABEL[r.network]} {r.status === "published" ? "✓" : r.status === "failed" ? "✗" : r.status === "draft" ? "borrador" : "…"}
                   {canOpenSocialResult(r.url) && <a href={r.url} target="_blank" rel="noreferrer" className="ml-1 underline">ver</a>}
                 </span>
               ))}
             </div>
             {p.results.some((r) => r.error) && <p className="mt-1 text-xs text-red-300">{p.results.filter((r) => r.error).map((r) => r.error).join(" · ")}</p>}
+            {p.results.some((r) => r.unconfirmed) && <p className="mt-1 text-xs text-amber-200" data-testid={`text-unconfirmed-${p.id}`}>Puede estar publicado. Míralo primero en la red: de aquí no se vuelve a enviar. Si no salió, crea un post nuevo.</p>}
+            {p.held && <p className="mt-1 text-xs text-amber-200" data-testid={`text-held-${p.id}`}>{p.held}</p>}
+            {p.status === "draft_sent" && <p className="mt-1 text-xs text-sky-200" data-testid={`text-draft-${p.id}`}>Todavía no está publicado. Abre el aviso en TikTok, pega este texto y publica.</p>}
             <div className="mt-2 flex flex-wrap gap-2">
+              {p.status === "draft_sent" && <Button size="sm" variant="outline" onClick={() => navigator.clipboard.writeText(p.caption).catch(() => setErr("No se pudo copiar el texto."))} data-testid={`button-copy-${p.id}`}>Copiar texto</Button>}
               {p.status === "pending_approval" && <Button size="sm" onClick={() => act.mutate({ id: p.id, action: "approve" })} data-testid={`button-approve-${p.id}`}><Check className="mr-1 h-3 w-3" />Aprobar</Button>}
-              {(p.status === "scheduled" || p.status === "partially_published") && (
+              {(p.held || (p.status === "failed" && canAskAgain(p))) && <>
+                <Input type="datetime-local" value={moveTo[p.id] ?? ""} onChange={(e) => setMoveTo({ ...moveTo, [p.id]: e.target.value })} className="h-9 w-auto border-white/15 bg-black/40 text-white" aria-label="Nueva hora" data-testid={`input-move-${p.id}`} />
+                <Button size="sm" variant="outline" disabled={!moveTo[p.id] || act.isPending} onClick={() => act.mutate({ id: p.id, action: "reschedule", publishAt: new Date(moveTo[p.id]).toISOString() })} data-testid={`button-move-${p.id}`}>Mover</Button>
+              </>}
+              {(p.status === "scheduled" || (["partially_published", "draft_sent"].includes(p.status) && canAskAgain(p))) && (
                 <Button size="sm" variant="outline" disabled={!publishingOn} title={publishingOn ? "" : "La publicación externa está apagada"} onClick={() => act.mutate({ id: p.id, action: "publish-now" })} data-testid={`button-publish-${p.id}`}>
                   <Send className="mr-1 h-3 w-3" />Publicar ya
                 </Button>

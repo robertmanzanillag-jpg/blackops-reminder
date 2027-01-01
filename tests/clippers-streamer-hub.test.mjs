@@ -173,6 +173,16 @@ test('a hub that is not publishing, or repeated failures, holds new clips', asyn
   assert.ok((await world({ posts: [row('1', 'failed'), row('2', 'failed')] }).run()).blockers.includes('recent_failures:6431685:tiktok:streamersus'));
 });
 
+test('a clip left unconfirmed counts as live: the same text or file is refused in any account and hour; a clear failure is not', async () => {
+  const at = h => new Date(NOW + h * 3600_000).toISOString(), d = { brandId: '6431685', network: 'tiktok', account: 'streamersus' };
+  const ask = async (results, item) => { const posts = [{ id: '1', status: 'failed', publishAt: at(-30), caption: 'same', mediaUrls: ['https://m/1'], targets: [{ network: 'tiktok', accountId: 'open-9' }], results }];
+    const hub = createStreamerHub({ url: 'https://hub.example', token: 't'.repeat(40), fetch: world({ posts }).fetch, now: () => NOW }); assert.deepEqual(await hub.ready([d], { tiktokAudited: true }), []);
+    return hub.preflight(d, { scheduledAt: at(1), caption: 'new', mediaUrl: 'https://m/2', ...item }); };
+  const unsure = [{ status: 'failed', unconfirmed: true }], duplicate = e => e.detail === 'slot_duplicate_content';
+  await assert.rejects(ask(unsure, { caption: 'same' }), duplicate); await assert.rejects(ask(unsure, { mediaUrl: 'https://m/1' }), duplicate);
+  await ask(unsure, {}); await ask([{ status: 'failed' }], { caption: 'same' });
+});
+
 test('the workflow publishes only on automatic runs, behind the switch, with no Metricool secret', async () => {
   const y = await readFile(new URL('../.github/workflows/clippers-streamers-publish.yml', import.meta.url), 'utf8');
   const step = y.slice(y.indexOf('- name: Publish through the Social Hub'), y.indexOf('- name: Download and render'));

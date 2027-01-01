@@ -146,7 +146,7 @@ export function clippersAcademyLessons(raw: unknown): ClippersLesson[] {
     if (e.winner && typeof e.winner === "string" && SAFE.test(e.winner)) {
       const lift = Number.isFinite(e.lift) ? Math.round(e.lift * 100) : null;
       lessons.push({ id: `clippers-hook:${dest}:${e.winner}`, kind: "hook", agentIds: ["clippers-editor", "clippers-learning"], supported: true, samples, evaluatedAt,
-        title: `Hook/caption "${e.winner}" gana en ${dest}`, detail: `${lift !== null ? `+${lift}% de vistas medianas` : "Mejor mediana"} frente a la otra variante (${samples} publicaciones medidas en Metricool, ventana 24-48 h, sin caída de retención >10%).` });
+        title: `Hook/caption "${e.winner}" gana en ${dest}`, detail: `${lift !== null ? `+${lift}% de vistas medianas` : "Mejor mediana"} frente a la otra variante (${samples} publicaciones medidas, ventana 24-48 h, sin caída de retención >10%).` });
     } else if (samples > 0) {
       lessons.push({ id: `clippers-hook:${dest}:pending`, kind: "hook", agentIds: ["clippers-learning"], supported: false, samples, evaluatedAt,
         title: `Prueba A/B de hook en ${dest}`, detail: `Aún sin ganador (${String(e.reason || "insufficient_samples").replace(/[^a-z_]/g, "")}); se necesitan ≥5 publicaciones medidas por variante y ≥20% de mejora.` });

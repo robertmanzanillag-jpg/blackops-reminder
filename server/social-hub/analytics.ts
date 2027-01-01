@@ -1,12 +1,12 @@
 // Per-post analytics collectors for every Social Hub network (official read APIs only).
 import type { SocialMetricSnapshot, SocialNetwork, SocialPost } from "@shared/social-hub";
 import { engagementOf } from "@shared/social-hub";
+import { META_GRAPH as GRAPH } from "./meta";
 import type { FetchLike, SocialAccountCredential } from "./providers";
 
 type Metrics = Omit<SocialMetricSnapshot, "network" | "accountId" | "externalId" | "capturedAt">;
 type Collector = (externalId: string, cred: SocialAccountCredential, f: FetchLike) => Promise<Metrics>;
 
-const GRAPH = "https://graph.facebook.com/v21.0";
 const THREADS = "https://graph.threads.net/v1.0";
 
 async function getJson(f: FetchLike, url: string, init: RequestInit = {}): Promise<any> {
@@ -15,16 +15,32 @@ async function getJson(f: FetchLike, url: string, init: RequestInit = {}): Promi
   return res.json();
 }
 
+/**
+ * Views of a Reel on one of our pages. `blue_reels_play_count` counts plays without repeats. Meta's own pages do not agree on
+ * the permission (read_insights with pages_read_engagement, or with pages_manage_engagement), so a refusal is an error, never a zero.
+ */
+async function reelMetrics(id: string, c: SocialAccountCredential, f: FetchLike): Promise<Metrics> {
+  if (!/^\d+$/.test(id)) throw new Error("facebook: el reel todavía no está confirmado");
+  const body = await getJson(f, `${GRAPH}/${id}/video_insights?metric=blue_reels_play_count,post_video_likes_by_reaction_type,post_video_social_actions&access_token=${encodeURIComponent(c.accessToken)}`);
+  const of = (name: string) => (body?.data ?? []).find((d: any) => d.name === name)?.values?.[0]?.value;
+  const views = of("blue_reels_play_count"), likes = of("post_video_likes_by_reaction_type"), actions = of("post_video_social_actions");
+  if (!Number.isSafeInteger(views)) throw new Error("facebook: sin vistas para este reel");
+  const sum = (v: any) => v && typeof v === "object" ? Object.values(v).reduce((n: number, x) => n + (Number(x) || 0), 0) : undefined;
+  return { views, likes: sum(likes), comments: actions?.COMMENT, shares: actions?.SHARE };
+}
+
 const insightsToMap = (data: any[] = []): Record<string, number> =>
   Object.fromEntries(data.map((d) => [d.name, Number(d.values?.[0]?.value ?? d.total_value?.value ?? 0)]));
 
 export const COLLECTORS: Record<SocialNetwork, Collector> = {
   async facebook(id, c, f) {
+    if (id.startsWith("reel:")) return reelMetrics(id.slice(5), c, f);
     const t = encodeURIComponent(c.accessToken);
     const base = await getJson(f, `${GRAPH}/${id}?fields=shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)&access_token=${t}`);
+    // Meta took away post_impressions and post_impressions_unique; these two are the replacements it names.
     let ins: Record<string, number> = {};
-    try { ins = insightsToMap((await getJson(f, `${GRAPH}/${id}/insights?metric=post_impressions,post_impressions_unique,post_clicks&access_token=${t}`)).data); } catch { /* insights need page perms */ }
-    return { likes: base.reactions?.summary?.total_count, comments: base.comments?.summary?.total_count, shares: base.shares?.count ?? 0, impressions: ins.post_impressions, reach: ins.post_impressions_unique, clicks: ins.post_clicks };
+    try { ins = insightsToMap((await getJson(f, `${GRAPH}/${id}/insights?metric=post_media_view,post_total_media_view_unique,post_clicks&access_token=${t}`)).data); } catch { /* insights need page perms */ }
+    return { likes: base.reactions?.summary?.total_count, comments: base.comments?.summary?.total_count, shares: base.shares?.count ?? 0, impressions: ins.post_media_view, reach: ins.post_total_media_view_unique, clicks: ins.post_clicks };
   },
   async instagram(id, c, f) {
     const m = insightsToMap((await getJson(f, `${GRAPH}/${id}/insights?metric=reach,views,likes,comments,shares,saved&access_token=${encodeURIComponent(c.accessToken)}`)).data);
@@ -36,19 +52,25 @@ export const COLLECTORS: Record<SocialNetwork, Collector> = {
   },
   async tiktok(id, c, f) {
     // TikTok returns publish_id on post; the video id arrives via status/fetch. Accept either "video:<id>" or a raw video id.
-    const videoId = id.startsWith("video:") ? id.slice(6) : id;
-    const body = await getJson(f, "https://open.tiktokapis.com/v2/video/query/?fields=id,view_count,like_count,comment_count,share_count", {
+    const videoId = tiktokVideoId(id);
+    if (!videoId) throw new Error("tiktok: todavía no hay id público del video");
+    const body = await getJson(f, "https://open.tiktokapis.com/v2/video/query/?fields=id,create_time,view_count,like_count,comment_count,share_count", {
       method: "POST",
+      signal: AbortSignal.timeout(30_000),
       headers: { Authorization: `Bearer ${c.accessToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ filters: { video_ids: [videoId] } }),
     });
-    const v = body?.data?.videos?.[0] ?? {};
-    return { views: v.view_count, likes: v.like_count, comments: v.comment_count, shares: v.share_count };
+    // An empty answer is not a zero: a reading without real numbers is never stored.
+    const v = (body?.data?.videos ?? []).find((x: any) => String(x?.id) === videoId);
+    if (!v || !Number.isSafeInteger(v.view_count)) throw new Error("tiktok: sin métricas para este video");
+    const at = Number(v.create_time) * 1000;
+    return { ...(at > 0 ? { publishedAt: new Date(at).toISOString() } : {}), views: v.view_count, likes: v.like_count, comments: v.comment_count, shares: v.share_count };
   },
   async youtube(id, c, f) {
     const body = await getJson(f, `https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${c.accessToken}` } });
-    const s = body.items?.[0]?.statistics ?? {};
-    return { views: Number(s.viewCount ?? 0), likes: Number(s.likeCount ?? 0), comments: Number(s.commentCount ?? 0) };
+    const s = body.items?.[0]?.statistics, n = (v: unknown) => v === undefined ? undefined : Number(v);
+    if (!s) throw new Error("youtube: sin métricas para este video"); // removed or hidden: that is not a zero
+    return { views: n(s.viewCount), likes: n(s.likeCount), comments: n(s.commentCount) };
   },
   async x(id, c, f) {
     const body = await getJson(f, `https://api.x.com/2/tweets/${encodeURIComponent(id)}?tweet.fields=public_metrics`, { headers: { Authorization: `Bearer ${c.accessToken}` } });
@@ -66,6 +88,39 @@ export const COLLECTORS: Record<SocialNetwork, Collector> = {
   },
 };
 
+/** TikTok video id from a stored id, or null while only the publish_id is known. */
+export const tiktokVideoId = (id: string): string | null => /^(?:video:)?(\d{8,25})$/.exec(id)?.[1] ?? null;
+
+/** What a network says about something it accepted. `live`: it is published. `inbox`: it waits for the owner. */
+export interface PostState { postId?: string; failed?: string; live?: boolean; inbox?: boolean }
+
+/** A Reel is accepted first and published after Meta processes it. */
+export async function resolveFacebookReel(id: string, cred: SocialAccountCredential, f: FetchLike): Promise<PostState> {
+  if (!id.startsWith("reel:")) return {};
+  const { status: s = {} } = await getJson(f, `${GRAPH}/${id.slice(5)}?fields=status&access_token=${encodeURIComponent(cred.accessToken)}`, { signal: AbortSignal.timeout(30_000) });
+  if (s.video_status === "error" || [s.uploading_phase, s.processing_phase, s.publishing_phase].some((p: any) => p?.status === "error")) return { failed: "reel_processing_failed" };
+  return s.publishing_phase?.status === "complete" && !["draft", "scheduled"].includes(String(s.publishing_phase.publish_status).toLowerCase()) ? { postId: id, live: true } : {};
+}
+
+/**
+ * TikTok answers a publication with a publish_id. Its status endpoint gives the public video id once the video is
+ * live, or the reason it was refused. Ids are int64, beyond JavaScript's safe integers: they are read as text.
+ */
+export async function resolveTiktokPost(publishId: string, cred: SocialAccountCredential, f: FetchLike): Promise<PostState> {
+  const res = await f("https://open.tiktokapis.com/v2/post/publish/status/fetch/", {
+    method: "POST",
+    signal: AbortSignal.timeout(30_000),
+    headers: { Authorization: `Bearer ${cred.accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({ publish_id: publishId }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = JSON.parse((await res.text()).replace(/([[,:]\s*)(\d{16,})(?=\s*[,\]}])/g, '$1"$2"'))?.data ?? {};
+  if (data.status === "FAILED") return { failed: String(data.fail_reason ?? "unknown").replace(/[^a-z0-9_]/gi, "_").slice(0, 60) };
+  const ids = (Array.isArray(data.publicaly_available_post_id) ? data.publicaly_available_post_id : []).map(String).filter(tiktokVideoId);
+  // SEND_TO_USER_INBOX is a draft that the owner has not published. The public id comes later, once anybody can see it.
+  return { ...(data.status === "PUBLISH_COMPLETE" || ids.length ? { live: true } : {}), ...(data.status === "SEND_TO_USER_INBOX" ? { inbox: true } : {}), ...(ids.length === 1 ? { postId: ids[0] } : {}) };
+}
+
 /** Collects fresh snapshots for every published target of the given posts. Errors are skipped, not thrown. */
 export async function collectPostMetrics(
   posts: SocialPost[],
@@ -82,7 +137,7 @@ export async function collectPostMetrics(
     const cred = await getCred(r.network, r.accountId);
     if (!collect || !cred) continue;
     try {
-      const m = await collect(r.externalId, cred, f);
+      const m = await collect(r.postId ?? r.externalId, cred, f);
       snapshots.push({ network: r.network, accountId: r.accountId, externalId: r.externalId, capturedAt: now.toISOString(), ...m });
     } catch (e) {
       errors.push(`${r.network}/${r.externalId}: ${e instanceof Error ? e.message : e}`);

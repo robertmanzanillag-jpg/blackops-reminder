@@ -34,7 +34,7 @@ test("runDue publishes, retries retryable errors, marks partial", async () => {
       tiktok: { network: "tiktok", publish: async () => { throw new SocialPublishError("tiktok", "bad", false); } },
     },
   });
-  hub.create({ ...base, createdBy: "robert", publishAt: "2026-01-01T00:00:00Z" });
+  hub.create({ ...base, createdBy: "robert", publishAt: "2026-01-31T23:00:00Z" });
   const [done] = await hub.runDue();
   assert.equal(done.status, "partially_published");
   assert.equal(done.results[0].externalId, "ig1");
@@ -52,9 +52,9 @@ test("best time is in the future on the hour", () => {
 test("collectMetrics stores snapshots and analytics aggregates latest per post", async () => {
   const hub = new SocialHub({
     store: memorySocialHubStore(), credentials: creds, publishingEnabled: true, now: () => new Date("2026-02-01T00:00:00Z"),
-    providers: { instagram: { network: "instagram", publish: async () => ({ externalId: "ig9" }) }, tiktok: { network: "tiktok", publish: async () => ({ externalId: "tt9" }) } },
+    providers: { instagram: { network: "instagram", publish: async () => ({ externalId: "ig9" }) }, tiktok: { network: "tiktok", publish: async () => ({ externalId: "7400000000000000009" }) } },
     fetchImpl: (async (url: string) => new Response(JSON.stringify(
-      String(url).includes("tiktok") ? { data: { videos: [{ view_count: 100, like_count: 10, comment_count: 1, share_count: 2 }] } }
+      String(url).includes("tiktok") ? { data: { videos: [{ id: "7400000000000000009", view_count: 100, like_count: 10, comment_count: 1, share_count: 2 }] } }
         : { data: [{ name: "views", values: [{ value: 50 }] }, { name: "likes", values: [{ value: 5 }] }] },
     ), { status: 200 })) as any,
   });
@@ -115,7 +115,7 @@ test("social hub oauth callback is reachable without a browser session (state-pr
 
 test("a failed database write is reported, never confirmed as saved", async () => {
   const { hydrateSocialHub, kvSet, kvFlushOrThrow, kvStatus } = await import("../server/social-hub/persist");
-  await hydrateSocialHub(["state", "tokens"], { async read() { return null; }, async write() { throw new Error("db down"); } });
+  await hydrateSocialHub(["state", "tokens"], { async read() { return null; }, async write() { throw new Error("db down"); }, async claim() { throw new Error("db down"); }, async swap() { throw new Error("db down"); } });
   kvSet("tokens", "x");
   await assert.rejects(kvFlushOrThrow(), /db down/);
   assert.equal(kvStatus().lastWriteError?.key, "tokens");
@@ -138,18 +138,17 @@ test("tiktok label falls back to display name when username is not granted", asy
 });
 
 test("uploads: only images/videos, served by id with byte ranges", async () => {
-  const { memoryMediaStore, saveUpload, serveMedia, MediaRejected } = await import("../server/social-hub/media");
+  const { memoryMediaStore, saveUpload, mediaRange, readMedia, mediaMaxBytes, MediaRejected } = await import("../server/social-hub/media");
   const store = memoryMediaStore();
   await assert.rejects(saveUpload(store, Buffer.from("x"), "text/html", "a.html"), MediaRejected);
   const out = await saveUpload(store, Buffer.from("0123456789"), "video/mp4", "clip.mp4");
   assert.equal(out.kind, "video");
   assert.match(out.id, /^[A-Za-z0-9_-]{24}\.mp4$/);
-  const row = (await store.get(out.id))!;
-  assert.equal(serveMedia(row).status, 200);
-  const part = serveMedia(row, "bytes=2-5");
-  assert.equal(part.status, 206);
-  assert.equal(part.body.toString(), "2345");
-  assert.equal(part.headers["Content-Range"], "bytes 2-5/10");
+  const head = (await store.head(out.id))!, read = async (range?: string) => { const asked = mediaRange(head.bytes, range)!; let text = ""; for await (const part of readMedia(store, head, asked.start, asked.end)) text += part; return [asked.status, text]; };
+  assert.deepEqual([await read(), await read("bytes=2-5"), await read("bytes=-3"), await read("bytes=8-")], [[200, "0123456789"], [206, "2345"], [206, "789"], [206, "89"]]);
+  assert.equal(mediaRange(10, "bytes=10-12"), null);
+  await assert.rejects(saveUpload(store, Buffer.from("12345"), "video/mp4", "x", 4), MediaRejected); await assert.rejects(saveUpload(store, Buffer.alloc(0), "video/mp4", "x"), MediaRejected);
+  assert.deepEqual([undefined, "50", "nothing", "0", "999999"].map((mb) => mediaMaxBytes(mb) / 1048576), [200, 50, 200, 200, 300], "there is always a limit");
 });
 
 test("NY time conversion survives a disabled calendar and scheduled reads stay offline", async () => {
@@ -387,4 +386,20 @@ test("posts past expiresAt are cancelled, not published in a burst; posts withou
   assert.equal(hub.get(old[0].id)!.results[0].error, "expired");
   assert.equal(hub.get(near.id)!.status, "published");
   assert.ok(validateSocialPost({ ...base, targets, publishAt: "2026-02-02T00:00:00Z", expiresAt: "2026-02-01T00:00:00Z", createdBy: "x" }).length);
+});
+
+test("two files arriving at the same time are both kept, also behind one that stalls; only what is held in memory takes turns", async () => {
+  const { memoryMediaStore, receiveUpload, oneUpload, MediaRejected } = await import("../server/social-hub/media");
+  const { PassThrough } = await import("node:stream");
+  const store = memoryMediaStore(), coming = () => Object.assign(new PassThrough(), { headers: { "content-type": "video/mp4" } });
+  const slow = coming(), quick = coming();
+  slow.write(Buffer.from("aaaa"));
+  const first = receiveUpload(store, slow as never, "a.mp4"), second = receiveUpload(store, quick as never, "b.mp4");
+  quick.end(Buffer.from("bb"));
+  const b = await second; assert.ok(b.id, "the second does not wait for the first");
+  slow.end(Buffer.from("cc")); const a = await first;
+  assert.deepEqual([(await store.head(a.id))?.bytes, (await store.head(b.id))?.bytes], [6, 2]);
+  let free = () => {}; const song = oneUpload(coming() as never, () => new Promise<void>((resolve) => { free = resolve; }));
+  await assert.rejects(oneUpload(coming() as never, async () => undefined), MediaRejected); free(); await song;
+  assert.equal(await oneUpload(coming() as never, async () => "ok"), "ok");
 });
