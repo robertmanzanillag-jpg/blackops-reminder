@@ -81,7 +81,7 @@ export function GroupCard({ group, now, accounts, files, changed, busy, onSeen, 
     <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
       <h3 id={title} className="text-base font-semibold">{hourOf(lead.slotAt)} · {lead.venue || "Sin local"}</h3><p data-testid="piece-state"><StateText state={state} /></p>
     </header>
-    {reasons.map(({ piece, text }) => <p key={piece.id} className="mb-3 border-l-4 border-[#ff3347] pl-3 text-[15px] leading-snug [overflow-wrap:anywhere]" data-testid="piece-reason">{many ? `${networkList(piece.networks)}. ` : ""}{piece.state === "failed" ? "No salió" : piece.state === "rejected" ? "Rechazada" : "No sale todavía"}: {text}</p>)}
+    {reasons.map(({ piece, text }) => <p key={piece.id} className="mb-3 border-l-4 border-[#ff3347] pl-3 text-[15px] leading-snug [overflow-wrap:anywhere]" data-testid="piece-reason">{many ? `${networkList(piece.networks)}. ` : ""}{piece.state === "failed" ? text.startsWith("Salió") ? "Aviso" : "No salió" : piece.state === "rejected" ? "Rechazada" : "No sale todavía"}: {text}</p>)}
     <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-3 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4">
       <div className="space-y-2">{!shown.length && <div className="grid aspect-[9/16] place-items-center rounded-lg border border-dashed border-[#4a4458] p-3 text-center text-sm text-[#a9a4b8]">Sin foto ni video</div>}
         {shown.map(({ piece, media, of }, index) => { const extra = index > 0, where = media === piece.media && !piece.networks.every(network => network === "tiktok") ? networkList(of.flatMap(one => one.networks)) : "TikTok"; return <div key={media.url} className={extra ? "flex items-center gap-2" : undefined}>
