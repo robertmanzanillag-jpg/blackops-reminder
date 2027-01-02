@@ -78,7 +78,7 @@ const UNIT = `(?! ?(?:min|mins|minutes?|minutos?|miles?|millas|blocks?|cuadras|d
 const AGES: readonly RegExp[] = [
   /(?<!(?:hace|llevo|llevamos|tras) )(?<!\d)(\d{1,2})[\s-]*(?:años|anos|ans|anni|years?[\s-]*olds?|y\.?\/?o\.?|yrs?[\s-]*old)(?![\p{L}])/giu,
   new RegExp(`(?<![\\p{L}])(?:i['’]?m|i am|she['’]?s|he['’]?s|(?:she|he) is|we['’]?re (?:all|both)|we are (?:all|both)|they['’]?re (?:all|both)|aged?|turn(?:s|ing|ed)?) (?:only |just |like )?(\\d{2})(?!\\d)${UNIT}`, "giu"),
-  new RegExp(`(?<![\\p{L}])(?:tengo|tenemos|tiene|tienen|cumplo|cumple|cumplimos|tenho|temos|fa[çc]o|j['’]ai|on a tous|ho) (?:solo |sólo |apenas |los |todos |todas )?(\\d{2})(?!\\d)${AFTER_AGE}`, "giu"),
+  new RegExp(`(?<![\\p{L}])(?:tengo|tenemos|tiene|tienen|cumplo|cumple|cumplimos|tenho|temos|fa[çc]o|j['’]ai|on a tous|ho) (?:solo |sólo |apenas |los |todos |todas )?(\\d{2})(?!\\d)${UNIT}`, "giu"),
   new RegExp(`(?<![\\p{L}])${WHO} (?:is|are|tiene|tienen|tem|t[eê]m|a|ont) (?:all |both |only |just )?(\\d{2})(?!\\d)${UNIT}`, "giu"),
   new RegExp(`(?<![\\p{L}])(?:${WHO}|somos(?: todos| todas)?|dos|tres|cuatro|two|three|ambos|ambas) (?:de|aged) (\\d{2})(?!\\d)${AFTER_AGE}`, "giu"), new RegExp(`(?<![\\p{L}])(?:${WHO}|me|i|yo|she|he|us) ?\\((\\d{2})\\)`, "giu"),
   new RegExp(`(?<!${MONTH_NAME}\\.? |(?:the|el|del|d[ií]a|le) |\\d)(\\d{1,2})(?:(?:st|nd|rd|th)[\\s-]+(?:birthday|bday|b-day)|[oº°]? (?:cumplea[ñn]os|anivers[áa]rio|anniversaire|compleanno))(?![\\p{L}])`, "giu"), /(?:cumplea[ñn]os|cumple|birthday|bday) (?:n[uú]mero |number |#)(\d{1,2})(?!\d)/giu,
