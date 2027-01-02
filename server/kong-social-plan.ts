@@ -69,6 +69,11 @@ export const isKongWeek = (row: Pick<KongRow | KongDraft, "kind" | "format">) =>
 const weekLane = (lane: string) => lane[0] === "x" ? "v" : lane[0];
 /** One a day in each network, and after one that he said no to there is no other that day. */
 export const kongWeekTold = (rows: readonly (KongRow | KongDraft)[], day: string, networks: readonly KongNetwork[]) => rows.some(row => row.day === day && isKongWeek(row) && row.networks.some(network => networks.includes(network)) && (!("state" in row) || row.state === "rejected" || !kongVacant(row)));
+/** The agendas of a week in any of those networks: never more than three, also when this kind wins. */
+export const KONG_WEEK_TARGET = 3;
+export const kongWeekCount = (rows: readonly (KongRow | KongDraft)[], weekOf: string, networks: readonly KongNetwork[]) => Math.max(...networks.map(network => rows.filter(row => row.weekOf === weekOf && isKongWeek(row) && row.networks.includes(network) && (!("state" in row) || !kongVacant(row))).length));
+/** Photos and videos together: whether that day of Facebook already has its five. */
+export const kongFacebookFull = (rows: readonly (KongRow | KongDraft)[], day: string) => rows.filter(row => row.day === day && row.networks.includes("facebook") && (!("state" in row) || !kongVacant(row))).length >= dailyMax("facebook");
 /** The general video of a place: none comes back in a lane until all of them went out there. The lanes start apart, so that the same one is not everywhere on one day. */
 export function kongGeneralClip(clips: readonly KongClip[], lane: string, rows: readonly (KongRow | KongDraft)[], worn: readonly KongWorn[] = []): KongClip | null {
   const all = clips.filter(clip => clip.general), mine = weekLane(lane), uses = [...worn.filter(use => weekLane(use.lane) === mine), ...rows.flatMap(row => row.clipId && weekLane(row.lane) === mine && (!("state" in row) || !kongVacant(row)) ? [{ clipId: row.clipId, at: Date.parse(row.slotAt) }] : [])], start = { v: 0, i: 3, t: 6 }[mine] ?? 0;
@@ -105,7 +110,7 @@ export function planKongWeek(given: KongPlanInput): KongDraft[] {
       const settled = lane === "v" && networks.every(network => input.leads[network]);
       (lane === "p" ? PHOTO_TIMES : KONG_TIMES[settled ? timeArm : defaults.time]).forEach((hour, position) => {
       const slot = kongTime(day, hour), name = `${lane}${position}`, today = taken.filter(row => row.day === day && family(row, lane) && !vacant(row));
-      if (slot < now + LEAD_MS || kongTooEarly({ networks, slotAt: new Date(slot).toISOString() }) || today.length >= KONG_DAILY_MAX || today.some(row => row.lane === name)) return;
+      if (slot < now + LEAD_MS || kongTooEarly({ networks, slotAt: new Date(slot).toISOString() }) || today.length >= KONG_DAILY_MAX || today.some(row => row.lane === name) || (lane === "p" && kongFacebookFull(taken, day))) return;
       const ahead = (event: KongEvent) => Date.parse(event.startsAt) - slot, near = usable.filter(event => ahead(event) > HOUR && ahead(event) <= AHEAD_DAYS * DAY);
       // A night that he said no to does not come back inside a list, and after a list that he said no to there is no other one that day.
       const no = new Set(taken.filter(row => family(row, lane) && "state" in row && row.state === "rejected" && row.eventIds.length === 1).map(row => row.eventIds[0])), listed = taken.some(row => row.day === day && family(row, lane) && row.eventIds.length > 1 && !isKongWeek(row) && blocks(row));
@@ -119,7 +124,7 @@ export function planKongWeek(given: KongPlanInput): KongDraft[] {
         const groups = new Map<string, KongEvent[]>(); for (const event of near.filter(item => kongClub(item.venue).rank < 20 && !no.has(item.id)).sort(order)) { const name = `${event.venue}|${event.guestlistFor}`; groups.set(name, [...groups.get(name) ?? [], event]); }
         for (const all of groups.values()) { const group = all.slice(0, ROUNDUP_MAX); if (group.length > 1 && !mine.some(row => key(row.eventIds) === key(group.map(event => event.id)))) { events = group.sort((a, b) => a.startsAt.localeCompare(b.startsAt)); break; } } }
       // Over one of his general videos, once a day in each network.
-      const general = lane === "p" || kongWeekTold(taken, day, networks) ? null : kongGeneralClip(input.clips, lane, taken, input.worn), week = general && kongWeekNights(input.agenda, slot, lane, taken); if (!events && week) events = week;
+      const general = lane === "p" || kongWeekTold(taken, day, networks) || kongWeekCount(taken, weekOf, networks) >= KONG_WEEK_TARGET ? null : kongGeneralClip(input.clips, lane, taken, input.worn), week = general && kongWeekNights(input.agenda, slot, lane, taken); if (!events && week) events = week;
       if (!events) return;
       const turn = number * 3 + position, clipOf = (event: KongEvent) => input.clips.find(item => !item.general && kongClub(item.venue).tag === kongClub(event.venue).tag && !mine.some(row => row.clipId === item.id)), inCharge = kongInCharge(networks, turn), lead = input.leads[inCharge] ?? null, hint = input.hints?.[inCharge] ?? null;
       // Which kind of video. A still photo is made to carry a song: on YouTube and Facebook it only goes with the owner's file.
@@ -151,7 +156,7 @@ export type KongAutoState = { on: boolean; at: string | null; seq: number; off: 
 export const kongYesHolds = (row: Pick<KongRow, "approvedBy" | "yesSeq">, auto: KongAutoState) => row.approvedBy === "standing" ? auto.on && auto.off <= (row.yesSeq ?? 0) : auto.stop <= (row.yesSeq ?? 0);
 /** He has at least this long to see it on the screen and say no. */
 export const KONG_NOTICE_MS = 2 * HOUR;
-/** Three videos a day in each network. Facebook has its photos too. Its extra agenda of the week (lane x, one a day) goes apart. */
+/** Three videos a day in each network. Facebook has its photos too: five in all, and its extra agenda of the week is one of them. */
 const dailyMax = (network: KongNetwork) => network === "facebook" ? KONG_DAILY_MAX + PHOTO_TIMES.length : KONG_DAILY_MAX;
 /** Word for word what the team writes for those nights. */
 export function kongFromTemplate(row: Pick<KongRow, "events" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "weekOf" | "networks" | "news">): boolean { return kongTemplateOf(row) !== null; }
@@ -168,7 +173,7 @@ export function kongStandingProblem(row: KongRow, look: { now: number; agenda: r
   const facts = kongFacts(row.events, row.guestlistFor, isKongWeek(row)), rules = [...kongCaptionProblems(row.caption, row.hashtags, facts), ...(row.youtubeTitle ? kongYoutubeTitleProblems(row.youtubeTitle, facts) : [])]; if (rules.length) return rules[0]; if (!kongFromTemplate(row)) return "El texto no es el que escribe el equipo.";
   const untrue = kongChanged(row, look.agenda); if (untrue) return untrue; if (!row.networks.some(look.connected)) return "La cuenta de KONG no está conectada.";
   if (Date.parse(row.slotAt) < look.now + KONG_NOTICE_MS) return "Falta poco para su hora: solo sale si la apruebas tú.";
-  const full = !row.lane.startsWith("x") && row.networks.find(network => look.siblings.filter(other => other.id !== row.id && !other.lane.startsWith("x") && other.day === row.day && other.networks.includes(network) && ["approved", "queued", "published"].includes(other.state)).length + (look.others?.(row, network) ?? 0) >= dailyMax(network)); return full ? "Ese día ya salen todas las que caben en esa red." : null;
+  const full = row.networks.find(network => look.siblings.filter(other => other.id !== row.id && other.day === row.day && other.networks.includes(network) && ["approved", "queued", "published"].includes(other.state)).length + (look.others?.(row, network) ?? 0) >= dailyMax(network)); return full ? "Ese día ya salen todas las que caben en esa red." : null;
 }
 
 /** On Facebook a night can have its photo and its video: the photo takes the other text, so that nobody reads the same one twice. */

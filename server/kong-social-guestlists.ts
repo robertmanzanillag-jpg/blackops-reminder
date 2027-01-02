@@ -3,7 +3,7 @@
 // tap, changed or already scheduled is ever in what this answers.
 import { kongClub, kongDay, kongFormatOf, kongMonday, kongTime, kongAddDays, kongTitle, kongTooEarly, type KongEvent, type KongFormat, type KongGuestlistCount, type KongSound } from "@shared/kong-social";
 import { chooseKongFormat, chooseKongSound, kongInCharge } from "./kong-social-formats";
-import { AHEAD_DAYS, isKongWeek, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
+import { AHEAD_DAYS, isKongWeek, kongFacebookFull, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** To make a file again and still show it to him with enough time. A piece nearer than this stays as it is: what it says is still true. */
@@ -69,7 +69,7 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
         // Two lists that he refused are not followed by a third one that day.
         if (group.length > 1 && mine().some(row => own(row) && row.day === day && row.state === "rejected" && row.eventIds.length > 1)) continue;
         hours.forEach((hour, position) => { const slot = kongTime(day, hour), row = there.find(item => item.lane === `${lane}${position}`) ?? null; if (slot < earliest || slot > until || kongTooEarly({ networks, slotAt: new Date(slot).toISOString() })) return;
-          if (!row) { if (there.length < (lane === "p" ? PHOTO_TIMES.length : KONG_DAILY_MAX)) places.push({ slot, day, position, row: null }); } else if (free(row) && !row.guestlistFor && !row.news && row.kind !== "real_video" && !moves.get(row.id)?.to.guestlistFor) places.push({ slot: Date.parse(row.slotAt), day, position, row }); }); }
+          if (!row) { if (lane === "p" && kongFacebookFull(live, day)) return; if (there.length < (lane === "p" ? PHOTO_TIMES.length : KONG_DAILY_MAX)) places.push({ slot, day, position, row: null }); } else if (free(row) && !row.guestlistFor && !row.news && row.kind !== "real_video" && !moves.get(row.id)?.to.guestlistFor) places.push({ slot: Date.parse(row.slotAt), day, position, row }); }); }
       places.sort((a, b) => a.slot - b.slot); const near = places.filter(place => place.slot <= places[0].slot + DAY), worth = (row: KongRow, slot: number) => Math.min(...row.events.map(event => kongScore(event, slot)));
       // In the first day that has one: an empty place, or the one of the piece that matters least.
       const place = near.find(item => !item.row) ?? near.sort((a, b) => worth(b.row!, b.slot) - worth(a.row!, a.slot) || a.slot - b.slot)[0];
