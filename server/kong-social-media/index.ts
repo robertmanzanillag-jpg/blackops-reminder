@@ -62,6 +62,8 @@ function words(raw: string, what: string): string {
   if (/MIAMI NIGHTLIFE APP/.test(text)) hold(`${what} llama a KONG de una forma que no se usa`);
   return text;
 }
+/** When it goes among the others. A day without an hour is that day at noon in Miami, never midnight in London, which is still the evening before. */
+export const pieceMoment = (startsAt: string | null): number => { const text = (startsAt || "").trim(); return Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T17:00:00Z` : text); };
 /** "FRI · JAN 2", in Miami's day. The hour only when it is confirmed. */
 export function pieceDay(startsAt: string | null, timeConfirmed = false): string | null {
   const text = (startsAt || "").trim(), wall = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?$/.exec(text);
@@ -223,7 +225,7 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   const format = input.kind === "flyer_video" && input.format !== "week" ? input.format : undefined, week = real && input.format === "week"; if (week && (events.length < WEEK_MIN || events.length > WEEK_MAX)) hold(`la agenda de la semana lleva de ${WEEK_MIN} a ${WEEK_MAX} noches`); if (input.format === "week" && !real) hold("la agenda de la semana va sobre un video real");
   if (format === "list" ? events.length < 2 || events.length > 4 : format && events.length !== 1) hold(format === "list" ? "la lista lleva de 2 a 4 noches" : "ese formato lleva una sola noche");
   if (format !== "list" && !week && new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
-  const order = input.events.map((event, i) => ({ i, at: Date.parse(event.startsAt || "") })).sort((a, b) => (Number.isNaN(a.at) ? Infinity : a.at) - (Number.isNaN(b.at) ? Infinity : b.at) || a.i - b.i).map(row => row.i);
+  const order = input.events.map((event, i) => ({ i, at: pieceMoment(event.startsAt) })).sort((a, b) => (Number.isNaN(a.at) ? Infinity : a.at) - (Number.isNaN(b.at) ? Infinity : b.at) || a.i - b.i).map(row => row.i);
   const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : format || week ? FULL : VERTICAL), site: input.webAddress !== false };
   let clip: Clip | null = null;
   if (!real) {
