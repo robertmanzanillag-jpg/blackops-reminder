@@ -116,6 +116,9 @@ export interface SocialPost extends SocialPostInput {
   recheck?: boolean;
 }
 
+/** The owner's standing yes ("Publicar solo"), and not a tap of his. It is worth only for the posts of the team "Redes KONG". */
+export const KONG_STANDING_YES = "robert:publicar-solo", KONG_TEAM = "factory:redes-kong";
+
 export interface SocialMetricSnapshot {
   network: SocialNetwork;
   accountId: string;
@@ -132,6 +135,8 @@ export interface SocialMetricSnapshot {
   shares?: number;
   saves?: number;
   clicks?: number;
+  /** Seconds that each person watched, on average. */
+  watchSeconds?: number;
 }
 
 /** Every stored reading of one published target, for agents that learn from their own posts. */

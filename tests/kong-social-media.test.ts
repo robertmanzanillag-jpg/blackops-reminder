@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import sharp from "sharp";
 import { frameRate, kongMediaMissing, pickLayout, pieceDay, renderKongPiece, type KongPiece, type KongPieceEvent, type KongPieceInput, type KongPieceOptions } from "../server/kong-social-media/index";
 import { fetchFlyer, flyerAddress, isPublicAddress, readFlyer, type FlyerNetwork } from "../server/kong-social-media/flyer";
-import { designFlyer, designReal, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
+import { designFlyer, designFormat, designReal, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
 import { cleanText, fitText, measure } from "../server/kong-social-media/text";
 import { sampleClip, sampleFlyer, sampleHlg, sampleSong } from "./kong-social-media-fixtures";
 
@@ -52,8 +52,10 @@ test("neighbours in the week never repeat a layout, and the same variant always 
 const LONG = "INTERMINABLE PRESENTS: KILO VEGA B2B ÁMBAR LUNA + TONO SUR, NOVA RÍOS & MANY MORE FRIENDS";
 const piece = (flyer: keyof typeof flyers, change: Partial<PieceEvent> = {}): PieceEvent => ({ title: "NOVA RÍOS", venue: "SAMPLE ROOM", day: "THU · JAN 7", artists: null, guestlist: "LADIES GUESTLIST", flyer: flyers[flyer], ...change });
 function check(marks: Mark[], canvas: Canvas, name: string) {
-  const { x0, y0, x1, y1 } = canvas.safe, live = (a: Mark, b: Mark) => (a.start ?? 0) < (b.end ?? 99) - 0.01 && (b.start ?? 0) < (a.end ?? 99) - 0.01;
+  const { y0, y1 } = canvas.safe, live = (a: Mark, b: Mark) => (a.start ?? 0) < (b.end ?? 99) - 0.01 && (b.start ?? 0) < (a.end ?? 99) - 0.01;
   for (const mark of marks) {
+    // Only a wide banner in a photo goes from edge to edge: nothing covers the sides there.
+    const edge = mark.bleed && !canvas.video && mark.kind === "flyer", x0 = edge ? 0 : canvas.safe.x0, x1 = edge ? canvas.W : canvas.safe.x1;
     const where = `${name}: ${mark.kind} ${mark.what} ${JSON.stringify(mark)}`;
     assert.ok(mark.w > 0 && mark.h > 0, where);
     assert.ok(mark.x >= x0 - 1 && mark.y >= y0 - 1 && mark.x + mark.w <= x1 + 1 && mark.y + mark.h <= y1 + 1, `outside the safe area, ${where}`);
@@ -99,6 +101,35 @@ test("real video: words stay inside the free area; the first layouts leave the m
   }
   const { marks } = await designReal(VERTICAL, [nights[0]], "cartel", 9 / 16, 14);
   assert.ok(!marks.some(mark => mark.y + mark.h > 620 && mark.y < 1200), "the middle is for the footage");
+});
+const KINDS = { post: piece("post"), tall: piece("tall", { guestlist: null, day: null }), wide: piece("wide", { guestlist: "GUESTLIST FOR EVERYONE" }), long: piece("square", { title: LONG, venue: "THE VERY LONG NAMED SAMPLE ROOM & GARDEN TERRACE", guestlist: "GUESTLIST FOR EVERYONE · 21+" }) };
+const threeNights = [piece("post"), piece("square", { title: "KILO VEGA + ÁMBAR LUNA", venue: "OTHER ROOM", day: "FRI · JAN 8" }), piece("tall", { guestlist: null, venue: "THIRD GARDEN", day: "SAT · JAN 9" })];
+test("the kinds of video: whole flyer, inside the free area, nothing on top of anything, and large", async () => {
+  for (const format of FORMATS) for (const [name, events] of format === "list" ? [["three", threeNights], ["two long", [KINDS.long, KINDS.wide]], ["four", [...threeNights, KINDS.long]]] as const : Object.entries(KINDS).map(([name, one]) => [name, [one]] as const)) {
+    const { marks, seconds } = await designFormat(FULL, [...events], format, 1, true); check(marks, FULL, `${format} ${name}`); assert.equal(marks.filter(mark => mark.kind === "flyer").length, events.length); assert.ok(!marks.some(mark => mark.cut && mark.what !== "night"), `${format} ${name} cuts a text`); assert.ok(marks.some(mark => mark.what === "site"));
+    // The picture is full down to where the apps write.
+    const bottom = Math.max(...marks.map(mark => mark.y + mark.h)), top = Math.min(...marks.map(mark => mark.y)); if (format !== "list" && name === "post") assert.ok(bottom > 1380 && bottom - top > 1050, `${format}: from ${top} to ${bottom}`);
+    const [low, high] = { still: [7, 8], short: [6, 7], hook: [8, 10], list: [5, 12] }[format]; assert.ok(seconds >= low && seconds <= high, `${format} ${seconds}`);
+  }
+  for (const format of ["still", "short"] as const) assert.ok((await designFormat(FULL, [KINDS.post], format, 1)).marks.every(mark => !mark.start && mark.end === undefined), `${format}: everything from the first frame`);
+  const { marks: hook } = await designFormat(FULL, [KINDS.post], "hook", 1), line = hook.filter(mark => mark.what === "hook"); assert.equal(line.length, 3); assert.ok(line.every(mark => mark.start === 0 && mark.end === HOOK_SECONDS)); assert.equal(hook.find(mark => mark.kind === "flyer")!.start, HOOK_SECONDS);
+  const { marks: list } = await designFormat(FULL, threeNights, "list", 1, true), shown = list.filter(mark => mark.kind === "flyer"); assert.equal(shown[0].start, 0); assert.ok(shown.every((mark, i) => !i || mark.start === shown[i - 1].end)); assert.ok(shown[1].w > 780, "a square flyer nearly as wide as the screen"); const { marks: open } = await designFormat(FULL, threeNights, "list", 1, false, true); check(open, FULL, "open guestlists"); assert.ok(open.find(mark => mark.what === "headline")!.w > list.find(mark => mark.what === "headline")!.w * 1.2, "3 GUESTLISTS, and not 3 NIGHTS"); assert.ok(!(await designFormat({ ...FULL, site: false }, threeNights, "list", 1)).marks.some(mark => mark.what === "site"));
+});
+test("a wide banner has its own layout: large name, and the banner across the piece", async () => {
+  assert.deepEqual([isBanner(piece("wide")), isBanner(piece("square"))], [true, false]); for (const layout of ONE_LAYOUTS) { const { marks } = await designFlyer(PHOTO, [piece("wide")], layout, 0), flyer = marks.find(mark => mark.kind === "flyer")!; assert.equal(flyer.w, 1080); assert.ok(marks.find(mark => mark.what === "title")!.h > 110, `${layout}: large name`); } assert.equal((await made({ events: [event({ flyerUrl: "wide" })] })).layout, "cartelera");
+});
+test("the kinds as files: the still one does not move, the short one ends where it began, and the hook is there at once", async () => {
+  const frame = (path: string, at: number) => execFileSync("ffmpeg", ["-v", "error", "-ss", String(at), "-i", path, "-frames:v", "1", "-vf", "scale=108:192,format=gray", "-f", "rawvideo", "-"]), apart = (a: Buffer, b: Buffer) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
+  const still = await made({ kind: "flyer_video", format: "still" }), short = await made({ kind: "flyer_video", format: "short" }), hook = await made({ kind: "flyer_video", format: "hook" }); assert.deepEqual([still, short, hook].map(row => [row.width, row.height, row.audio, row.layout, row.seconds]), [[1080, 1920, "none", "still", 8], [1080, 1920, "none", "short", 6.5], [1080, 1920, "none", "hook", 9]]);
+  assert.ok(apart(frame(still.path, 0), frame(still.path, 7.9)) < 0.6); const turn = apart(frame(short.path, 0), frame(short.path, 6.45)), middle = apart(frame(short.path, 0), frame(short.path, 3.25)); assert.ok(turn < 0.8 && middle > turn * 1.5, `${turn} ${middle}`); const first = frame(hook.path, 0); assert.ok(Math.max(...first) > 200, "words in the first frame"); assert.ok(apart(first, frame(hook.path, 2.2)) > 8, "then the flyer");
+  const list = await made({ kind: "flyer_video", format: "list", weekend: true, events: [event(), event({ venue: "Other Room", startsAt: "2027-01-09T03:00:00Z", flyerUrl: "square" })] }); assert.equal(list.seconds, 6.3); assert.match(await reason({ kind: "flyer_video", format: "list" }), /de 2 a 4 noches/); assert.match(await reason({ kind: "flyer_video", format: "still", events: [event(), event()] }), /una sola noche/); assert.match(await reason({ kind: "flyer_video", events: [event(), event({ venue: "Other Room" })] }), /lugares distintos/);
+});
+test("TikTok's file fits where he uploads it: under its limit, same size in pixels, and close to the master", async () => {
+  const clip = sampleClip(join(dir, "heavy.mp4"), { seconds: 7, fps: 60, source: "testsrc2=s=1080x1920:r=60:d=7,noise=alls=14:allf=t" }), song = sampleSong(join(dir, "light-song.mp3")), input = { kind: "real_video" as const, clipPath: clip, songPath: song, webAddress: false }, whole = await made(input, { previewSeconds: 2 }), light = await made({ ...input, maxBytes: 900_000 }, { previewSeconds: 2 });
+  assert.ok(whole.bytes > 900_000 * 3); assert.ok(light.bytes <= 900_000 && light.bytes > 900_000 * 0.7, String(light.bytes)); assert.notEqual(light.sha256, whole.sha256); const info = probe(light.path), video = info.streams.find((row: any) => row.codec_type === "video"); assert.deepEqual([video.width, video.height, video.avg_frame_rate, video.color_space], [1080, 1920, "30/1", "bt709"]); assert.ok(info.streams.some((row: any) => row.codec_type === "audio")); assert.ok(Math.abs(Number(video.duration) - 2) < 0.1); assert.ok(!JSON.stringify(info).includes("+25.79"));
+  assert.equal(probe(whole.path).streams.find((row: any) => row.codec_type === "video").avg_frame_rate, "60/1", "the other networks keep theirs");
+  // One that already fits is the master itself, not a second copy.
+  const small = { kind: "flyer_video" as const, format: "still" as const }, same = await made(small); assert.ok(same.bytes < 3_600_000); assert.equal((await made({ ...small, maxBytes: 3_600_000 })).sha256, same.sha256); assert.match(await reason({ ...input, maxBytes: 60_000 }, { previewSeconds: 2 }), /no cabe en 0\.1 MB/);
 });
 test("without the web address nothing of it is written", async () => {
   for (const layout of ONE_LAYOUTS) assert.ok(!(await designFlyer({ ...VERTICAL, site: false }, [piece("post")], layout, 0)).marks.some(mark => mark.what === "site"));

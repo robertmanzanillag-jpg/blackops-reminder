@@ -5,37 +5,55 @@ export const KONG_SOCIAL_NETWORKS = ["facebook", "instagram", "tiktok", "youtube
 export type KongNetwork = (typeof KONG_SOCIAL_NETWORKS)[number];
 export const KONG_NETWORK_NAME: Record<KongNetwork, string> = { facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 export type KongSocialKind = "flyer_photo" | "flyer_video" | "real_video";
+/** The owner's first day in a network (in Miami). Before it nothing of KONG is planned, asked for or sent there. */
+export const KONG_STARTS: Partial<Record<KongNetwork, string>> = { instagram: "2027-01-04" };
+export const kongTooEarly = (row: { networks: readonly KongNetwork[]; slotAt: string }) => row.networks.length > 0 && row.networks.every(network => kongDay(row.slotAt) < (KONG_STARTS[network] ?? ""));
+/** The kinds of video that are compared. The photo of Facebook stays apart. */
+export const KONG_FORMATS = ["animated", "still", "short", "hook", "club", "list"] as const;
+export type KongFormat = (typeof KONG_FORMATS)[number] | "photo";
+export const KONG_FORMAT_NAME: Record<KongFormat, string> = { animated: "Flyer animado", still: "Foto fija con canción", short: "Video corto", hook: "Gancho primero", club: "Video real del club", list: "Lista de noches", photo: "Foto del flyer" };
+/** A piece made before there were kinds says it by what it is. */
+export const kongFormatOf = (row: { kind: KongSocialKind; format?: KongFormat | null }): KongFormat => row.kind === "flyer_photo" ? "photo" : row.kind === "real_video" ? "club" : row.format ?? "animated";
 export type KongGuestlist = "ladies" | "everyone" | "men" | null;
 export type KongSocialState = "draft" | "needs_media" | "waiting_owner" | "approved" | "queued" | "published" | "failed" | "held" | "rejected";
 export type KongVariable = "caption" | "time" | "format";
 export type KongVariant = "a" | "b";
 export type KongSongName = { dj: string; title: string; searchText: string };
 export type KongMedia = { url: string; sha256: string; width: number; height: number; seconds?: number; bytes?: number };
-/** null = it could not be read. Never 0 for "we do not know". */
-export type KongMetrics = Partial<Record<KongNetwork, { views: number | null; likes: number | null; comments: number | null; shares: number | null }>>;
+/** null = it could not be read. Never 0 for "we do not know". `watchSeconds`: how long each person watched, as an average; `watchPart`: that, against the length of the video. Absent = that network does not say it. */
+export type KongMetrics = Partial<Record<KongNetwork, { views: number | null; likes: number | null; comments: number | null; shares: number | null; clicks?: number; watchSeconds?: number; watchPart?: number }>>;
+/** How a piece of Instagram goes out: by itself and without a song, or by his hand with the DJ's song put inside the app. */
+export type KongSound = "none" | "song";
 export type KongSocialItem = {
-  id: string; weekOf: string; slotAt: string; networks: KongNetwork[]; kind: KongSocialKind; eventIds: string[]; venue: string; guestlistFor: KongGuestlist;
-  caption: string; hashtags: string[]; /** Only for YouTube. */ youtubeTitle: string | null; state: KongSocialState; heldReason?: string;
+  id: string; weekOf: string; slotAt: string; networks: KongNetwork[]; kind: KongSocialKind; format?: KongFormat; eventIds: string[]; venue: string; guestlistFor: KongGuestlist;
+  caption: string; hashtags: string[]; /** Only for YouTube. */ youtubeTitle: string | null; state: KongSocialState; heldReason?: string; /** A guestlist that has just opened: that is why it goes out. */ news?: boolean; /** Only on Instagram. */ sound?: KongSound;
   /** The 1080p master, and the 4K one for YouTube and Facebook when there is. */
   media: KongMedia | null; media4k?: KongMedia | null;
   /** The most played song of who plays, to look for inside the app. Null = it needs one and nobody knows which. Absent = it needs none. */
   song?: KongSongName | null;
   /** Only when Instagram is posted by hand, because its music is put there. */
-  instagram?: { scheduledAt: string | null };
+  instagram?: { scheduledAt: string | null; /** Where it is, as he pasted it. */ url?: string | null };
   /** TikTok is always programmed by hand. Null = still to do. */
-  tiktok?: { media: null; scheduledAt: string | null };
+  tiktok?: { media: null; scheduledAt: string | null; url?: string | null };
   /** What is there now: text, file, networks and time. An approval is worth only for the one that the owner saw. */
-  hash: string; approvedHash?: string;
+  hash: string; approvedHash?: string; /** "standing": by "Publicar solo", and not by a tap of his. */ approvedBy?: "owner" | "standing"; /** With "Publicar solo" on: why this one still waits for him. */ waits?: string;
   experiment?: { variable: KongVariable; variant: string }; results?: { at24h?: KongMetrics; at7d?: KongMetrics };
 };
 /** The same post made for several networks (each one is its own piece in the queue) is one thing for the owner: he sees and counts it once. */
-export const kongGroupKey = (item: Pick<KongSocialItem, "slotAt" | "kind" | "eventIds" | "venue">) => [Date.parse(item.slotAt), item.kind === "flyer_photo" ? "photo" : "video", item.venue, [...item.eventIds].sort().join()].join("|");
+export const kongGroupKey = (item: Pick<KongSocialItem, "slotAt" | "kind" | "format" | "eventIds" | "venue">) => [Date.parse(item.slotAt), item.kind === "flyer_photo" ? "photo" : ["still", "short", "hook", "list"].includes(kongFormatOf(item)) ? kongFormatOf(item) : "video", item.venue, [...item.eventIds].sort().join()].join("|");
 export type KongAccount = { network: KongNetwork; label: string; connected: boolean };
-export type KongWeek = { enabled: boolean; weekOf: string; items: KongSocialItem[]; accounts: KongAccount[]; missing: string[] };
+/** What is known of each kind of post in one network. `posts` went out; `measured` of them have their views of the first day; `views` is the one in the middle. */
+export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; /** Only seems better for now. */ hint?: KongFormat | null; text: string; /** Instagram: without a song against with it. */ sound?: { arms: { sound: KongSound; posts: number; measured: number; views: number | null }[]; text: string } };
+/** `proposal`: pieces that still wait for his yes and could take another kind. Nothing changes until he says so. */
+export type KongWeek = { enabled: boolean; weekOf: string; items: KongSocialItem[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; proposal?: { id: string; hash: string; format: KongFormat }[]; /** One line for the week: a network that has not started. */ note?: string; auto?: KongAuto; guestlists?: KongGuestlistCount };
+/** Open guestlists of the week that is shown, and how many have a post that says it, out or on its way. `missing`: the ones without, and why. `warning`: it is already Wednesday and the weekend has none. */
+export type KongGuestlistCount = { open: number; posted: number; missing: string[]; warning?: string };
+/** "Publicar solo": off until the owner switches it on in his own session. `at`: the last time that he touched it. */
+export type KongAuto = { on: boolean; at: string | null };
 export type KongReport = {
   day: string; generatedAt: string | null;
-  published: { id: string; at: string; networks: KongNetwork[]; title: string; url?: string }[] | null;
-  results: string[] | null; waiting: number | null; failures: { title: string; reason: string }[] | null;
+  published: { id: string; at: string; networks: KongNetwork[]; title: string; url?: string; /** It went out by "Publicar solo". */ alone?: boolean }[] | null;
+  results: string[] | null; waiting: number | null; failures: { title: string; reason: string; alone?: boolean }[] | null;
   scouts: { written: number | null; replies: number | null };
 };
 /** One event as KONG tells it. What KONG does not say is null and is never filled in. */
@@ -92,7 +110,7 @@ export function kongArtists(title: string, venue = ""): string[] {
 export const KONG_CTA = "Link in our profile 👉 kongnightlife.com";
 const WHO = { ladies: "LADIES GUESTLIST", everyone: "GUESTLIST FOR EVERYONE", men: "GUESTLIST FOR MEN" } as const;
 export type KongFacts = { guestlistFor: KongGuestlist; venues: string[]; titles: string[]; /** As written in the text: "11 PM". */ hours: string[] };
-export const kongFacts = (events: readonly KongEvent[], guestlistFor: KongGuestlist): KongFacts => ({ guestlistFor, venues: [...new Set(events.map(event => event.venue))], titles: events.map(event => event.title), hours: events.filter(event => event.hourKnown).map(event => hourOf(event.startsAt)) });
+export const kongFacts = (events: readonly KongEvent[], guestlistFor: KongGuestlist): KongFacts => ({ guestlistFor, venues: [...new Set(events.map(event => event.venue))], titles: [...new Set(events.flatMap(event => [event.title, kongTitle(event)]))], hours: events.filter(event => event.hourKnown).map(event => hourOf(event.startsAt)) });
 const FORBIDDEN: [RegExp, string][] = [
   [/\bfree\b|\bgratis\b|\bgratuit[oa]s?\b|\b(?:no|0|zero|without(?: a)?|skip the) (?:cover|charge|fee)s?\b|\bon (?:us|the house)\b/i, "No se dice «free» ni «gratis»: se dice «complimentary entry»."],
   [/nightlife\s*app/i, "KONG es «the all-in-one app», nunca una «nightlife app»."],
@@ -144,17 +162,41 @@ export function kongYoutubeTitleProblems(title: string, facts: KongFacts): strin
   return [...out];
 }
 /** The event itself, with its club and day: never the name of another brand. */
-export const kongYoutubeTitle = (events: readonly KongEvent[]) => { const text = events.length === 1 ? `${place(events[0])}, ${shortDate(events[0].startsAt)}` : `${events.length} nights at ${events[0].venue}`; return text.length <= 90 ? text : `${text.slice(0, 89).trimEnd()}…`; };
+export const kongYoutubeTitle = (events: readonly KongEvent[], list: KongListKind = false, raw = false) => { const weekend = list === "weekend", who = events[0]?.guestlistFor; const text = events.length === 1 ? `${place(events[0], raw)}, ${shortDate(events[0].startsAt)}` : list === "open" && who ? `${WHO[who]}: ${events.length} open${nightsWhere(events)}` : `${events.length} nights${weekend ? " this weekend" : ""}${nightsWhere(events, true)}`; return text.length <= 90 ? text : `${text.slice(0, 89).trimEnd()}…`; };
 export const kongPublishedText = (caption: string, hashtags: readonly string[]) => `${caption}\n\n${hashtags.join(" ")}`;
 
 // ---- The words that the factory writes, always from templates ----
-const place = (event: KongEvent) => { const bare = (text: string) => text.toLowerCase().replace(/\b(?:miami|nightclub|wynwood|lounge|sound room)\b/g, "").replace(/[^a-z0-9]+/g, " ").trim(); const at = /\sat\s+(.+)$/i.exec(event.title); return bare(event.title).includes(bare(event.venue)) || (at && bare(at[1]) && bare(event.venue).startsWith(bare(at[1]))) ? event.title : `${event.title} at ${event.venue}`; };
+const bare = (text: string) => text.toLowerCase().replace(/\b(?:miami|nightclub|wynwood|lounge|sound room)\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const sameClub = (words: string, venue: string) => { const a = bare(words), b = bare(venue); return !!a && !!b && (a === b || `${b} `.startsWith(`${a} `) || ` ${a} `.includes(` ${b} `)); };
+const fullDate = english({ weekday: "long", month: "long", day: "numeric", year: "numeric" });
+/** The name of the night without the date and the club that the text says anyway. Only what repeats its own day and its own club goes; if nothing that names it would be left, it stays as KONG writes it. */
+export function kongTitle(event: Pick<KongEvent, "title" | "venue" | "startsAt">): string {
+  const [, weekday, month, day, year] = /^(\w+), (\w+) (\d+), (\d+)$/.exec(fullDate(event.startsAt)) ?? []; if (!day) return event.title;
+  const when = new RegExp(`\\s*[-–—|·,:]?\\s*\\(?(?:(?:${weekday}|${weekday.slice(0, 3)})\\.?,?\\s+)?(?:${month}|${month.slice(0, 3)})\\.?\\s+0?${day}(?:st|nd|rd|th)?(?:,?\\s+${year})?\\)?$`, "i");
+  const named = (text: string) => text.length >= 2 && /\p{L}/u.test(text) && !/^(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|nights?|weekends?|party|day one)$/i.test(text), cut = (text: string, next: string) => { const left = next.trim(); return named(left) ? left : text; };
+  let text = event.title; text = cut(text, text.replace(when, "")); const at = /^(.+?)\s+(?:at|@)\s+(.+)$/i.exec(text); if (at && sameClub(at[2], event.venue) && bare(at[2]).split(" ").length <= bare(event.venue).split(" ").length) text = cut(text, at[1].replace(when, "")); return text;
+}
+const withClub = (title: string, venue: string) => { const at = /\s(?:at|@)\s+(.+)$/i.exec(title); return bare(title).includes(bare(venue)) || (at && sameClub(at[1], venue)) ? title : `${title} at ${venue}`; };
+const place = (event: KongEvent, raw = false) => withClub(raw ? event.title : kongTitle(event), event.venue);
 const when = (event: KongEvent) => longDate(event.startsAt) + (event.hourKnown ? `, ${hourOf(event.startsAt)}` : "");
+/** One club by its name; several by the city that KONG gives, or not at all. */
+const nightsWhere = (events: readonly KongEvent[], club = false) => { const clubs = new Set(events.map(event => event.venue)), cities = new Set(events.map(event => event.city)), [city] = cities; return club && clubs.size === 1 ? ` at ${events[0].venue}` : cities.size === 1 && city ? ` in ${city}` : clubs.size === 1 ? ` at ${events[0].venue}` : ""; };
+/** Every night is another day of the Friday, Saturday and Sunday of that week: only then it is "this weekend". */
+export const kongWeekend = (events: readonly Pick<KongEvent, "startsAt">[], weekOf: string) => { const days = events.map(event => kongDay(event.startsAt)); return days.length > 1 && new Set(days).size === days.length && days.every(day => day >= kongAddDays(weekOf, 4) && day <= kongAddDays(weekOf, 6)); };
+/** The link of a post that he made himself. `ref`: what the network's own reading needs, null when the link does not say it. Null = it is not a post of KONG there. */
+export function kongPostLink(network: "tiktok" | "instagram", text: string): { url: string; ref: string | null } | null {
+  let url: URL; try { url = new URL(text.trim().replace(/^(?!https?:)/i, "https://")); } catch { return null; } if (url.username || url.port) return null; const host = url.hostname.toLowerCase().replace(/^(?:www|m)\./, ""), path = url.pathname.replace(/\/+$/, "");
+  if (network === "tiktok") { const own = /^\/@kongnightlife\/(?:video|photo)\/(\d{8,25})$/i.exec(path); if (host === "tiktok.com" && own) return { url: `https://www.tiktok.com${path}`, ref: own[1] }; const short = /^\/(?:t\/)?[A-Za-z0-9]{5,20}$/.test(path); return short && (/^v[mt]\.tiktok\.com$/.test(host) || (host === "tiktok.com" && path.startsWith("/t/"))) ? { url: `https://${host}${path}/`, ref: null } : null; }
+  const own = /^(?:\/kong\.app)?\/(?:reels?|p)\/([A-Za-z0-9_-]{5,40})$/i.exec(path); return host === "instagram.com" && own ? { url: `https://www.instagram.com/reel/${own[1]}/`, ref: own[1] } : null;
+}
+/** What a list is about: the three nights of a weekend, or guestlists that just opened. */
+export type KongListKind = false | "weekend" | "open";
 /** "a" says who and where at once; "b" opens with a question. Nothing else changes between them. */
-export function kongCaption(events: readonly KongEvent[], guestlistFor: KongGuestlist, variant: KongVariant): { caption: string; hashtags: string[] } {
+export function kongCaption(events: readonly KongEvent[], guestlistFor: KongGuestlist, variant: KongVariant, list: KongListKind = false, /** As KONG writes the title, which is how the first pieces were made. */ raw = false): { caption: string; hashtags: string[] } {
+  const weekend = list === "weekend", place1 = (event: KongEvent) => place(event, raw);
   const who = guestlistFor && WHO[guestlistFor], entry = guestlistFor ? "Complimentary entry through KONG, the all-in-one app." : events.every(event => kongClub(event.venue).tables) ? "Promo tables on KONG, the all-in-one app." : "See it on KONG, the all-in-one app."; let lines: string[];
-  if (events.length === 1) { const [event] = events; lines = variant === "a" ? [who ? `${who}: ${place(event)}` : `${place(event)}, ${shortDate(event.startsAt)}`, when(event) + ".", entry] : [`Who are you bringing to ${event.title}?`, `${who ? `${who}: ` : ""}${place(event)}, ${when(event)}.`, entry]; }
-  else { const rows = events.map(event => `• ${place(event)}, ${shortDate(event.startsAt)}`), cities = new Set(events.map(event => event.city)), [city] = cities, where = cities.size === 1 && city ? `in ${city}` : `at ${events[0].venue}`; lines = variant === "a" ? [who ? `${who}: ${events.length} nights ${where}` : `${events.length} nights ${where}, all on KONG`, ...rows, entry] : ["Which night are you picking?", ...(who ? [`${who}:`] : []), ...rows, entry]; }
+  if (events.length === 1) { const [event] = events; lines = variant === "a" ? [who ? `${who}: ${place1(event)}` : `${place1(event)}, ${shortDate(event.startsAt)}`, when(event) + ".", entry] : [`Who are you bringing to ${raw ? event.title : kongTitle(event)}?`, `${who ? `${who}: ` : ""}${place1(event)}, ${when(event)}.`, entry]; }
+  else { const rows = events.map(event => `• ${place1(event)}, ${shortDate(event.startsAt)}`), nights = `${events.length} nights${weekend ? " this weekend" : ""}${nightsWhere(events)}`; lines = list === "open" && who ? variant === "a" ? [`${who}: ${events.length} open on KONG`, ...rows, entry] : ["Which one are you picking?", `${who}:`, ...rows, entry] : variant === "a" ? [who ? `${who}: ${nights}` : `${nights}, all on KONG`, ...rows, entry] : ["Which night are you picking?", ...(who ? [`${who}:`] : []), ...rows, entry]; }
   const tags = [...events.flatMap(event => event.artists.filter(name => !/\s(?:&|and|x)\s/i.test(name)).slice(0, events.length > 1 ? 1 : 3)).map(tagOf), ...events.map(event => kongClub(event.venue).tag)].filter((tag): tag is string => !!tag && tag.length > 2), seen = new Set<string>(), hashtags: string[] = [];
   // The club and Miami always fit: names of artists give way first.
   const clubs = [...new Set(events.map(event => kongClub(event.venue).tag))]; for (const tag of [...clubs, "#Miami", ...tags, "#MiamiEvents", "#MiamiMusic", "#MiamiParty"]) if (!seen.has(tag.toLowerCase()) && hashtags.length < 8) { seen.add(tag.toLowerCase()); hashtags.push(tag); }

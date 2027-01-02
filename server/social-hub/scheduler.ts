@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkedSocialFetch, mediaProblem } from "./checked-media";
+import { KONG_STANDING_YES, KONG_TEAM } from "@shared/social-hub";
 import {
   engagementOf,
   validateSocialPost,
@@ -13,7 +14,7 @@ import {
   type SocialPostInput,
   type SocialPostStatus,
 } from "@shared/social-hub";
-import { COLLECTORS, collectPostMetrics, summarizeMetrics, tiktokVideoId } from "./analytics";
+import { COLLECTORS, collectPostMetrics, instagramPostByCode, summarizeMetrics, tiktokVideoId } from "./analytics";
 import { isKongAccount } from "./kong-accounts";
 import { kvClaim, kvGet, kvMergeWith, kvPeek, kvRefresh, kvSet, kvSettle } from "./persist";
 import { SOCIAL_PROVIDERS, SocialPublishError, TIKTOK_PENDING_DRAFTS, YOUTUBE_DAILY_UPLOAD_CAP, type FetchLike, type SocialAccountCredential, type SocialCredentialStore, type SocialProvider } from "./providers";
@@ -184,7 +185,7 @@ export class SocialHub {
   }
 
   private kongWithoutYes(p: SocialPost): boolean {
-    return p.createdBy !== "robert" && p.approvedBy !== "robert" && this.ofKong(p);
+    return p.createdBy !== "robert" && p.approvedBy !== "robert" && !(p.createdBy === KONG_TEAM && p.approvedBy === KONG_STANDING_YES) && this.ofKong(p);
   }
 
   private load(): SocialHubState {
@@ -295,6 +296,13 @@ export class SocialHub {
     const { snapshots, errors } = await collectPostMetrics(posts, (n, a) => this.opts.credentials.get(n, a), this.fetchImpl, this.now(), this.collectors());
     if (snapshots.length) this.recordMetrics(snapshots);
     return { collected: snapshots.length, errors };
+  }
+
+  /** Reads a post that the owner made inside the app, by what its link says of it. Nothing is stored here. An error = it could not be read. */
+  async readByHand(network: "tiktok" | "instagram", accountId: string, ref: string): Promise<SocialMetricSnapshot> {
+    const cred = await this.opts.credentials.get(network, accountId); if (!cred) throw new Error(`${network}: cuenta sin conectar`);
+    const post = network === "instagram" ? await instagramPostByCode(ref, cred, this.fetchImpl) : { id: ref }; if (!post) throw new Error(`${network}: no está entre los posts de la cuenta`);
+    return { network, accountId, externalId: post.id, capturedAt: this.now().toISOString(), ...post.publishedAt ? { publishedAt: post.publishedAt } : {}, ...await this.collectors()[network](post.id, cred, this.fetchImpl) };
   }
 
   private collectors() {

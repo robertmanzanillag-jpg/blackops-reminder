@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import sharp from "sharp";
 import { fetchFlyer, type FlyerResult } from "./flyer";
-import { designFlyer, designReal, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Box, type Canvas, type Layer, type PieceEvent } from "./layouts";
+import { designFlyer, designFormat, designReal, FULL, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Box, type Canvas, type Format, type Layer, type PieceEvent } from "./layouts";
 import { cleanText } from "./text";
 
 export type KongPieceEvent = {
@@ -21,6 +21,8 @@ export type KongPieceInput = {
   kind: "flyer_photo" | "flyer_video" | "real_video"; events: KongPieceEvent[];
   /** A number (the place in the week: 0, 1, 2…) goes through the layouts in order, so neighbours never match. Also the name of a layout, or any text. */
   variant: number | string;
+  /** Another kind of flyer_video: a still photo, a short one that loops, one that opens with a big line, or several nights one after the other. Absent = the animated flyer. */
+  format?: Format; /** Only for the list: every night is of this weekend. */ weekend?: boolean; /** Only for the list: it is of open guestlists, and not of nights. */ open?: boolean;
   /** Song file handed over by the owner. Without it the video has no sound at all. */
   songPath?: string; clipPath?: string;
   /** Where the song starts, in seconds. Absent = from the beginning. */
@@ -29,6 +31,8 @@ export type KongPieceInput = {
   clipStart?: number; clipEnd?: number;
   /** false = without "kongnightlife.com" on the picture (TikTok). */
   webAddress?: boolean;
+  /** The video may not weigh more than this: it is made again from its own master, in two passes. */
+  maxBytes?: number;
   /** "2160p" = 2160x3840 for YouTube and Facebook, only when the clip really is that large; otherwise the piece comes in 1080x1920. */
   resolution?: "1080p" | "2160p";
 };
@@ -153,12 +157,15 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
     const w = layer.w * S, h = layer.h * S, start = Number(layer.start.toFixed(2)), end = layer.end === undefined ? null : Number(layer.end.toFixed(2)), chain = [`[${next++}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p`, `loop=loop=${frames - 1}:size=1:start=0`, SETTLE];
     // The flyer comes closer very slowly and ends at its exact size, so it never leaves its place.
     if (layer.push) { const k = `0.02*(1-min(on/${frames}\\,1))`; chain.push(`perspective=x0=-W*${k}:y0=-H*${k}:x1=W+W*${k}:y1=-H*${k}:x2=-W*${k}:y2=H+H*${k}:x3=W+W*${k}:y3=H+H*${k}:interpolation=cubic:sense=source:eval=frame`); }
+    // There and back in the length of the video: the last frame meets the first one.
+    if (layer.breathe) { const k = `0.014*(1-cos(2*PI*on/${frames}))/2`; chain.push(`perspective=x0=-W*${k}:y0=-H*${k}:x1=W+W*${k}:y1=-H*${k}:x2=-W*${k}:y2=H+H*${k}:x3=W+W*${k}:y3=H+H*${k}:interpolation=cubic:sense=destination:eval=frame`); }
+    if (layer.pulse) chain.push(`fade=t=in:st=0:d=${seconds / 2}:alpha=1`, `fade=t=out:st=${seconds / 2}:d=${seconds / 2}:alpha=1`);
     if (layer.spin) chain.push(`rotate=a=t*0.22:c=none:ow=${w}:oh=${h}`);
     const moves = !layer.still && (layer.dx !== undefined || layer.dy !== undefined || layer.start > 0);
-    if (moves) chain.push(`fade=t=in:st=${start}:d=0.5:alpha=1`);
+    if (moves) chain.push(`fade=t=in:st=${start}:d=${layer.quick ? 0.2 : 0.5}:alpha=1`);
     if (end !== null) chain.push(`fade=t=out:st=${Number((end - 0.3).toFixed(2))}:d=0.3:alpha=1`);
     steps.push(`${chain.join(",")}[l${i}]`);
-    const x = `${layer.x * S}${ease((layer.dx ?? 0) * S, start, 0.9)}${layer.drift ? `+${layer.drift}*sin(t*0.35)` : ""}`, y = `${layer.y * S}${ease((layer.dy ?? 0) * S, start, 0.9)}${layer.drift ? `+${layer.drift}*sin(t*0.22)` : ""}`;
+    const x = `${layer.x * S}${ease((layer.dx ?? 0) * S, start, 0.9)}${layer.drift ? `+${layer.drift}*sin(t*0.35)` : ""}${layer.sway ? `+${layer.sway}*sin(2*PI*t/${seconds})` : ""}`, y = `${layer.y * S}${ease((layer.dy ?? 0) * S, start, 0.9)}${layer.drift ? `+${layer.drift}*sin(t*0.22)` : ""}`;
     const time = start > 0 || end !== null ? `:enable='between(t\\,${start}\\,${end ?? seconds})'` : "";
     steps.push(`[${base}][l${i}]overlay=x='${x}':y='${y}'${time}:format=yuv420:shortest=0[b${i + 1}]`); base = `b${i + 1}`;
   }
@@ -169,6 +176,17 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
     // Phone clips carry the place where they were filmed: nothing of that goes out.
     "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-movflags", "+faststart", "-f", "mp4", out);
   await run("ffmpeg", args, 20 * 60_000);
+}
+
+/** The same video in a smaller file: same size in pixels, and every bit where it is seen most. Over 30 frames it keeps one of every two. */
+async function lighten(master: string, folder: string, out: string, seconds: number, max: number): Promise<void> {
+  const info = await probe(master, "del video"), fps = rate(info.fps) > 31 ? rate(info.fps) / 2 : 0, sound = info.audio ? 128_000 : 0, log = join(folder, "pass");
+  for (const part of [0.96, 0.88, 0.78]) {
+    const bits = Math.floor(max * 8 * part / seconds - sound); if (bits < 300_000) break;
+    const pass = (n: 1 | 2) => run("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-filter_threads", "2", "-i", `file:${master}`, "-map", "0:v:0", ...(n === 2 && sound ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", String(sound)] : ["-an"]), ...(fps ? ["-r", String(fps)] : []), "-c:v", "libx264", "-preset", "slow", "-rc-lookahead", "30", "-b:v", String(bits), "-maxrate", String(bits * 3), "-bufsize", String(bits * 4), "-pass", String(n), "-passlogfile", log, "-threads", "2", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", "120", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", ...(n === 1 ? ["-f", "null", "-"] : ["-movflags", "+faststart", "-f", "mp4", out])], 10 * 60_000);
+    await pass(1); await pass(2); if ((await stat(out)).size <= max) return;
+  }
+  hold(`el video no cabe en ${(max / 1e6).toFixed(1)} MB sin perder demasiada calidad`);
 }
 
 async function photo(canvas: Canvas, layers: Layer[], out: string): Promise<void> {
@@ -186,9 +204,11 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   if (!input.events?.length) hold("no hay eventos para esta pieza");
   if (input.events.length > KONG_PIECE_MAX_EVENTS) hold(`son ${input.events.length} eventos y en una pieza caben ${KONG_PIECE_MAX_EVENTS}`);
   const events = input.events.map(readEvent), real = input.kind === "real_video";
-  if (new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
+  const format = input.kind === "flyer_video" ? input.format : undefined;
+  if (format === "list" ? events.length < 2 || events.length > 4 : format && events.length !== 1) hold(format === "list" ? "la lista lleva de 2 a 4 noches" : "ese formato lleva una sola noche");
+  if (format !== "list" && new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
   const order = input.events.map((event, i) => ({ i, at: Date.parse(event.startsAt || "") })).sort((a, b) => (Number.isNaN(a.at) ? Infinity : a.at) - (Number.isNaN(b.at) ? Infinity : b.at) || a.i - b.i).map(row => row.i);
-  const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : VERTICAL), site: input.webAddress !== false };
+  const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : format ? FULL : VERTICAL), site: input.webAddress !== false };
   let clip: Clip | null = null;
   if (!real) {
     for (const i of order) if (!(input.events[i].artists || []).some(name => cleanText(name).text)) hold(`falta el artista de ${events[i].title}`);
@@ -211,7 +231,7 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
     if (box.w % 2) box.w++; if (box.h % 2) box.h++;
     if (!covers(box.w, box.h)) hold(`el video es demasiado pequeño (${info.width}x${info.height}) y se vería borroso: hace falta el original`);
     design = chosen ? { ...made, seconds: Math.round(length * 10) / 10 } : made; clip = { path: input.clipPath!, probe: info, box, start };
-  } else design = await designFlyer(canvas, ready, layout, seed);
+  } else if (format) { design = await designFormat(canvas, ready, format, seed, input.weekend === true, input.open === true); used = format; } else { design = await designFlyer(canvas, ready, layout, seed); if (ready.length === 1 && isBanner(ready[0])) used = "cartelera"; }
   if (options.previewSeconds) design.seconds = options.previewSeconds;
   const from = input.songStartSeconds ?? 0;
   if (input.songPath && canvas.video) {
@@ -224,8 +244,9 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   const folder = await mkdtemp(join(outDir, ".parts-")), extension = canvas.video ? "mp4" : "jpg", draft = join(folder, `piece.${extension}`);
   try {
     if (canvas.video) await encode(folder, canvas, design.layers, design.seconds, draft, clip, input.songPath ? { path: input.songPath, from } : null); else await photo(canvas, design.layers, draft);
-    const file = await readFile(draft), sha256 = createHash("sha256").update(file).digest("hex"), path = join(outDir, `${sha256}.${extension}`);
-    await rename(draft, path);
+    let done = draft; if (canvas.video && input.maxBytes && (await stat(draft)).size > input.maxBytes) { done = join(folder, "light.mp4"); await lighten(draft, folder, done, design.seconds, input.maxBytes); }
+    const file = await readFile(done), sha256 = createHash("sha256").update(file).digest("hex"), path = join(outDir, `${sha256}.${extension}`);
+    await rename(done, path);
     return { path, sha256, width: canvas.W * canvas.scale, height: canvas.H * canvas.scale, ...(canvas.video ? { seconds: design.seconds } : {}), layout: used, audio: canvas.video && input.songPath ? "song" : "none", bytes: file.length };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }

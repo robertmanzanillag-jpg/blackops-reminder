@@ -40,14 +40,17 @@ export function parseKongAgenda(events: unknown, deals: unknown): KongEvent[] {
     if (!twin) out.set(event.id, event); else if (!twin.guestlistFor && event.guestlistFor) { out.delete(twin.id); out.set(event.id, event); } }
   return [...out.values()].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 }
+type Wait = (ms: number) => Promise<void>; const pause: Wait = ms => new Promise(resolve => { setTimeout(resolve, ms); });
+async function once(request: typeof fetch, url: string): Promise<unknown[]> {
+  let response: Response, body: string; try { response = await request(url, { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { Accept: "application/json" } }); body = await response.text(); } catch { throw new KongSourceError("KONG_UNREACHABLE"); }
+  if (!response.ok) throw new KongSourceError("KONG_UNREACHABLE"); if (body.length > MAX_BYTES) throw new KongSourceError("KONG_ANSWER_INVALID");
+  let rows: unknown; try { rows = JSON.parse(body); } catch { throw new KongSourceError("KONG_ANSWER_INVALID"); } if (!Array.isArray(rows)) throw new KongSourceError("KONG_ANSWER_INVALID"); return rows;
+}
+/** Only the nights with an open guestlist: one small answer. It is used to notice a new one; what is planned comes from the whole agenda. */
+export const readKongOpen = async (request: typeof fetch = fetch): Promise<KongEvent[]> => (await once(request, KONG_DEALS_URL)).map(row => parseKongEvent(row)).filter((event): event is KongEvent => !!event?.guestlistFor);
 /** After a publication KONG answers 503 for some minutes: that is not "no events". It is asked again twice, and then the reading failed. */
-export async function readKongAgenda(request: typeof fetch = fetch, wait: (ms: number) => Promise<void> = ms => new Promise(resolve => { setTimeout(resolve, ms); })): Promise<KongEvent[]> {
-  const once = async (url: string) => {
-    let response: Response, body: string; try { response = await request(url, { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { Accept: "application/json" } }); body = await response.text(); } catch { throw new KongSourceError("KONG_UNREACHABLE"); }
-    if (!response.ok) throw new KongSourceError("KONG_UNREACHABLE"); if (body.length > MAX_BYTES) throw new KongSourceError("KONG_ANSWER_INVALID");
-    let rows: unknown; try { rows = JSON.parse(body); } catch { throw new KongSourceError("KONG_ANSWER_INVALID"); } if (!Array.isArray(rows)) throw new KongSourceError("KONG_ANSWER_INVALID"); return rows;
-  };
-  const get = async (url: string) => { for (let turn = 0; ; turn++) try { return await once(url); } catch (error) { if (turn === 2 || !(error instanceof KongSourceError) || error.code !== "KONG_UNREACHABLE") throw error; await wait(2_000 * (turn + 1)); } };
+export async function readKongAgenda(request: typeof fetch = fetch, wait: Wait = pause): Promise<KongEvent[]> {
+  const get = async (url: string) => { for (let turn = 0; ; turn++) try { return await once(request, url); } catch (error) { if (turn === 2 || !(error instanceof KongSourceError) || error.code !== "KONG_UNREACHABLE") throw error; await wait(2_000 * (turn + 1)); } };
   const deals = await get(KONG_DEALS_URL), events: unknown[] = [];
   // Forty at a time, club by club and not by date, so the only end is an empty page.
   for (let page = 0; ; page++) { if (page >= PAGES) throw new KongSourceError("KONG_ANSWER_INVALID"); const rows = await get(events.length ? `${KONG_EVENTS_URL}&offset=${events.length}` : KONG_EVENTS_URL); if (!rows.length) break; events.push(...rows); await wait(150); }

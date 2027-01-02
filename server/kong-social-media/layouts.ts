@@ -5,9 +5,10 @@ import { CAP, drawLine, fitText, measure, type Fit, type Weight } from "./text";
 
 export type PieceEvent = { title: string; venue: string; day: string | null; artists: string | null; guestlist: string | null; flyer?: { image: Buffer; width: number; height: number } };
 export type Box = { x: number; y: number; w: number; h: number };
-export type Layer = Box & { png: Buffer; start: number; end?: number; dx?: number; dy?: number; still?: boolean; push?: boolean; spin?: boolean; drift?: number };
+export type Layer = Box & { png: Buffer; start: number; end?: number; dx?: number; dy?: number; still?: boolean; push?: boolean; spin?: boolean; drift?: number; /** Comes in at once. */ quick?: boolean;
+  /** These three end where they began, so the video can start again without a jump. */ sway?: number; breathe?: boolean; pulse?: boolean };
 /** `marks` says where every text and flyer ended up, so the tests can check margins and overlaps. */
-export type Mark = Box & { kind: "text" | "flyer"; what: string; ratio?: number; cut?: boolean; start?: number; end?: number };
+export type Mark = Box & { kind: "text" | "flyer"; what: string; ratio?: number; cut?: boolean; /** From edge to edge of the picture, on purpose. */ bleed?: boolean; start?: number; end?: number };
 export type Design = { layers: Layer[]; marks: Mark[]; seconds: number };
 /** `site`: whether "kongnightlife.com" is written on the piece. `scale` 2 = drawn for 2160x3840; places are always in 1080 units. */
 export type Canvas = { W: number; H: number; safe: { x0: number; y0: number; x1: number; y1: number }; video: boolean; site: boolean; scale: 1 | 2 };
@@ -15,6 +16,8 @@ export type Canvas = { W: number; H: number; safe: { x0: number; y0: number; x1:
 export const PHOTO: Canvas = { W: 1080, H: 1350, safe: { x0: 70, y0: 70, x1: 1010, y1: 1280 }, video: false, site: true, scale: 1 };
 /** What TikTok, Reels and Shorts leave free in an ordinary post: nothing under the top bar, the caption or the buttons. */
 export const VERTICAL: Canvas = { W: 1080, H: 1920, safe: { x0: 60, y0: 220, x1: 900, y1: 1440 }, video: true, site: true, scale: 1 };
+/** The same picture for the kinds of video with one large flyer: up to where the buttons and a caption of two lines begin. */
+export const FULL: Canvas = { ...VERTICAL, safe: { x0: 48, y0: 190, x1: 930, y1: 1530 } };
 
 const WHITE = "#FFFFFF", LILAC = "#CDB4FF", PURPLE = "#9B5CFF";
 const r = Math.round;
@@ -72,23 +75,25 @@ const contain = (ratio: number, w: number, h: number) => ratio > w / h ? { w, h:
 const ratioOf = (event: PieceEvent) => event.flyer!.width / event.flyer!.height;
 
 /** Guestlist label inside a thin purple outline. */
-async function badge(board: Board, text: string, align: Align, x0: number, x1: number, y: number, when: Partial<Layer> = {}): Promise<number> {
-  const fit = label(text, x1 - x0 - 72, 27), w = fit.width + 68, h = 62, x = align === "left" ? x0 : x0 + (x1 - x0 - w) / 2;
-  await board.add({ x: x - 3, y: y - 3, w: w + 6, h: h + 6 }, `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="31" fill="#150A26" stroke="${PURPLE}" stroke-width="2.5"/>${drawLine(fit.lines[0], x + 34, y + (h - fit.size * CAP) / 2, fit.size, LABEL.weight, LABEL.tracking, WHITE)}`, when);
+async function badge(board: Board, text: string, align: Align, x0: number, x1: number, y: number, when: Partial<Layer> = {}, size = 27): Promise<number> {
+  const fit = label(text, x1 - x0 - 72, size), w = fit.width + 68, h = r(size * 62 / 27), x = align === "left" ? x0 : x0 + (x1 - x0 - w) / 2;
+  await board.add({ x: x - 3, y: y - 3, w: w + 6, h: h + 6 }, `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="#150A26" stroke="${PURPLE}" stroke-width="2.5"/>${drawLine(fit.lines[0], x + 34, y + (h - fit.size * CAP) / 2, fit.size, LABEL.weight, LABEL.tracking, WHITE)}`, when);
   board.marks.push({ kind: "text", what: "guestlist", x, y, w, h, start: when.start, end: when.end });
   return y + h;
 }
 
 /** Black with soft purple light. Fine grain keeps the light from breaking into steps in the video. */
-async function backdrop(board: Board, seed: number): Promise<void> {
+async function backdrop(board: Board, seed: number, light: "drift" | "sway" | "still" = "drift", foot = false): Promise<void> {
   const { W, H } = board.canvas, spots = [[0.12, 0.1], [0.92, 0.28], [0.1, 0.72], [0.88, 0.9], [0.5, 0.02]];
   const noise = Buffer.alloc(W * H * 3); let state = 7;
   for (let i = 0; i < W * H; i++) { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; noise.fill((state >> 16) % 5, i * 3, i * 3 + 3); }
   board.layers.push({ x: 0, y: 0, w: W, h: H, start: 0, still: true, png: await sharp(noise, { raw: { width: W, height: H, channels: 3 } }).png({ compressionLevel: 3 }).toBuffer() });
   for (const [i, strength] of [[0, 0.5], [2, 0.3]] as const) {
     const [fx, fy] = spots[(seed + i) % spots.length], R = W * (i ? 0.55 : 0.72), cx = W * fx, cy = H * fy;
-    await board.add({ x: cx - R, y: cy - R, w: R * 2, h: R * 2 }, `<defs><radialGradient id="g"><stop offset="0" stop-color="#6D28D9" stop-opacity="${strength}"/><stop offset=".45" stop-color="#5B21B6" stop-opacity="${strength * 0.38}"/><stop offset="1" stop-color="#3B0F80" stop-opacity="0"/></radialGradient></defs><circle cx="${cx}" cy="${cy}" r="${R}" fill="url(#g)"/>`, { still: true, drift: i ? -70 : 70 });
+    await board.add({ x: cx - R, y: cy - R, w: R * 2, h: R * 2 }, `<defs><radialGradient id="g"><stop offset="0" stop-color="#6D28D9" stop-opacity="${strength}"/><stop offset=".45" stop-color="#5B21B6" stop-opacity="${strength * 0.38}"/><stop offset="1" stop-color="#3B0F80" stop-opacity="0"/></radialGradient></defs><circle cx="${cx}" cy="${cy}" r="${R}" fill="url(#g)"/>`, { still: true, ...(light === "still" ? {} : { [light]: i ? -70 : 70 }) });
   }
+  // Under the words, where the apps write: light, so that the picture does not end in a black hole.
+  if (foot) await board.add({ x: -120, y: H - 620, w: W + 240, h: 620 }, `<defs><radialGradient id="f" cx=".5" cy="1" r=".72"><stop offset="0" stop-color="#7C3AED" stop-opacity=".62"/><stop offset=".5" stop-color="#5B21B6" stop-opacity=".24"/><stop offset="1" stop-color="#3B0F80" stop-opacity="0"/></radialGradient></defs><rect x="-120" y="${H - 620}" width="${W + 240}" height="620" fill="url(#f)"/>`, { still: true });
 }
 
 const IN = { dy: 34 };
@@ -338,8 +343,8 @@ const realParts = async (board: Board, all: PieceEvent[], align: Align, x0: numb
   return { events, club, CLUB, foot, list: await nights(board, events, align, x0, x1, 0, false), footTall: shown(foot).length ? tall(foot, 44) + 46 : 0 };
 };
 /** Place and night on one line when they fit there; otherwise one under the other, never broken at the dot. */
-function together(parts: (string | null)[], width: number, style: Style): Fit[] {
-  const texts = parts.filter((text): text is string => !!text), fit = (text: string, lines: number, min: number) => fitText(text, { width, lines, max: 36, min, leading: 1.5, ...style }), one = fit(texts.join(" · "), 1, 32);
+function together(parts: (string | null)[], width: number, style: Style, max = 36): Fit[] {
+  const texts = parts.filter((text): text is string => !!text), fit = (text: string, lines: number, min: number) => fitText(text, { width, lines, max, min, leading: 1.5, ...style }), one = fit(texts.join(" · "), 1, 32);
   return one.cut ? texts.map(text => fit(text, 2, 26)) : [one];
 }
 /** The owner's model: full-screen video, the artist on top with place and night below, guestlist and address in the lower third. */
@@ -374,13 +379,86 @@ const ventana: Real = async (board, all, ratio) => {
   board.marks.push({ kind: "flyer", what: "window", x: x0, y: top, w: width, h });
 };
 
+// ---- A flyer that is a wide banner: alone it is a thin strip, so the name carries the piece and the banner crosses it ----
+export const BANNER_RATIO = 1.6;
+export const isBanner = (event: PieceEvent) => !!event.flyer && ratioOf(event) >= BANNER_RATIO;
+const cartelera: One = async (board, event) => {
+  const { safe, W, video } = board.canvas, { x0, x1 } = safe, width = x1 - x0, gap = 34;
+  const venue = label(event.venue, width, 34, 2), [weekday = "", ...rest] = (event.day ?? "").split(" · "), day = fitText([weekday, rest[0]].filter(Boolean).join(" · "), { width, lines: 1, max: 84, min: 40, weight: "ExtraLight", tracking: 0.07 });
+  const below: Detail[] = [{ fit: day, style: TITLE, what: "day" }, { fit: label(rest.slice(1).join(" · "), width, 32), style: LABEL, what: "day" }, ...(event.artists ? [{ fit: line(event.artists, width, 32), style: BODY, what: "artists" }] : []), ...invite(event.guestlist), { fit: address(board, width), style: { ...LABEL, fill: WHITE }, what: "site" }];
+  // In the photo nothing covers the edges, so the banner takes the whole width. In a video the buttons do.
+  const bw = video ? width : W, bx = video ? x0 : 0, bh = bw / ratioOf(event), besides = venue.height + 40 + 64 + bh + 64 + tall(below, gap); let max = 168, name = title(event.title, width, max, 3);
+  while (max > 40 && besides + name.fit.height > safe.y1 - safe.y0) name = title(event.title, width, max -= 8, 3); const total = besides + name.fit.height, y = safe.y0 + Math.max(0, safe.y1 - safe.y0 - total) / 2;
+  const a = await board.text(venue, LABEL, "left", x0, x1, y, "venue", after(0.1)), b = await board.text(name.fit, name.style, "left", x0, x1, a + 40, "title", after(0.25)) + 64;
+  await board.flyer(event, { x: bx, y: b, w: bw, h: bh }, { still: true }, false); if (!video) board.marks.at(-1)!.bleed = true;
+  await board.rule(bx, b - 12, bw, { start: 0, dx: -120 }); await board.rule(bx, b + bh + 9, bw, { start: 0, dx: 120 });
+  await stack(board, below, "left", x0, x1, b + bh + 64, gap, 0.5);
+};
+
+// ---- Kinds of video, to try which one works ----
+export const FORMATS = ["still", "short", "hook", "list"] as const;
+export type Format = (typeof FORMATS)[number];
+export const HOOK_SECONDS = 1.5;
+type Motion = { start: number; quick?: boolean; breathe?: boolean };
+/** The flyer as large as it goes and, under it, only what is needed. Everything is there from `start` on. */
+async function clean(board: Board, event: PieceEvent, motion: Motion): Promise<Box> {
+  const { safe } = board.canvas, { x0, x1 } = safe, width = x1 - x0, gap = 32, when: Partial<Layer> = { start: motion.start, quick: motion.quick, still: !motion.quick }, SMALL: Style = { ...LABEL, tracking: 0.16 };
+  const where = together([event.venue, event.day], width, SMALL, 46), names = [isBanner(event) ? 3 : 2, 3, 4].map(lines => title(event.title, width, isBanner(event) ? 250 : 168, lines)).find((one, i) => i === 2 || !one.fit.cut)!, site = address(board, width, 34), BADGE = 31, BH = r(BADGE * 62 / 27);
+  const guest = event.guestlist ? label(event.guestlist, width - 72, BADGE).width + 68 : 0, short = guest && site.height ? label("KONGNIGHTLIFE.COM", Math.max(1, width - guest - 40), site.size) : site, row = !!guest && !!site.height && !short.cut && short.width + guest + 40 <= width;
+  const footTall = row ? BH : (guest ? BH : 0) + (guest && site.height ? 30 : 0) + site.height, words = names.fit.height + where.reduce((sum, fit) => sum + gap + fit.height, 0) + (footTall ? gap + 14 + footTall : 0);
+  const size = contain(ratioOf(event), width, safe.y1 - safe.y0 - words - 52), top = safe.y0 + (safe.y1 - safe.y0 - size.h - 52 - words)  * 0.6, box = { x: x0 + (width - size.w) / 2, y: top, ...size }, fills = width - size.w <= 16;
+  if (!fills) await board.add({ x: x0 - 2, y: top - 2, w: width + 4, h: size.h + 4 }, `<defs><linearGradient id="p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2A1257"/><stop offset=".5" stop-color="#0E0620"/><stop offset="1" stop-color="#2A1257"/></linearGradient></defs><rect x="${x0 - 1.5}" y="${top - 1.5}" width="${width + 3}" height="${size.h + 3}" fill="url(#p)" stroke="${PURPLE}" stroke-width="3"/>`, when);
+  await board.flyer(event, box, { ...when, breathe: motion.breathe }, fills);
+  let y = await board.text(names.fit, names.style, "left", x0, x1, top + size.h + 52, "title", when);
+  for (const fit of where) y = await board.text(fit, { ...SMALL, fill: LILAC }, "left", x0, x1, y + gap, "place", when);
+  y += gap + 14; if (guest) await badge(board, event.guestlist!, "left", x0, x1, y, when, BADGE);
+  const fit = row ? short : site; await board.text(fit, { ...LABEL, fill: WHITE }, "left", row ? x1 - fit.width : x0, x1, row ? y + (BH - fit.height) / 2 : y + (guest ? BH + 30 : 0), "site", when);
+  return box;
+}
+/** Who, where and which night, as large as they fit. It is there in the first frame. */
+async function bigLine(board: Board, event: PieceEvent): Promise<void> {
+  const { safe } = board.canvas, { x0, x1 } = safe, width = x1 - x0, when: Partial<Layer> = { start: 0, still: true, end: HOOK_SECONDS }, [weekday = "", date = ""] = (event.day ?? "").split(" · ");
+  const big = (text: string, max: number, lines: number, weight: Weight = "Light"): [Fit, Style] => { const style: Style = { weight, tracking: 0.05, fill: WHITE }; return [fitText(text, { width, lines, max, min: 40, leading: 1.18, ...style }), style]; };
+  const rows: [Fit, Style, string][] = [[...big(event.title, 300, 4), "hook"], [...big(event.venue, 150, 2, "ExtraLight"), "hook"], [...big([weekday, date].filter(Boolean).join(" · "), 150, 1, "ExtraLight"), "hook"]], gap = 84; rows[1][1].fill = LILAC;
+  let y = safe.y0 + 84 + (safe.y1 - safe.y0 - 84 - rows.reduce((sum, [fit]) => sum + fit.height, 0) - gap * 2) * 0.55; await board.rule(x0, y - 84, 300, when);
+  for (const [fit, style, what] of rows) y = await board.text(fit, style, "left", x0, x1, y, what, when) + gap;
+}
+const NIGHT_SECONDS = 2.7, LAST_SECONDS = 0.9;
+/** One flyer after the other under the same headline. `weekend`: whoever asks knows that all of them are this weekend's. */
+async function listed(board: Board, all: PieceEvent[], weekend: boolean, open: boolean): Promise<void> {
+  const { safe } = board.canvas, { x0, x1 } = safe, width = x1 - x0, { common, events } = shared(all), one = new Set(all.map(event => event.venue)).size === 1, gap = 26;
+  const head = title(open ? `${all.length} GUESTLISTS` : `${all.length} NIGHTS`, width, 92, 1), under = label(open ? "OPEN ON KONG" : weekend ? "THIS WEEKEND" : one ? all[0].venue : "COMING UP", width, 36, 1), foot: Detail[] = [...invite(common), { fit: address(board, width), style: { ...LABEL, fill: WHITE }, what: "site" }], still: Partial<Layer> = { start: 0, still: true };
+  let top = await board.text(head.fit, head.style, "left", x0, x1, safe.y0, "headline", still); top = await board.text(under, LABEL, "left", x0, x1, top + 26, "headline", still) + 26;
+  const dash = (width - 20 * (events.length - 1)) / events.length; for (const [i] of events.entries()) { await board.add({ x: x0 + i * (dash + 20), y: top, w: dash, h: 4 }, `<rect x="${x0 + i * (dash + 20)}" y="${top}" width="${dash}" height="4" fill="#4B2A80"/>`, still); await board.rule(x0 + i * (dash + 20), top, dash, { start: i * NIGHT_SECONDS, quick: i > 0, still: !i }); }
+  top += 28; const SMALL: Style = { ...LABEL, tracking: 0.16 }, footTall = shown(foot).length ? tall(foot, 28) + 30 : 0;
+  const words = events.map(event => [title(event.title, width, 66, 2), ...[...(weekend && one ? together([event.venue, event.day], width, SMALL) : together([one ? null : event.venue, event.day], width, SMALL)), label(event.guestlist ?? "", width, 27)].filter(fit => fit.height).map(fit => ({ fit, style: SMALL }))]), most = Math.max(...words.map(rows => rows.reduce((sum, row) => sum + row.fit.height + gap, 0))), room = safe.y1 - top - footTall - most - 10;
+  for (const [i, event] of events.entries()) {
+    const size = contain(ratioOf(event), width, room), when: Partial<Layer> = { start: i * NIGHT_SECONDS, ...(i ? { quick: true } : { still: true }), ...(i < events.length - 1 ? { end: (i + 1) * NIGHT_SECONDS } : {}) };
+    await board.flyer(event, { x: x0 + (width - size.w) / 2, y: top + (room - size.h) / 2, ...size }, when); let y = top + room + 10 + gap;
+    for (const row of words[i]) y = await board.text(row.fit, row.style, "left", x0, x1, y, "night", when) + gap;
+  }
+  await stack(board, foot, "left", x0, x1, safe.y1 - tall(foot, 28), 28, 0); for (const layer of board.layers.slice(-shown(foot).length)) if (shown(foot).length) Object.assign(layer, { start: 0, still: true, dy: undefined });
+}
+export async function designFormat(canvas: Canvas, events: PieceEvent[], format: Format, seed: number, weekend = false, open = false): Promise<Design> {
+  const board = new Board(canvas), seconds = { still: 8, short: 6.5, hook: HOOK_SECONDS + 7.5, list: Math.round((events.length * NIGHT_SECONDS + LAST_SECONDS) * 10) / 10 }[format];
+  await backdrop(board, seed, format === "short" ? "sway" : format === "still" ? "still" : "drift", true);
+  if (format === "list") await listed(board, events, weekend, open);
+  else if (format === "hook") { await bigLine(board, events[0]); await clean(board, events[0], { start: HOOK_SECONDS, quick: true }); }
+  else {
+    const box = await clean(board, events[0], { start: 0, breathe: format === "short" });
+    // The light around the flyer grows and goes out again once, and the video is back where it began.
+    if (format === "short") await board.add({ x: box.x - 16, y: box.y - 16, w: box.w + 32, h: box.h + 32 }, `<rect x="${box.x - 9}" y="${box.y - 9}" width="${box.w + 18}" height="${box.h + 18}" fill="none" stroke="${LILAC}" stroke-width="6"/>`, { still: true, pulse: true });
+  }
+  return { layers: board.layers, marks: board.marks, seconds };
+}
+
 export const ONE_LAYOUTS = ["marco", "columna", "halo", "titular"] as const, MANY_LAYOUTS = ["mosaico", "agenda", "focos"] as const, REAL_LAYOUTS = ["cartel", "costado", "lineas"] as const;
 const ones: Record<string, One> = { marco, columna, halo, titular }, manys: Record<string, Many> = { mosaico, agenda, focos }, reals: Record<string, Real> = { cartel, costado, lineas, ventana };
 
 export async function designFlyer(canvas: Canvas, events: PieceEvent[], layout: string, seed: number): Promise<Design> {
   const board = new Board(canvas), seconds = !canvas.video ? 0 : events.length === 1 ? 13 : Math.min(20, Math.max(13, Math.ceil(6 + events.length * 2.4)));
   await backdrop(board, seed);
-  if (events.length === 1) await ones[layout](board, events[0]); else await manys[layout](board, events, seconds);
+  if (events.length === 1) await (isBanner(events[0]) ? cartelera : ones[layout])(board, events[0]); else await manys[layout](board, events, seconds);
   return { layers: board.layers, marks: board.marks, seconds };
 }
 /** `window`: where the clip goes when it does not fill the screen. */
