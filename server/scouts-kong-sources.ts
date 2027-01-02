@@ -5,8 +5,8 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { z } from "zod";
-import { goingOut } from "@shared/scouts-kong-people";
-import { canonicalScoutUrl, detectScoutLanguage, isScoutLanguage, mentionsMinors, onDomain, redactScoutText, SCOUT_MAX_AGE_DAYS, SCOUT_MIN_FIT, type ScoutTraits } from "@shared/scouts-kong";
+import { goingOut, SCOUT_MESSAGE_DAYS } from "@shared/scouts-kong-people";
+import { canonicalScoutUrl, detectScoutLanguage, isScoutLanguage, mentionsMinors, onDomain, redactScoutText, SCOUT_MIN_FIT, type ScoutTraits } from "@shared/scouts-kong";
 import type { ScoutMoney } from "./scouts-kong-money";
 import type { NewScoutLead } from "./scouts-kong-store";
 
@@ -205,8 +205,8 @@ export async function blueskySession(web: Pick<ScoutWeb, "fetch">, env: Env): Pr
   const body = await response.json().catch(() => null) as any; if (!response.ok || typeof body?.accessJwt !== "string" || !/^did:[a-z]+:[\w.:%-]{5,120}$/.test(body?.did)) throw new ScoutSourceError(response.status < 500 ? "blocked" : "failed", "Bluesky no aceptó la cuenta"); return { did: body.did, token: body.accessJwt };
 }
 async function searchBluesky(arm: ScoutArm, context: ScoutContext): Promise<ScoutFound> {
-  const session = await blueskySession(context.web, context.env), body = await json(context, `${BLUESKY}/app.bsky.feed.searchPosts?${new URLSearchParams({ q: arm.query, sort: "latest", limit: "50", since: new Date(context.now() - 14 * 86_400_000).toISOString() })}`, { headers: { Authorization: `Bearer ${session.token}`, Accept: "application/json" } }, "Bluesky");
-  const candidates = (Array.isArray(body?.posts) ? body.posts : []).flatMap((post: any): Candidate[] => { const match = /^at:\/\/(did:[a-z]+:[\w.:%-]{5,120})\/app\.bsky\.feed\.post\/([\w-]{5,30})$/.exec(post?.uri), posted = Date.parse(post?.record?.createdAt ?? post?.indexedAt); return match && typeof post?.record?.text === "string" && Number.isFinite(posted) && match[1] !== session.did ? [{ text: post.record.text, person: match[1], posted, group: "Bluesky", url: `https://bsky.app/profile/${match[1]}/post/${match[2]}` }] : []; });
+  const session = await blueskySession(context.web, context.env), body = await json(context, `${BLUESKY}/app.bsky.feed.searchPosts?${new URLSearchParams({ q: arm.query, sort: "latest", limit: "50", since: new Date(context.now() - SCOUT_MESSAGE_DAYS * 86_400_000).toISOString() })}`, { headers: { Authorization: `Bearer ${session.token}`, Accept: "application/json" } }, "Bluesky");
+  const candidates = (Array.isArray(body?.posts) ? body.posts : []).flatMap((post: any): Candidate[] => { const match = /^at:\/\/(did:[a-z]+:[\w.:%-]{5,120})\/app\.bsky\.feed\.post\/([\w-]{5,30})$/.exec(post?.uri), /* who posts writes the first date; the other is the site's. The oldest counts. */ posted = Math.min(...[post?.record?.createdAt, post?.indexedAt].filter(item => typeof item === "string").map(item => Date.parse(item))); return match && typeof post?.record?.text === "string" && Number.isFinite(posted) && match[1] !== session.did ? [{ text: post.record.text, person: match[1], posted, group: "Bluesky", url: `https://bsky.app/profile/${match[1]}/post/${match[2]}` }] : []; });
   return sort(candidates, arm, context, { rules_state: "allowed", rules_note: "Bluesky deja hablar de lo propio si dices quién eres y no repites lo mismo." });
 }
 export const runScoutArm = (arm: ScoutArm, context: ScoutContext): Promise<ScoutFound> => arm.source === "aliados" ? searchPartners(arm, context) : arm.source === "youtube" ? searchYoutube(arm, context) : searchBluesky(arm, context);

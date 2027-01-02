@@ -14,7 +14,7 @@ const MONTH = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join("|"),
 export type GoingWhen = { from: string; to: string; vague?: true };
 const real = (year: number, month: number, day: number) => { const text = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`; return month >= 1 && month <= 12 && day >= 1 && Number.isFinite(at(text)) && new Date(at(text)).getUTCDate() === day ? text : null; };
 /** The nights that somebody says, counted from the day it was written. Null = none is said. */
-export function goingWhen(raw: string, written: number): GoingWhen | null {
+export function goingWhen(raw: string, written: number, /** Nobody knows when it was written: «this Friday» says nothing then. */ loose = false): GoingWhen | null {
   const text = plain(raw).replace(/,/g, ""), today = dayOf(written), year = Number(today.slice(0, 4)), one = (day: string): GoingWhen => ({ from: day, to: day });
   // A month that is already well past is the one of next year; a few weeks back is a trip that was.
   const dated = (month: number, first: number, last: number, lastMonth = month): GoingWhen | null => { const turn = (y: number) => { const from = real(y, month, first), to = real(lastMonth < month ? y + 1 : y, lastMonth, last); return from && to && to >= from ? { from, to } : null; }, said = /\b(20\d\d)\b/.exec(text), mine = turn(said ? Number(said[1]) : year); if (said) return mine; return mine && at(mine.to) < at(today) - 60 * DAY ? turn(year + 1) : mine && at(mine.from) > at(today) + 300 * DAY ? turn(year - 1) : mine; };
@@ -23,6 +23,7 @@ export function goingWhen(raw: string, written: number): GoingWhen | null {
   m = new RegExp(`(?<![\\d:])(\\d{1,2})${NTH}(?: ?(?:de )?${TO} ?(\\d{1,2})${NTH})? (?:de |of |d')?(${MONTH})(?![a-z])`).exec(text); if (m) { const out = dated(MONTHS[m[3]], Number(m[1]), Number(m[2] ?? m[1])); if (out) return out; }
   // 1/15 as in the United States, unless only the other way is a date or the text is not in English.
   m = /(?<![\d/$.])(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?(?: ?(?:-|–|to|al?) ?(?:(\d{1,2})\/)?(\d{1,2})(?:\/\d{2,4})?)?(?![\d/])/.exec(text); if (m && !/24\/7/.test(m[0])) { const a = Number(m[1]), b = Number(m[2]), home = a > 12 || (b <= 12 && any("el|del|voy|vamos|estoy|em|vou|no dia|du|je|nous|para").test(text)), month = home ? b : a, day = home ? a : b, last = m[4] ? Number(home && m[3] ? m[3] : m[4]) : day, out = month <= 12 ? dated(month, day, last) ?? dated(month, day, day) : null; if (out) return out; }
+  if (loose) { m = new RegExp(`(?<![a-z])(?:in|early|mid|late|for|en|para|em|no mes de|debut|fin|a principios de|a finales de) (${MONTH})(?![a-z])`).exec(text); const out = m && m[1].length > 2 ? dated(MONTHS[m[1]], 1, 28) : null; return out && { ...out, vague: true }; }
   if (any("tonight|tonite|this evening|right now|esta noche|hoy|ahora mismo|hoje|ce soir|cette nuit|aujourd'hui|today").test(text)) return one(today);
   if (any("tomorrow|tmrw|tmr|amanha|demain|manana (?:en la |por la )?noche|(?:para|salir|vamos|voy|llego|llegamos) manana").test(text)) return one(add(today, 1));
   const saturday = add(today, (6 - weekday(today) + 7) % 7), weekend = (from: string): GoingWhen => ({ from: add(from, -1) < today ? today : add(from, -1), to: add(from, 1) });
@@ -36,6 +37,38 @@ export function goingWhen(raw: string, written: number): GoingWhen | null {
   if (any("next month|(?:el )?(?:proximo mes|mes que viene)|mes que vem|le mois prochain").test(text)) { const month = Number(today.slice(5, 7)) % 12 + 1, first = real(month === 1 ? year + 1 : year, month, 1)!; return { from: first, to: add(first, 27), vague: true }; }
   m = new RegExp(`(?<![a-z])(?:in|early|mid|late|for|en|para|em|no mes de|debut|fin|a principios de|a finales de) (${MONTH})(?![a-z])`).exec(text); if (m && m[1].length > 2) { const out = dated(MONTHS[m[1]], 1, 28); if (out) return { ...out, vague: true }; }
   return null;
+}
+
+/** His rule (January 2, 2027): nobody is written to whose message has a month or more. The only limit of age, for everybody and everywhere. */
+export const SCOUT_MESSAGE_DAYS = 30, SCOUT_OLD_MESSAGE = "Mensaje de hace más de un mes";
+/** His «Sí, es reciente» about a message without a date is believed this long, and then it is asked again. */
+export const SCOUT_RECENT_OK_DAYS = 7;
+export const oldMessage = (written: number, now: number) => now - written >= SCOUT_MESSAGE_DAYS * DAY;
+/** «hace 3 días», by what is sure: whole days and whole weeks. */
+export function agoWords(written: number, now: number): string { const hours = Math.max(0, Math.floor((now - written) / 3_600_000)), days = Math.floor(hours / 24), n = (count: number, one: string, many: string) => `hace ${count} ${count === 1 ? one : many}`; return hours < 1 ? "hace menos de una hora" : days < 1 ? n(hours, "hora", "horas") : days < 7 ? n(days, "día", "días") : n(Math.floor(days / 7), "semana", "semanas"); }
+
+const AGO: Array<[RegExp, number]> = [[/^(?:s|segs?|secs?|seconds?|segundos?|secondes?)$/, 0], [/^(?:m|min|mins|minutes?|minutos?)$/, 60_000], [/^(?:h|hr|hrs|hours?|horas?|heures?)$/, 3_600_000], [/^(?:d|days?|dias?|j|jours?)$/, DAY], [/^(?:w|wk|wks|weeks?|sem|sems|semanas?|semaines?)$/, 7 * DAY], [/^(?:mo|mos|months?|mes|meses|mois)$/, 31 * DAY], [/^(?:y|yr|yrs|years?|a|anos?|ans?)$/, 366 * DAY]];
+/** When something was written, if it says so the way sites show it: «2 h», «3 d», «5 sem», «hace 3 días», «December 20 at 3:15 PM». `posted` is the
+ * oldest that it can be, so that the month is never passed by rounding; `day` is the day that «this Friday» is counted from, null when it is not sure. */
+export type SaidAge = { posted: number; day: number | null };
+export function saidAge(raw: string, now: number): SaidAge | null {
+  const text = plain(raw).replace(/[·•|,]+/g, " ").replace(/\b(?:shared with|compartido con|edited|editado|public(?:o)? group|grupo publico|public|publico)\b/g, " ").replace(/[^\p{L}\p{N}:/. -]+/gu, " ").replace(/\s+/g, " ").trim(), exact = (posted: number): SaidAge => ({ posted, day: posted }), today = dayOf(now), start = (day: string): SaidAge => ({ posted: at(day) - 7 * 3_600_000, day: at(day) });
+  if (/^(?:just now|now|ahora|justo ahora|agora|a l'instant|ahora mismo)$/.test(text)) return exact(now);
+  const clock = "(?: (?:at|a las?|as|a) ?\\d{1,2}[:h]\\d{2}(?: ?[ap]\\.? ?m\\.?)?)?"; if (new RegExp(`^(?:yesterday|ayer|ontem|hier)${clock}$`).test(text)) return start(add(today, -1)); if (new RegExp(`^(?:today|hoy|hoje|aujourd'hui)${clock}$`).test(text)) return start(today);
+  const ago = /^(?:hace |ha |il y a |about )?(\d{1,3}(?= ?[a-z])|(?:una?|um|one|an?)(?= )) ?([a-z]+)\.?(?: ago| atras)?$/.exec(text), unit = ago && AGO.find(([rule]) => rule.test(ago[2])); if (ago && unit) { const count = Number(ago[1]) || 1, size = unit[1]; if (size < DAY) return exact(now - count * size);
+    // «3 d» is three days and something; «4 w» may already be more than a month, and then nobody knows.
+    const posted = now - count * size - size + 60_000; if (size === DAY) return { posted, day: now - count * DAY }; if (size === 7 * DAY && count * size < SCOUT_MESSAGE_DAYS * DAY && oldMessage(posted, now)) return null; return { posted: Math.max(posted, now - 3000 * DAY), day: null }; }
+  const dated = new RegExp(`^(?:(?:${DAYNAME}) )?(?:(${MONTH})\\.? (\\d{1,2})${NTH}|(\\d{1,2})${NTH} (?:de |d')?(${MONTH})\\.?)(?: (?:de |del )?(20\\d\\d))?${clock}$`).exec(text); if (!dated) return null;
+  const month = MONTHS[dated[1] ?? dated[4]], day = Number(dated[2] ?? dated[3]), year = Number(dated[5]) || Number(today.slice(0, 4)), same = real(year, month, day), found = same && same > today && !dated[5] ? null : same; if (found) return found > today ? null : start(found);
+  // A day that is soon to come is a plan, and not when it was written. One that is far ahead is the last one there was: in January, «December 20».
+  const last = !dated[5] && same ? real(year - 1, month, day) : null; return last && now - at(last) < 240 * DAY ? start(last) : null;
+}
+/** Takes out of a pasted text the line that says when it was written. It is looked for only where sites put it, before the text, or after «Fecha:». */
+export function takeAge(raw: string, now: number): { text: string; age: SaidAge | null } {
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n"); let seen = 0;
+  for (const [index, line] of lines.entries()) { if (!line.trim()) continue; const label = /^\s*(?:fecha|date|publicado|posted)\s*:\s*(.+)$/i.exec(line), tail = /^.{1,60}?\s[·•]\s*(.+)$/.exec(line.trim()); if (!label && ++seen > 4) break;
+    for (const part of label ? [label[1]] : [line, ...(tail ? [tail[1]] : [])]) { const age = saidAge(part, now); if (age && lines.some((other, at) => at !== index && other.trim())) return { text: lines.filter((_, at) => at !== index).join("\n").trim(), age }; } }
+  return { text: raw.trim(), age: null };
 }
 
 // What they ask for, in the four languages and a little Italian.
@@ -65,16 +98,16 @@ const WENT = any("(?:i|we) (?:went|had|was|were|got back|came back|just left)|la
 export type GoingOut = { /** 0 to 100: who first. */ fit: number; when: GoingWhen | null; now: boolean; asks: boolean; party: boolean; size: number | null; occasion: string | null; women: boolean };
 export type NotGoing = { no: "negocio" | "no habla de salir" | "no es de Miami" | "ya pasó" | "viejo" };
 /** Is this somebody who wants to go out in Miami, and how soon and how clearly? `place`: where it was written, which may already say Miami. */
-export function goingOut(raw: string, input: { written: number; now: number; place?: string; /** He pasted it himself: he already chose it, so only what cannot be helped is refused. */ chosen?: boolean }): GoingOut | NotGoing {
-  const text = plain(raw), { now, chosen = false } = input, written = Math.min(input.written, now), today = dayOf(now), party = PARTY.test(text), asks = ASKS.test(raw) || WANTS.test(text), going = GOING.test(text), occasion = OCCASION.find(([rule]) => rule.test(text))?.[1] ?? null;
+export function goingOut(raw: string, input: { /** The oldest that it can be. Null = nobody knows. */ written: number | null; /** The day that its words are counted from, when it is not the same; null = not sure. */ day?: number | null; now: number; place?: string; /** He pasted it himself: he already chose it, so only what cannot be helped is refused. */ chosen?: boolean }): GoingOut | NotGoing {
+  const text = plain(raw), { now, chosen = false } = input, written = input.written === null ? null : Math.min(input.written, now), base = input.day === undefined ? written : input.day, today = dayOf(now), party = PARTY.test(text), asks = ASKS.test(raw) || WANTS.test(text), going = GOING.test(text), occasion = OCCASION.find(([rule]) => rule.test(text))?.[1] ?? null;
   if (sellsNightlife(raw)) return { no: "negocio" };
   if (!chosen && !/miami|wynwood|brickell|south beach|sobe\b|\b305\b|e11even|club space|factory town|\bliv\b/.test(`${text} ${plain(input.place ?? "")}`)) return { no: "no es de Miami" };
   if (!chosen && NOISE.test(text)) return { no: "no habla de salir" };
-  const when = goingWhen(raw, written); if (when && when.to < today) return { no: "ya pasó" }; if (!chosen && !when && WENT.test(text) && !going) return { no: "ya pasó" };
-  const age = now - written; if (age > 60 * DAY || (!when && age > 14 * DAY)) return { no: "viejo" };
+  const age = written === null ? null : now - written; if (written !== null && oldMessage(written, now)) return { no: "viejo" };
+  const when = goingWhen(raw, base ?? now, base === null); if (when && when.to < today) return { no: "ya pasó" }; if (!chosen && !when && WENT.test(text) && !going) return { no: "ya pasó" };
   if (!chosen && !(party || occasion) ) return { no: "no habla de salir" }; if (!chosen && !(asks || going || when)) return { no: "no habla de salir" };
-  const inMiami = any("(?:i'?m|im|we(?:'re| are)) (?:currently |already |now )?(?:in miami|in town|here)|in miami (?:right )?now|estoy en miami|estamos en miami|andamos en miami|ando en miami|estou em miami|estamos em miami|je suis a miami|on est a miami|siamo a miami").test(text) && !when && age < 2 * DAY, soon = when && !when.vague ? at(when.from) <= at(today) + 14 * DAY : false, days = when ? Math.max(0, Math.round((at(when.from) - at(today)) / DAY)) : null, size = partySize(text);
-  const points = (inMiami || days === 0 ? 38 : soon ? 32 : when && days! <= 45 ? 14 : when ? 6 : 4) + (party && asks ? 30 : party ? 18 : asks ? 10 : 0) + (age <= 3 * DAY ? 14 : age <= 7 * DAY ? 7 : 0) + (size !== null && size >= 6 ? 10 : size !== null && size >= 3 ? 7 : size === 2 || FRIENDS.test(text) ? 4 : 0) + (occasion ? 8 : 0);
+  const inMiami = any("(?:i'?m|im|we(?:'re| are)) (?:currently |already |now )?(?:in miami|in town|here)|in miami (?:right )?now|estoy en miami|estamos en miami|andamos en miami|ando en miami|estou em miami|estamos em miami|je suis a miami|on est a miami|siamo a miami").test(text) && !when && age !== null && age < 2 * DAY, soon = when && !when.vague ? at(when.from) <= at(today) + 14 * DAY : false, days = when ? Math.max(0, Math.round((at(when.from) - at(today)) / DAY)) : null, size = partySize(text);
+  const points = (inMiami || days === 0 ? 38 : soon ? 32 : when && days! <= 45 ? 24 : when ? 20 : 16) + (party && asks ? 30 : party ? 18 : asks ? 10 : 0) + (age === null ? 0 : age <= 3 * DAY ? 14 : age <= 7 * DAY ? 7 : 0) + (size !== null && size >= 6 ? 10 : size !== null && size >= 3 ? 7 : size === 2 || FRIENDS.test(text) ? 4 : 0) + (occasion ? 8 : 0);
   return { fit: Math.max(chosen ? 50 : 0, Math.min(100, points)), when: inMiami && !when ? { from: today, to: add(today, 2) } : when, now: inMiami || days === 0, asks, party, size, occasion, women: WOMEN.test(text) };
 }
 const SHORT = new Intl.DateTimeFormat("es", { day: "numeric", month: "short", timeZone: "UTC" });

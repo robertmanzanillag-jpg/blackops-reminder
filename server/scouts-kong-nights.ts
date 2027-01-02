@@ -2,7 +2,7 @@
 // website reads it (one small answer at each visit, the whole agenda every six hours) and leaves it in the database for the office.
 // Nothing here posts anywhere: Facebook is never touched by a machine.
 import { kongClub, kongTitle, kongDay, type KongEvent } from "@shared/kong-social";
-import { goingOut, type GoingWhen } from "@shared/scouts-kong-people";
+import { goingOut, oldMessage, SCOUT_OLD_MESSAGE, type GoingWhen } from "@shared/scouts-kong-people";
 import { forbiddenScoutWords, type ScoutWordRule } from "@shared/scouts-kong-words";
 import { scoutDay, scoutSha, type ScoutLanguage } from "@shared/scouts-kong";
 import { KONG_DEALS_URL, parseKongEvent, readKongAgenda } from "./kong-social-source";
@@ -39,16 +39,17 @@ export function nightsFor(agenda: ScoutAgenda, when: GoingWhen | null, now: numb
   const value = (night: ScoutNight) => !lists || !night.list ? 2 : night.list === "everyone" || (night.list === "ladies" && women) ? 0 : 2;
   return agenda.nights.filter(night => Date.parse(night.at) > now + HOUR / 2 && nightDay(night) >= when.from && nightDay(night) <= when.to).map(night => lists ? night : { ...night, list: null }).sort((a, b) => value(a) - value(b) || a.rank - b.rank || a.at.localeCompare(b.at)).filter(night => !seen.has(night.venue) && seen.add(night.venue));
 }
-/** In which of his lists: with a date and something in KONG for it; without a date, to ask it; or with a date for which KONG has nothing yet. */
-export type ScoutBucket = "lista" | "fecha" | "espera";
+/** In which of his lists: first, when nobody knows when it was written, to ask him that; then with a date and something in KONG for it; without a date, to ask it; or with a date for which KONG has nothing yet. */
+export type ScoutBucket = "lista" | "fecha" | "espera" | "edad";
 export const bucketOf = (agenda: ScoutAgenda, when: GoingWhen | null, now: number): ScoutBucket => !when || when.vague ? "fecha" : nightsFor(agenda, when, now).length ? "lista" : "espera";
 
 /** At each visit: who no longer comes leaves, who has something now goes up, and the order follows the days that are left. */
 export async function refreshScoutPeople(store: ScoutStore, owner: string, agenda: ScoutAgenda, now: number): Promise<number> {
-  let gone = 0; for (const row of await store.people(owner)) {
-    const written = Date.parse(row.posted_at ?? row.found_at), seen = goingOut(row.ask_summary, { written, now, place: "Miami", chosen: true }), today = scoutDay(now), kept: GoingWhen | null = row.trip_from && row.trip_to ? { from: row.trip_from, to: row.trip_to, ...(row.trip_vague ? { vague: true as const } : {}) } : null;
-    const over = kept ? kept.to < today : "no" in seen && seen.no !== "negocio"; if (over) { gone++; await store.expirePerson(owner, row.id, kept ? "ya pasó su fecha" : "mensaje viejo", now); continue; }
-    const when = kept ?? ("no" in seen ? null : seen.when), fit = "no" in seen ? row.fit_score : Math.max(row.source === "pegado" ? 60 : 0, seen.fit), bucket = bucketOf(agenda, when, now); if (fit !== row.fit_score || bucket !== row.bucket || (!kept && when)) await store.placePerson(owner, row.id, { fit, bucket, when });
+  let gone = 0; for (const row of await store.people(owner, now)) {
+    const written = row.posted_at ? Date.parse(row.posted_at) : null; if (written !== null && oldMessage(written, now)) { gone++; await store.expirePerson(owner, row.id, SCOUT_OLD_MESSAGE, now); continue; }
+    const seen = goingOut(row.ask_summary, { written, now, place: "Miami", chosen: true }), today = scoutDay(now), kept: GoingWhen | null = row.trip_from && row.trip_to ? { from: row.trip_from, to: row.trip_to, ...(row.trip_vague ? { vague: true as const } : {}) } : null;
+    const over = kept ? kept.to < today : "no" in seen && seen.no !== "negocio"; if (over) { gone++; await store.expirePerson(owner, row.id, "ya pasó su fecha", now); continue; }
+    const when = kept ?? ("no" in seen ? null : seen.when), fit = "no" in seen ? row.fit_score : Math.max(row.source === "pegado" ? 60 : 0, seen.fit), bucket = written === null && !row.recent_ok ? "edad" : bucketOf(agenda, when, now); if (fit !== row.fit_score || bucket !== row.bucket || (!kept && when)) await store.placePerson(owner, row.id, { fit, bucket, when });
   } return gone;
 }
 /** Texts that offer something that is over, or a guestlist that closed: they do not go out like that. */

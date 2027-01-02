@@ -18,8 +18,7 @@ export const SCOUT_KEEP_DAYS = 90;
 export const SCOUT_YOUTUBE_DAYS = 30;
 export const SCOUT_MIN_FIT = 45;
 /** Only these get a draft by themselves; the rest get one when the owner asks for it. */
-export const SCOUT_DRAFT_FIT = 60;
-export const SCOUT_MAX_AGE_DAYS = 30;
+export const SCOUT_DRAFT_FIT = 45;
 
 const NEXT: Record<ScoutState, ScoutState | null> = { encontrado: "aprobado", aprobado: "enviado", enviado: "respondio", respondio: "entro_kong", entro_kong: null, descartado: null };
 export const isScoutState = (value: unknown): value is ScoutState => (SCOUT_STATES as readonly unknown[]).includes(value);
@@ -179,9 +178,9 @@ export function scoutTeam(input: { run: ScoutRunView | null; drafts: number; dra
   ];
   return TEAM.map(([id, name, job], index) => ({ id: `scouts-${id}`, name, job, ...posts[index] }));
 }
-const COMMON: Record<ScoutLanguage, string> = { es: "el los las que para con una somos vamos voy donde dónde cual algun alguien recomiendan hola y del muy mi quiero queremos ir en", en: "the and for with we are going where any anyone looking is to my our of recommendations hi who can what", pt: "os as que para com uma somos vamos vou onde qual alguém não olá e do da em você vocês queremos meu minha tem", fr: "le les des pour avec une nous allons où quel bonjour et du mon ma je on est à", it: "il gli che per con una siamo andiamo dove quale ciao e del della mio mia di sono cerchiamo" };
+const COMMON: Record<ScoutLanguage, string> = { es: "el los las que para con una somos vamos voy donde dónde cual algun alguien recomiendan hola y del muy mi quiero queremos ir en", en: "the and for with we are going where any anyone looking is to my our of recommendations hi who can what which has have there best good club tonight this weekend", pt: "os as que para com uma somos vamos vou onde qual alguém não olá e do da em você vocês queremos meu minha tem", fr: "le les des pour avec une nous allons où quel bonjour et du mon ma je on est à", it: "il gli che per con una siamo andiamo dove quale ciao e del della mio mia di sono cerchiamo" };
 /** The language of a pasted text, by its commonest words. Null when it is not clear. */
 export function detectScoutLanguage(text: string): ScoutLanguage | null {
   const list = text.toLowerCase().match(/[\p{L}]+/gu) ?? [], points = SCOUT_LANGUAGES.map(language => { const known = new Set(COMMON[language].split(" ")); return { language, n: list.filter(word => known.has(word)).length }; }).sort((a, b) => b.n - a.n);
-  return points[0].n >= 2 && points[0].n > points[1].n ? points[0].language : /[ñ¿¡]/.test(text) ? "es" : /[ãõ]/.test(text) ? "pt" : null;
+  return points[0].n >= 1 && points[0].n > points[1].n ? points[0].language : /[ñ¿¡]/.test(text) ? "es" : /[ãõ]/.test(text) ? "pt" : null;
 }
