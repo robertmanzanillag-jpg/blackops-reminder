@@ -85,7 +85,7 @@ export function chooseKongFormat(slot: Omit<KongUse, "format">, able: readonly K
   // The same number of each one and, among equals, the one that this hour, this club and this kind of day have seen least.
   const cost = (format: KongFormat) => from.filter(use => use.format === format).reduce((sum, use) => sum + 4 + (use.hour === slot.hour ? 3 : 0) + (use.club === slot.club ? 2 : 0) + (use.weekend === slot.weekend ? 1 : 0), 0);
   // A real video or a list fits in few slots: between equals they go first. The rest take turns.
-  const turns = KONG_FORMATS.filter(format => format !== "club" && format !== "list"), place = (format: KongFormat) => format === "club" ? -2 : format === "list" ? -1 : (turns.indexOf(format as Video & typeof turns[number]) - turn % turns.length + turns.length) % turns.length;
+  const turns = KONG_FORMATS.filter(format => format !== "club" && format !== "list" && format !== "week"), place = (format: KongFormat) => format === "week" ? -3 : format === "club" ? -2 : format === "list" ? -1 : (turns.indexOf(format as Video & typeof turns[number]) - turn % turns.length + turns.length) % turns.length;
   return [...rest].sort((a, b) => cost(a) - cost(b) || place(a) - place(b))[0];
 }
 /** Half of Instagram without a song, by itself, and half with the DJ's, by his hand: as many of each in every week, hour and club. What went out before this was a choice was by hand. */

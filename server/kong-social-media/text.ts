@@ -10,12 +10,14 @@ type Font = { buf: Buffer; cmap: Map<number, number>; glyf: number; loca: number
 
 const fonts = new Map<Weight, Font>();
 const FOLDER = "server/kong-social-media/fonts";
-function fontFile(weight: Weight): string {
-  const name = `Montserrat-${weight}.ttf`, options = [join(process.cwd(), FOLDER, name)];
+const fontFile = (weight: Weight) => designFile(`Montserrat-${weight}.ttf`);
+/** One of the files of the design: a letter, or the gorilla of KONG. */
+export function designFile(name: string): string {
+  const options = [join(process.cwd(), FOLDER, name)];
   // Empty inside the server bundle, where the working folder is the repository.
   try { options.push(join(dirname(fileURLToPath(import.meta.url)), "fonts", name)); } catch { /* bundled */ }
   const found = options.find(path => existsSync(path));
-  if (!found) throw new Error(`Falta la letra ${name} en ${FOLDER}.`);
+  if (!found) throw new Error(`Falta ${name} en ${FOLDER}.`);
   return found;
 }
 

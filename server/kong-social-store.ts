@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { KongEvent, KongMedia, KongMetrics, KongNetwork, KongSocialItem, KongSongName, KongSound } from "@shared/kong-social";
 import type { KongRemake } from "./kong-social-guestlists";
-import type { KongAutoState, KongClip, KongDecision, KongDraft, KongRow, KongSong } from "./kong-social-plan";
+import type { KongAutoState, KongClip, KongDecision, KongDraft, KongRow, KongSong, KongWorn } from "./kong-social-plan";
 import { kongFormatOf, KONG_STARTS } from "@shared/kong-social";
 import { kongByHand, kongHash, kongPlain } from "./kong-social-plan";
 
@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS kong_social_decisions (id uuid PRIMARY KEY, owner_use
 CREATE TABLE IF NOT EXISTS kong_social_readings (owner_user_id text PRIMARY KEY, ok_at timestamptz, tried_at timestamptz, error text, agenda jsonb NOT NULL DEFAULT '[]', visited_at timestamptz);
 ALTER TABLE kong_social_readings ADD COLUMN IF NOT EXISTS deals_at timestamptz;
 CREATE TABLE IF NOT EXISTS kong_social_clips (id uuid PRIMARY KEY, owner_user_id text NOT NULL, venue text NOT NULL, media_id text NOT NULL, state text NOT NULL DEFAULT 'usable' CHECK (state IN ('pending','usable','refused')), created_at timestamptz NOT NULL, UNIQUE (owner_user_id, media_id));
+ALTER TABLE kong_social_clips ADD COLUMN IF NOT EXISTS general boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS kong_social_songs (id uuid PRIMARY KEY, owner_user_id text NOT NULL, dj text NOT NULL, start_seconds numeric(7,2) NOT NULL, extension text NOT NULL, data bytea NOT NULL, created_at timestamptz NOT NULL, UNIQUE (owner_user_id, dj));
 CREATE TABLE IF NOT EXISTS kong_social_song_names (owner_user_id text NOT NULL, dj_key text NOT NULL, dj text NOT NULL, title text NOT NULL, search_text text NOT NULL, PRIMARY KEY (owner_user_id, dj_key));`;
 
@@ -144,9 +145,12 @@ export function createKongStore(pool: KongPool, owner: string, now: () => number
     decide: (number: number, decision: Omit<KongDecision, "decidedAt">, evidence: unknown) => run(async c => { await c.query("INSERT INTO kong_social_decisions(id, owner_user_id, number, variable, winner, evidence, decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING", [randomUUID(), owner, number, decision.variable, decision.winner, json(evidence), at()]); }),
     tested: (variable: string, since: string | null) => run(async c => (await c.query("SELECT * FROM kong_social_items WHERE owner_user_id = $1 AND experiment->>'variable' = $2 AND created_at > $3 AND state IN ('published','failed')", [owner, variable, since ?? new Date(0)])).rows.map(rowOf)),
     /** Only the ones that he watched and said yes to. */
-    clips: () => run(async c => (await c.query("SELECT * FROM kong_social_clips WHERE owner_user_id = $1 AND state = 'usable' ORDER BY created_at, id", [owner])).rows.map(r => ({ id: r.id, venue: r.venue, mediaId: r.media_id, createdAt: iso(r.created_at)! }) as KongClip)),
-    everyClip: () => run(async c => (await c.query("SELECT * FROM kong_social_clips WHERE owner_user_id = $1 ORDER BY state = 'pending' DESC, created_at DESC, id", [owner])).rows.map(r => ({ id: r.id, venue: r.venue, mediaId: r.media_id, createdAt: iso(r.created_at)!, state: r.state }) as KongClip & { state: KongClipState })),
-    addClip: (venue: string, mediaId: string, state: KongClipState = "usable") => run(async c => { await c.query("INSERT INTO kong_social_clips(id, owner_user_id, venue, media_id, state, created_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_user_id, media_id) DO UPDATE SET venue = EXCLUDED.venue, state = EXCLUDED.state", [randomUUID(), owner, venue, mediaId, state, at()]); }),
+    clips: () => run(async c => (await c.query("SELECT * FROM kong_social_clips WHERE owner_user_id = $1 AND state = 'usable' ORDER BY created_at, id", [owner])).rows.map(r => ({ id: r.id, venue: r.venue, mediaId: r.media_id, createdAt: iso(r.created_at)!, general: r.general }) as KongClip)),
+    everyClip: () => run(async c => (await c.query("SELECT * FROM kong_social_clips WHERE owner_user_id = $1 ORDER BY state = 'pending' DESC, created_at DESC, id", [owner])).rows.map(r => ({ id: r.id, venue: r.venue, mediaId: r.media_id, createdAt: iso(r.created_at)!, general: r.general, state: r.state }) as KongClip & { state: KongClipState })),
+/** One of a club never becomes a general one, nor the other way round: its pieces were made for what it was. False: it is there as the other kind. */
+    addClip: (venue: string, mediaId: string, state: KongClipState = "usable", general = false) => run(async c => !!(await c.query("INSERT INTO kong_social_clips(id, owner_user_id, venue, media_id, state, created_at, general) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (owner_user_id, media_id) DO UPDATE SET venue = EXCLUDED.venue, state = EXCLUDED.state WHERE kong_social_clips.general = EXCLUDED.general RETURNING 1", [randomUUID(), owner, venue, mediaId, state, at(), general])).rows.length),
+    /** Every video that went out before, or is on its way, and where: so that a general one waits for its turn. */
+    worn: (until: number) => run(async c => (await c.query("SELECT clip_id, lane, slot_at FROM kong_social_items WHERE owner_user_id = $1 AND clip_id IS NOT NULL AND slot_at < $2 AND state <> 'rejected' AND NOT (state = 'held' AND by_hand IS NULL)", [owner, new Date(until)])).rows.map(r => ({ clipId: r.clip_id, lane: r.lane, at: new Date(r.slot_at).getTime() }) as KongWorn)),
     judgeClip: (id: string, state: KongClipState) => run(async c => UUID.test(id) && !!(await c.query("UPDATE kong_social_clips SET state = $3 WHERE owner_user_id = $1 AND id = $2 RETURNING 1", [owner, id, state])).rows.length),
     /** The files of the songs stay here: nobody can download them from the web. */
     songs: () => run(async c => (await c.query("SELECT id, dj, start_seconds FROM kong_social_songs WHERE owner_user_id = $1 ORDER BY dj", [owner])).rows.map(r => ({ id: r.id, dj: r.dj, startSeconds: Number(r.start_seconds) }) as KongSong)),

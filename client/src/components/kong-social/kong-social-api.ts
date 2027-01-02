@@ -58,5 +58,6 @@ function send<T>(path: string, file: File, type: string, good: (answer: any) => 
   });
 }
 const ending = (file: File) => file.name.split(".").at(-1)!.toLowerCase();
-export const uploadVideo = (venue: string, file: File, progress: (percent: number) => void) => send<KongMyVideos>(`/clips/upload?venue=${encodeURIComponent(venue)}`, file, file.type.startsWith("video/") ? file.type : ending(file) === "mov" ? "video/quicktime" : "video/mp4", videos, progress);
+/** general: it goes under the agenda of the week; `venue` is where he filmed it, and is never published. */
+export const uploadVideo = (venue: string, file: File, progress: (percent: number) => void, general = false) => send<KongMyVideos>(`/clips/upload?venue=${encodeURIComponent(venue)}${general ? "&general=1" : ""}`, file, file.type.startsWith("video/") ? file.type : ending(file) === "mov" ? "video/quicktime" : "video/mp4", videos, progress);
 export const uploadSong = (dj: string, start: number, file: File, progress: (percent: number) => void) => send<KongMySongs>(`/songs?dj=${encodeURIComponent(dj)}&start=${start}`, file, file.type.startsWith("audio/") ? file.type : "audio/mpeg", songs, progress);

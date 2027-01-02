@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import sharp from "sharp";
 import { fetchFlyer, type FlyerResult } from "./flyer";
-import { designFlyer, designFormat, designReal, FULL, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Box, type Canvas, type Format, type Layer, type PieceEvent } from "./layouts";
+import { designFlyer, designFormat, designReal, designWeek, FULL, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, WEEK_MAX, WEEK_MIN, type Box, type Canvas, type Format, type Layer, type PieceEvent } from "./layouts";
 import { cleanText } from "./text";
 
 export type KongPieceEvent = {
@@ -22,7 +22,7 @@ export type KongPieceInput = {
   /** A number (the place in the week: 0, 1, 2…) goes through the layouts in order, so neighbours never match. Also the name of a layout, or any text. */
   variant: number | string;
   /** Another kind of flyer_video: a still photo, a short one that loops, one that opens with a big line, or several nights one after the other. Absent = the animated flyer. */
-  format?: Format; /** Only for the list: every night is of this weekend. */ weekend?: boolean; /** Only for the list: it is of open guestlists, and not of nights. */ open?: boolean;
+  format?: Format | "week"; /** Only for the list: every night is of this weekend. */ weekend?: boolean; /** Only for the list: it is of open guestlists, and not of nights. */ open?: boolean;
   /** Song file handed over by the owner. Without it the video has no sound at all. */
   songPath?: string; clipPath?: string;
   /** Where the song starts, in seconds. Absent = from the beginning. */
@@ -109,7 +109,7 @@ export async function kongMediaMissing(): Promise<string[]> {
   try { await run("ffprobe", ["-version"], 10_000); } catch { missing.push("ffprobe"); }
   try {
     const have = (text: string, name: string) => new RegExp(`\\s${name}\\s`).test(text), filters = await run("ffmpeg", ["-hide_banner", "-filters"], 10_000), encoders = await run("ffmpeg", ["-hide_banner", "-encoders"], 10_000);
-    for (const name of ["overlay", "perspective", "rotate", "loop", "fade", "zscale", "tonemap"]) if (!have(filters, name)) missing.push(`filtro ${name} de ffmpeg`);
+    for (const name of ["overlay", "perspective", "rotate", "loop", "fade", "lutyuv", "zscale", "tonemap"]) if (!have(filters, name)) missing.push(`filtro ${name} de ffmpeg`);
     for (const name of ["libx264", "aac"]) if (!have(encoders, name)) missing.push(`códec ${name} de ffmpeg`);
   } catch { missing.push("ffmpeg"); }
   return missing;
@@ -138,7 +138,7 @@ async function loudness(path: string, from: number, seconds: number): Promise<st
 }
 
 const ease = (from: number, start: number, length: number) => from ? `+(${from})*pow(1-clip((t-${start})/${length}\\,0\\,1)\\,3)` : "";
-type Clip = { path: string; probe: Probe; box: Box; start: number };
+type Clip = { path: string; probe: Probe; box: Box; start: number; /** White lights and smoke come down, so that the words over them are read at every moment. */ calm?: boolean };
 async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: number, out: string, clip: Clip | null, song: { path: string; from: number } | null): Promise<void> {
   const S = canvas.scale, W = canvas.W * S, H = canvas.H * S, FPS = clip?.probe.fps ?? "30", args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-filter_complex_threads", "2", "-filter_threads", "2"], steps: string[] = [], frames = Math.round(seconds * rate(FPS)), SETTLE = `setpts=N/(${FPS})/TB`;
   let base: string, next = 0;
@@ -149,7 +149,7 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
     const color = clip.probe.hdr
       ? `${size},crop=${w}:${h},format=yuv420p10le,zscale=tin=${clip.probe.hdr === "hlg" ? "arib-std-b67" : "smpte2084"}:min=2020_ncl:pin=2020:rin=tv:t=linear:npl=250,format=gbrpf32le,zscale=p=709,tonemap=mobius:param=0.3:desat=0:peak=4,zscale=t=709:m=709:p=709:r=tv:d=error_diffusion`
       : `${size}:out_color_matrix=bt709:out_range=tv,crop=${w}:${h}`;
-    steps.push(`[0:v:0]fps=${FPS},${color},setsar=1,format=yuv420p${w === W && h === H ? "" : `,pad=${W}:${H}:${x}:${y}:black`},trim=end_frame=${frames},${SETTLE}[b0]`);
+    steps.push(`[0:v:0]fps=${FPS},${color},setsar=1,format=yuv420p${clip.calm ? ",lutyuv=y='16+(val-16)*(1-0.5*(val-16)/219)':u='128+(val-128)*0.88':v='128+(val-128)*0.88'" : ""}${w === W && h === H ? "" : `,pad=${W}:${H}:${x}:${y}:black`},trim=end_frame=${frames},${SETTLE}[b0]`);
     base = "b0";
   } else { steps.push(`color=black:s=${W}x${H}:r=${FPS}:d=${seconds},format=yuv420p[b0]`); base = "b0"; }
   for (const [i, layer] of layers.entries()) {
@@ -204,11 +204,11 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   if (!input.events?.length) hold("no hay eventos para esta pieza");
   if (input.events.length > KONG_PIECE_MAX_EVENTS) hold(`son ${input.events.length} eventos y en una pieza caben ${KONG_PIECE_MAX_EVENTS}`);
   const events = input.events.map(readEvent), real = input.kind === "real_video";
-  const format = input.kind === "flyer_video" ? input.format : undefined;
+  const format = input.kind === "flyer_video" && input.format !== "week" ? input.format : undefined, week = real && input.format === "week"; if (week && (events.length < WEEK_MIN || events.length > WEEK_MAX)) hold(`la agenda de la semana lleva de ${WEEK_MIN} a ${WEEK_MAX} noches`); if (input.format === "week" && !real) hold("la agenda de la semana va sobre un video real");
   if (format === "list" ? events.length < 2 || events.length > 4 : format && events.length !== 1) hold(format === "list" ? "la lista lleva de 2 a 4 noches" : "ese formato lleva una sola noche");
-  if (format !== "list" && new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
+  if (format !== "list" && !week && new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
   const order = input.events.map((event, i) => ({ i, at: Date.parse(event.startsAt || "") })).sort((a, b) => (Number.isNaN(a.at) ? Infinity : a.at) - (Number.isNaN(b.at) ? Infinity : b.at) || a.i - b.i).map(row => row.i);
-  const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : format ? FULL : VERTICAL), site: input.webAddress !== false };
+  const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : format || week ? FULL : VERTICAL), site: input.webAddress !== false };
   let clip: Clip | null = null;
   if (!real) {
     for (const i of order) if (!(input.events[i].artists || []).some(name => cleanText(name).text)) hold(`falta el artista de ${events[i].title}`);
@@ -224,13 +224,14 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
     const start = input.clipStart ?? 0, length = (input.clipEnd ?? info.seconds) - start, chosen = input.clipStart !== undefined || input.clipEnd !== undefined;
     if (chosen && !(start >= 0 && length >= KONG_CLIP_MIN_SECONDS && length <= 30 && start + length <= info.seconds + 0.05)) hold(`la parte elegida del video no sirve: debe durar entre ${KONG_CLIP_MIN_SECONDS} y 30 segundos y estar dentro del video`);
     const ratio = info.width / info.height, covers = (w: number, h: number) => info.width >= w && info.height >= h;
+    if (week) { if (ratio > 0.8 || !covers(canvas.W, canvas.H)) hold("el video general tiene que ser vertical, de 1080 por 1920 o más"); design = await designWeek(canvas, ready, info.seconds - start, input.maxBytes ? 9 : 15); used = "semana"; clip = { path: input.clipPath!, probe: info, box: { x: 0, y: 0, w: canvas.W, h: canvas.H }, start, calm: true }; } else {
     // Never enlarged: a clip that is not vertical, or that is smaller than the screen, goes in the window.
     if (ratio > 0.8 || !covers(canvas.W, canvas.H)) used = "ventana";
     if (input.resolution === "2160p" && covers(canvas.W * 2, canvas.H * 2) && used !== "ventana") canvas.scale = 2;
     const made = await designReal(canvas, ready, used, ratio, info.seconds), box = made.window ?? { x: 0, y: 0, w: canvas.W, h: canvas.H };
     if (box.w % 2) box.w++; if (box.h % 2) box.h++;
     if (!covers(box.w, box.h)) hold(`el video es demasiado pequeño (${info.width}x${info.height}) y se vería borroso: hace falta el original`);
-    design = chosen ? { ...made, seconds: Math.round(length * 10) / 10 } : made; clip = { path: input.clipPath!, probe: info, box, start };
+    design = chosen ? { ...made, seconds: Math.round(length * 10) / 10 } : made; clip = { path: input.clipPath!, probe: info, box, start }; }
   } else if (format) { design = await designFormat(canvas, ready, format, seed, input.weekend === true, input.open === true); used = format; } else { design = await designFlyer(canvas, ready, layout, seed); if (ready.length === 1 && isBanner(ready[0])) used = "cartelera"; }
   if (options.previewSeconds) design.seconds = options.previewSeconds;
   const from = input.songStartSeconds ?? 0;

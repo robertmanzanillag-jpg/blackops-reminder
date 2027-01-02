@@ -1,7 +1,7 @@
 // The approved look: black, Montserrat thin and letter-spaced, purple details, the whole flyer, kongnightlife.com.
 // A layout is a list of pictures with a place and a moment. The photo joins them; the video moves them.
 import sharp from "sharp";
-import { CAP, drawLine, fitText, measure, type Fit, type Weight } from "./text";
+import { CAP, designFile, drawLine, fitText, measure, type Fit, type Weight } from "./text";
 
 export type PieceEvent = { title: string; venue: string; day: string | null; artists: string | null; guestlist: string | null; flyer?: { image: Buffer; width: number; height: number } };
 export type Box = { x: number; y: number; w: number; h: number };
@@ -378,6 +378,32 @@ const ventana: Real = async (board, all, ratio) => {
   await stack(board, foot, "left", x0, x1, y + 46, 44, 1.6);
   board.marks.push({ kind: "flyer", what: "window", x: x0, y: top, w: width, h });
 };
+
+// ---- The week of Miami over a real video that belongs to no event in particular ----
+export const WEEK_MIN = 3, WEEK_MAX = 5;
+/** What comes in at once is one picture: fewer things to move in each frame, and the same result. */
+async function joined(layers: Layer[], scale: number): Promise<Layer[]> {
+  const groups: Layer[][] = []; for (const layer of layers) { const last = groups.at(-1), same = last && (["start", "end", "dx", "dy", "still"] as const).every(key => last[0][key] === layer[key]); if (same) last.push(layer); else groups.push([layer]); }
+  return Promise.all(groups.map(async group => { if (group.length < 2) return group[0]; const x = Math.min(...group.map(one => one.x)), y = Math.min(...group.map(one => one.y)), w = Math.max(...group.map(one => one.x + one.w)) - x, h = Math.max(...group.map(one => one.y + one.h)) - y;
+    return { ...group[0], x, y, w, h, png: await sharp({ create: { width: w * scale, height: h * scale, channels: 4, background: "#00000000" } }).composite(group.map(one => ({ input: one.png, left: (one.x - x) * scale, top: (one.y - y) * scale }))).png({ compressionLevel: 3 }).toBuffer() }; }));
+}
+/** Three to five nights over the owner's general video: the day at the left, who plays and where at the right. */
+export async function designWeek(canvas: Canvas, all: PieceEvent[], clipSeconds: number, most = 15): Promise<Design> {
+  const board = new Board(canvas), { safe, H } = canvas, { x0, x1 } = safe, width = x1 - x0, { common, events } = shared(all), LOGO = 104, DAY = 204, col = x0 + DAY, text = x1 - col, NAME: Style = { weight: "Medium", tracking: 0.04, fill: WHITE }, PLACE: Style = { ...LABEL, tracking: 0.16, fill: "#DCD0FF" }, WHEN: Style = { weight: "Light", tracking: 0.05, fill: WHITE };
+  const head = fitText("THIS WEEK", { width: width - LOGO - 40, lines: 1, max: 118, min: 60, leading: 1.2, weight: "Light", tracking: 0.05 }), under = label("IN MIAMI", width - LOGO - 40, 44), foot: Detail[] = [...invite(common), { fit: fitText(canvas.site ? "kongnightlife.com" : "", { width, lines: 1, max: 40, min: 30, weight: "Medium", tracking: 0.1 }), style: { weight: "Medium", tracking: 0.1, fill: WHITE }, what: "site" }];
+  const headTall = Math.max(LOGO, head.height + 28 + under.height) + 76, footTall = shown(foot).length ? tall(foot, 32) + 52 : 0, rowsOf = (size: number) => events.map(event => { const [weekday = "", date = ""] = (event.day ?? "").split(" · ");
+    return { weekday: fitText(weekday, { width: DAY - 26, lines: 1, max: size * 1.15, min: 24, leading: 1.2, ...WHEN }), date: label(date, DAY - 26, 27), words: [{ fit: fitText(event.title, { width: text, lines: 2, max: size, min: 26, leading: 1.25, ...NAME }), style: NAME, what: "title" }, { fit: fitText(event.venue, { width: text, lines: 1, max: 29, min: 20, leading: 1.4, ...PLACE }), style: PLACE, what: "venue" }, ...(event.guestlist ? [{ fit: label(event.guestlist, text, 23), style: { ...LABEL, fill: WHITE }, what: "guestlist" }] : [])] }; });
+  const rowTall = (row: ReturnType<typeof rowsOf>[number]) => Math.max(row.weekday.height + 20 + row.date.height, row.words.reduce((sum, word) => sum + word.fit.height + 26, -26)), room = safe.y1 - safe.y0 - headTall - footTall; let size = events.length > 4 ? 60 : events.length > 3 ? 66 : 76, rows = rowsOf(size); while (size > 30 && rows.reduce((sum, row) => sum + rowTall(row), 0) + (rows.length - 1) * 56 > room) rows = rowsOf(size -= 2);
+  const list = rows.reduce((sum, row) => sum + rowTall(row), 0), gap = Math.min(110, (room - list) / Math.max(1, rows.length - 1)), total = headTall + list + gap * (rows.length - 1) + footTall, top = safe.y0 + Math.max(0, safe.y1 - safe.y0 - total) * 0.6;
+  // The lights blink: the picture is already calmed, and behind the words it is dark at every moment. Above and below the crowd is seen.
+  const at = (y: number) => Math.min(1, Math.max(0, y / H)); await shade(board, [[0, 0.1], [at(top - 130), 0.2], [at(top - 20), 0.48], [at(top + total + 10), 0.48], [at(top + total + 110), 0.12], [1, 0.05]]);
+  const logo = await sharp(designFile("kong-gorilla.png")).resize(LOGO * canvas.scale, LOGO * canvas.scale).png().toBuffer(); board.layers.push({ x: x0, y: r(top), w: LOGO, h: LOGO, png: logo, start: 0, still: true }); board.marks.push({ kind: "text", what: "logo", x: x0, y: r(top), w: LOGO, h: LOGO });
+  const still: Partial<Layer> = { start: 0, still: true }; let y = await board.text(head, { weight: "Light", tracking: 0.05, fill: WHITE }, "left", x0 + LOGO + 40, x1, top, "headline", still, true); await board.text(under, { ...LABEL, tracking: 0.3 }, "left", x0 + LOGO + 40, x1, y + 28, "headline", still, true); y = top + headTall;
+  for (const [i, row] of rows.entries()) { const when: Partial<Layer> = after(0.25 + i * 0.3), tallest = rowTall(row); await board.rule(x0, y - gap / 2 - 1, width, { start: 0.1 + i * 0.3, dx: -60 }); if (!i) board.layers.at(-1)!.y = r(y - 36);
+    const under1 = await board.text(row.weekday, WHEN, "left", x0, col, y, "day", when, true); await board.text(row.date, { ...LABEL, fill: "#DCD0FF" }, "left", x0, col, under1 + 20, "day", when, true); let line1 = y; for (const word of row.words) line1 = await board.text(word.fit, word.style, "left", col, x1, line1, word.what, when, true) + 26; y += tallest + gap; }
+  await stack(board, foot, "left", x0, x1, y - gap + 52, 32, 0.25 + rows.length * 0.3, true);
+  return { layers: await joined(board.layers, canvas.scale), marks: board.marks, seconds: Math.max(9, Math.min(most, Math.floor(clipSeconds * 10) / 10)) };
+}
 
 // ---- A flyer that is a wide banner: alone it is a thin strip, so the name carries the piece and the banner crosses it ----
 export const BANNER_RATIO = 1.6;

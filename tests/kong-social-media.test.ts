@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import sharp from "sharp";
 import { frameRate, kongMediaMissing, pickLayout, pieceDay, renderKongPiece, type KongPiece, type KongPieceEvent, type KongPieceInput, type KongPieceOptions } from "../server/kong-social-media/index";
 import { fetchFlyer, flyerAddress, isPublicAddress, readFlyer, type FlyerNetwork } from "../server/kong-social-media/flyer";
-import { designFlyer, designFormat, designReal, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
+import { designFlyer, designFormat, designReal, designWeek, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
 import { cleanText, fitText, measure } from "../server/kong-social-media/text";
 import { sampleClip, sampleFlyer, sampleHlg, sampleSong } from "./kong-social-media-fixtures";
 
@@ -101,6 +101,15 @@ test("real video: words stay inside the free area; the first layouts leave the m
   }
   const { marks } = await designReal(VERTICAL, [nights[0]], "cartel", 9 / 16, 14);
   assert.ok(!marks.some(mark => mark.y + mark.h > 620 && mark.y < 1200), "the middle is for the footage");
+});
+const agenda = (count: number, change: (i: number) => Partial<PieceEvent> = () => ({})) => Array.from({ length: count }, (_, i): PieceEvent => ({ title: ["NOVA RÍOS", LONG, "KILO VEGA + ÁMBAR LUNA", "MOOD SAMPLE: TONO & SUR", "SEXTO"][i], venue: ["SAMPLE ROOM", "THE VERY LONG NAMED SAMPLE ROOM & GARDEN TERRACE", "OTHER ROOM", "THIRD GARDEN", "FIFTH"][i], day: `${["WED", "FRI", "SAT", "SAT", "SUN"][i]} · JAN ${[6, 8, 9, 9, 10][i]}`, artists: null, guestlist: null, ...change(i) }));
+test("the agenda of the week: three to five nights inside the free area, nothing on top of anything, and read on a phone", async () => {
+  for (const count of [3, 4, 5]) for (const [name, change] of [["none", () => ({})], ["all", () => ({ guestlist: "LADIES GUESTLIST" })], ["mixed", (i: number) => ({ guestlist: i % 2 ? "GUESTLIST FOR EVERYONE" : null })]] as const) for (const site of [true, false]) {
+    const { marks, seconds } = await designWeek({ ...FULL, site }, agenda(count, change), 30); check(marks, FULL, `week ${count} ${name}`); assert.equal(seconds, 15); const of = (what: string) => marks.filter(mark => mark.what === what);
+    assert.equal(of("title").length, count); assert.equal(of("venue").length, count); assert.equal(of("site").length, site ? 1 : 0); assert.equal(of("logo").length, 1); assert.ok(of("title").every(mark => mark.h >= 20), JSON.stringify(of("title")));
+    if (name === "none") assert.ok(!marks.some(mark => /guestlist|badge/.test(mark.what)), "no list, no word of it");
+  }
+  assert.equal((await designWeek(FULL, agenda(5), 11.64)).seconds, 11.6, "it never goes round"); assert.equal((await designWeek(FULL, agenda(5), 30, 9)).seconds, 9);
 });
 const KINDS = { post: piece("post"), tall: piece("tall", { guestlist: null, day: null }), wide: piece("wide", { guestlist: "GUESTLIST FOR EVERYONE" }), long: piece("square", { title: LONG, venue: "THE VERY LONG NAMED SAMPLE ROOM & GARDEN TERRACE", guestlist: "GUESTLIST FOR EVERYONE · 21+" }) };
 const threeNights = [piece("post"), piece("square", { title: "KILO VEGA + ÁMBAR LUNA", venue: "OTHER ROOM", day: "FRI · JAN 8" }), piece("tall", { guestlist: null, venue: "THIRD GARDEN", day: "SAT · JAN 9" })];
@@ -214,6 +223,13 @@ test("real video: the sound and the place recorded in the clip never go out; 60 
   assert.match(await reason({ kind: "real_video", clipPath: sampleClip(join(dir, "small.mp4"), { size: "540x960", seconds: 7 }) }), /demasiado pequeño/);
   assert.match(await reason({ kind: "real_video", clipPath: sampleClip(join(dir, "short.mp4"), { seconds: 2 }) }), /menos de 6/);
   assert.equal((await made({ kind: "real_video", clipPath: sampleClip(join(dir, "wide.mp4"), { size: "1920x1080", seconds: 7 }) }, { previewSeconds: 1 })).layout, "ventana");
+});
+test("the agenda of the week over a general video: the whole clip, without its sound or its place, and its lights brought down", { skip }, async () => {
+  const clip = sampleClip(join(dir, "general.mov"), { seconds: 12 }), nights = ["Sample Room", "Other Room", "Third Garden"].map((venue, i) => event({ venue, title: ["Nova Ríos", "Kilo Vega", "Ámbar Luna"][i], artists: ["Nova Ríos"], guestlistFor: null, flyerUrl: null })), one = await made({ kind: "real_video", format: "week", clipPath: clip, events: nights }), info = probe(one.path);
+  assert.deepEqual([one.layout, one.width, one.height, info.streams.length], ["semana", 1080, 1920, 1]); assert.ok(one.seconds! > 11 && one.seconds! <= 12); assert.doesNotMatch(JSON.stringify(info), /25\.79|SAMPLE/);
+  const white = join(dir, "white.mp4"); execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=white:s=1080x1920:r=30:d=9", "-pix_fmt", "yuv420p", white]); const smoke = await made({ kind: "real_video", format: "week", clipPath: white, events: nights, webAddress: false, maxBytes: 3_600_000 }), sides = [200, 900, 1700].map(y => pixel(smoke.path, 1040, y, 4)[0]);
+  assert.ok(sides.every(value => value < 140) && sides[1] < 85, `white smoke stays dark enough for white letters: ${sides}`); assert.ok(readFileSync(smoke.path).length <= 3_600_000);
+  for (const [input, why] of [[{ events: nights.slice(0, 2) }, /de 3 a 5 noches/], [{ events: nights, clipPath: sampleClip(join(dir, "general-wide.mp4"), { size: "1920x1080", seconds: 7 }) }, /vertical/], [{ events: nights, kind: "flyer_video" }, /va sobre un video real/], [{ events: nights, clipPath: undefined }, /Falta el video real/]] as const) assert.match(await reason({ kind: "real_video", format: "week", clipPath: clip, ...input } as Partial<KongPieceInput>), why);
 });
 test("song: only the supplied file is heard, at normal loudness", { skip }, async () => {
   const clip = sampleClip(join(dir, "clip2.mp4"), { seconds: 7 }), song = sampleSong(join(dir, "song.wav")), one = await made({ kind: "real_video", clipPath: clip, songPath: song }, { previewSeconds: 6 }), audio = probe(one.path).streams[1];

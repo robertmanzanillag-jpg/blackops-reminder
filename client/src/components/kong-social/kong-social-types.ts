@@ -7,7 +7,7 @@ export type KongPieceState = "draft" | "needs_media" | "waiting_owner" | "approv
 export type KongMetric = "views" | "likes" | "comments" | "shares";
 export type KongMetrics = Partial<Record<KongNetwork, Record<KongMetric, number | null>>>;
 export type KongMedia = { url: string; sha256: string; width: number; height: number; seconds?: number };
-export type KongFormat = "animated" | "still" | "short" | "hook" | "club" | "list" | "photo";
+export type KongFormat = "animated" | "still" | "short" | "hook" | "club" | "list" | "week" | "photo";
 /** What is known of each kind of post in one network. views: the one in the middle; null = nobody could read it. */
 export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; hint?: KongFormat | null; text: string; sound?: { arms: { sound: "none" | "song"; posts: number; measured: number; views: number | null }[]; text: string } };
 export type KongPiece = {
@@ -44,7 +44,7 @@ export type KongAuto = { on: boolean; at: string | null };
 export type KongAutoAnswer = { auto: KongAuto; back: number; late: number; inApp: number };
 export type KongApproveAnswer = { items: KongPiece[]; approved: string[]; changed: string[] };
 export type KongPieceEdit = { caption: string; hashtags: string[]; slotAt: string; networks: KongNetwork[]; youtubeTitle: string | null };
-export type KongMyVideo = { id: string; venue: string; url: string; createdAt: string; state: "pending" | "usable" | "refused" };
+export type KongMyVideo = { id: string; venue: string; /** A night in Miami that is of no event. venue = where it was filmed, only for him. */ general?: boolean; url: string; createdAt: string; state: "pending" | "usable" | "refused" };
 export type KongMyVideos = { clips: KongMyVideo[]; venues: string[]; late?: number };
 export type KongMySongs = { songs: { id: string; dj: string; startSeconds: number }[]; djs: string[] };
 export type KongSongNames = { songs: { dj: string; title: string; searchText: string }[] };

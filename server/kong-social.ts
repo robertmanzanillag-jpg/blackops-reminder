@@ -15,7 +15,8 @@ import { countKongGuestlists, KONG_REMAKE_MS, kongOpenings, kongRemakeable, plan
 import type { SocialMetricSnapshot, SocialPost, SocialPostInput, SocialPostTarget } from "@shared/social-hub";
 import { buildKongVideoBrief, measuredPosts } from "@shared/kong-video-brief.mjs";
 import { KONG_TIKTOK_MAX_BYTES, kongFileFor, kongFileProblem, kongStoredProblem } from "./kong-social-files";
-import { judgeKongTest, KONG_DAILY_MAX, kongByHand, kongChanged, kongDefaults, kongFromTemplate, kongOtherText, kongHash, kongLeads, kongListKind, KONG_NOTICE_MS, kongStandingProblem, kongYesHolds, kongSameNights, kongSongFor, kongSongName, kongTesting, kongUntil, kongVacant, kongWeeks, planKongWeek, type KongRow } from "./kong-social-plan";
+import { isKongWeek, judgeKongTest, kongWeekTold, KONG_DAILY_MAX, kongByHand, kongChanged, kongDefaults, kongFromTemplate, kongOtherText, kongHash, kongLeads, kongListKind, KONG_NOTICE_MS, kongStandingProblem, kongYesHolds, kongSameNights, kongSongFor, kongSongName, kongTesting, kongUntil, kongVacant, kongWeeks, planKongWeek, type KongRow } from "./kong-social-plan";
+import { kongWeekPlace, planKongWeekVideos } from "./kong-social-week";
 import type { KongRendered, KongRenderer, KongRenderInput } from "./kong-social-render";
 import { KongSourceError, readKongAgenda, readKongOpen } from "./kong-social-source";
 import { kongItem, KongSocialError, type KongHandoff, type KongHandoffState, type KongLocked, type KongStore } from "./kong-social-store";
@@ -50,7 +51,7 @@ export async function approveKongItems(deps: KongDeps, ids: string[], hashes: st
   if (ids.length !== hashes.length) throw new KongSocialError(400, "Cada pieza necesita su huella."); const approved: string[] = [], changed: string[] = [], rows: KongRow[] = [];
   for (const [index, id] of ids.entries()) rows.push(await deps.store.locked(id, async item => {
     const { row } = item, same = kongHash(row) === hashes[index]; if (same && row.approvedHash === hashes[index] && row.state !== "rejected" && kongYesHolds(row, item.auto)) { approved.push(id); return row; }
-    if (!same || row.state !== "waiting_owner" || !row.media || Date.parse(row.slotAt) <= deps.now() || kongCaptionProblems(row.caption, row.hashtags, kongFacts(row.events, row.guestlistFor)).length) { changed.push(id); return row; }
+    if (!same || row.state !== "waiting_owner" || !row.media || Date.parse(row.slotAt) <= deps.now() || kongCaptionProblems(row.caption, row.hashtags, kongFacts(row.events, row.guestlistFor, isKongWeek(row))).length) { changed.push(id); return row; }
     await item.set({ state: "approved", approvedHash: hashes[index], approvedBy: "owner", heldReason: null, ...(kongByHand(row) ? { byHand: "pending" as const } : {}) }); approved.push(id); return row;
   }));
   // He sees it in the queue at once. If this fails, the next visit does the same.
@@ -74,12 +75,13 @@ export async function editKongItem(deps: KongDeps, id: string, edit: KongEdit): 
   const { row } = item; if (kongHash(row) !== edit.hash) throw new KongSocialError(409, "La pieza cambió desde que la viste."); if (row.state === "published" || row.state === "rejected") throw new KongSocialError(409, "Esa pieza ya no se puede cambiar.");
   if (!agenda || (!stopped && ["held", "failed"].includes(row.state))) throw new KongSocialError(409, "No pude comprobar en KONG si ese evento sigue en pie. Prueba en unos minutos.");
   const untrue = kongChanged(row, agenda); if (untrue) throw new KongSocialError(409, `${untrue} Esa pieza ya no se puede usar.`); if (row.clipId && !usable.has(row.clipId)) throw new KongSocialError(409, "Dijiste que ese video no se use.");
-  const slot = Date.parse(edit.slotAt), networks = KONG_SOCIAL_NETWORKS.filter(network => edit.networks.includes(network)), facts = kongFacts(row.events, row.guestlistFor), problems = kongCaptionProblems(edit.caption, edit.hashtags, facts), youtubeTitle = edit.youtubeTitle === undefined ? row.youtubeTitle : edit.youtubeTitle?.trim() || null;
+  const slot = Date.parse(edit.slotAt), networks = KONG_SOCIAL_NETWORKS.filter(network => edit.networks.includes(network)), facts = kongFacts(row.events, row.guestlistFor, isKongWeek(row)), problems = kongCaptionProblems(edit.caption, edit.hashtags, facts), youtubeTitle = edit.youtubeTitle === undefined ? row.youtubeTitle : edit.youtubeTitle?.trim() || null;
   if (networks.includes("youtube")) problems.push(...youtubeTitle ? kongYoutubeTitleProblems(youtubeTitle, facts) : ["Falta el título de YouTube."]);
   if (!networks.length) problems.push("Elige al menos una red."); else if (Number.isFinite(slot) && kongTooEarly({ networks, slotAt: new Date(slot).toISOString() })) problems.push("Instagram empieza el lunes 4 de enero: elige ese día o uno después."); const allowed = row.kind === "flyer_photo" ? ["facebook"] : row.networks.includes("tiktok") ? ["tiktok"] : row.networks.includes("instagram") ? ["instagram"] : ["facebook", "youtube"];
   if (networks.some(network => !allowed.includes(network))) problems.push(row.kind === "flyer_photo" ? "Las fotos van solo a Facebook." : "Instagram y TikTok van cada uno en su propia pieza, y los de YouTube y Facebook en la suya.");
   if (!(slot > deps.now())) problems.push("Esa hora ya pasó."); if (!(slot < Math.min(...row.events.map(event => Date.parse(event.startsAt))))) problems.push("Tiene que salir antes de que empiece el evento.");
   if (Number.isFinite(slot) && kongFormatOf(row) === "list" && kongWeekend(row.events, row.weekOf) && kongMonday(kongDay(slot)) !== row.weekOf) problems.push("Ese video dice «this weekend»: tiene que salir en esa misma semana.");
+  if (Number.isFinite(slot) && isKongWeek(row)) { if (kongMonday(kongDay(slot)) !== row.weekOf) problems.push("Ese video dice «this week»: tiene que salir en esa misma semana."); if (kongWeekTold(item.siblings.filter(other => other.state !== "rejected"), kongDay(slot), networks)) problems.push("Ese día ya hay una agenda sobre video real en esa red."); }
   const onChannel = Number.isFinite(slot) ? onChannelOf({ slotAt: new Date(slot).toISOString() }, "youtube") : 0, day = Number.isFinite(slot) ? kongDay(slot) : row.day, others = item.siblings.filter(other => other.day === day && !kongVacant(other) && other.kind !== "flyer_photo");
   if (row.kind !== "flyer_photo") for (const network of networks) { const there = others.filter(other => other.networks.includes(network)); if (network !== "facebook" && there.length + (network === "youtube" ? onChannel : 0) >= KONG_DAILY_MAX) problems.push(`Ese día ya hay ${KONG_DAILY_MAX} en ${KONG_NETWORK_NAME[network]}.`); else if (there.some(other => Date.parse(other.slotAt) === slot)) problems.push(`A esa hora ya sale otra en ${KONG_NETWORK_NAME[network]}.`); }
   const file = filesProblem(row, networks); if (file) problems.push(file); if (problems.length) throw new KongSocialError(400, problems[0], problems);
@@ -249,8 +251,8 @@ const STARTS = "Instagram empieza la semana que viene, el lunes 4 de enero.";
 /** What is there for a network that has not started is not asked for, counted or told as a failure. What really went out is. */
 const resting = (row: KongRow) => kongTooEarly(row) && row.state !== "published" && row.byHand !== "scheduled";
 /** Lets go of a piece that has not gone out, to make it again in the same place. False: it changed meanwhile, he put his hand in it, or it is already going out. */
-async function again(deps: KongDeps, id: string, revision: number, work: (item: KongLocked) => Promise<boolean>): Promise<boolean> {
-  let old: string | null = null; try { if (!await deps.store.locked(id, async item => { if (item.row.revision !== revision || !kongRemakeable(item.row, deps.now())) return false; old = item.row.media?.url.split("/").at(-1) ?? null; await takeBack(deps, item); return work(item); })) return false; } catch (error) { if (!(error instanceof KongSocialError)) throw error; return false; }
+async function again(deps: KongDeps, id: string, revision: number, work: (item: KongLocked) => Promise<boolean>, free: (row: KongRow) => boolean = row => kongRemakeable(row, deps.now())): Promise<boolean> {
+  let old: string | null = null; try { if (!await deps.store.locked(id, async item => { if (item.row.revision !== revision || !free(item.row)) return false; old = item.row.media?.url.split("/").at(-1) ?? null; await takeBack(deps, item); return work(item); })) return false; } catch (error) { if (!(error instanceof KongSocialError)) throw error; return false; }
   if (old) await deps.store.releaseFile(old, file => deps.media.remove(file)).catch(() => undefined); return true;
 }
 /** A guestlist that opened is told: in the pieces of that night, and in the next good place of each network. And Instagram is shared out in its two halves. */
@@ -264,10 +266,17 @@ async function announce(deps: KongDeps): Promise<number | undefined> {
   // With the places as they are now: another server may have done it first.
   if (first.fresh.length) done += await deps.store.plan(from, to, rows => planKongGuestlists({ ...base, rows }).fresh); return done || undefined;
 }
+/** The agenda of the week over his general videos also enters a week that is already filled: in places that are still free, and never in what is approved by him or in the queue. */
+async function mixWeeks(deps: KongDeps): Promise<number | undefined> {
+  const clips = await deps.store.clips(); if (!clips.some(clip => clip.general)) return undefined; const { okAt, agenda } = await deps.store.reading(), now = deps.now(); if (!okAt || now - Date.parse(okAt) > DAY) return undefined;
+  const decisions = await deps.store.decisions(), from = now - 9 * DAY, to = now + 15 * DAY, base = { now, agenda, clips, weeks: kongWeeks(now), variant: kongDefaults(decisions).caption, leads: kongLeads(decisions).leads, worn: await deps.store.worn(from) }; let done = 0;
+  for (const { id, revision, to: made } of planKongWeekVideos({ ...base, rows: await deps.store.between(from, to) }).moves) if (await again(deps, id, revision, item => item.remake(made), row => kongWeekPlace(row, deps.now()))) done++;
+  done += await deps.store.plan(from, to, rows => planKongWeekVideos({ ...base, rows }).fresh); return done || undefined;
+}
 async function plan(deps: KongDeps): Promise<number> {
   const { okAt, agenda } = await deps.store.reading(), now = deps.now(); if (!okAt || now - Date.parse(okAt) > DAY) return 0; // an old agenda is not today's
   const decisions = await deps.store.decisions(), clips = await deps.store.clips(), songs = await deps.store.songs(); let made = 0;
-  for (const weekOf of kongWeeks(now)) { const from = kongTime(weekOf, "00:00"), history = await deps.store.between(from - 29 * DAY, from - 8 * DAY); made += await deps.store.plan(from - 8 * DAY, from + 15 * DAY, rows => planKongWeek({ now, weekOf, agenda, rows, clips, defaults: kongDefaults(decisions), testing: kongTesting(decisions), ...kongLeads(decisions), history, songs })); }
+  for (const weekOf of kongWeeks(now)) { const from = kongTime(weekOf, "00:00"), history = await deps.store.between(from - 29 * DAY, from - 8 * DAY), worn = await deps.store.worn(from - 8 * DAY); made += await deps.store.plan(from - 8 * DAY, from + 15 * DAY, rows => planKongWeek({ now, weekOf, agenda, rows, clips, defaults: kongDefaults(decisions), testing: kongTesting(decisions), ...kongLeads(decisions), history, songs, worn })); }
   return made;
 }
 const TYPES: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4" };
@@ -291,12 +300,12 @@ async function makeFiles(deps: KongDeps): Promise<number> {
     const taken = await deps.store.claimRender(); if (!taken) break; const { row, until } = taken, folder = await mkdtemp(path.join(os.tmpdir(), "redes-kong-")), files: string[] = []; let result: Taken;
     try {
       // YouTube, Facebook and Instagram take the same file when it is the same piece: it is made once.
-      const twin = row.networks.includes("tiktok") || row.kind === "flyer_photo" ? undefined : (await deps.store.between(Date.parse(row.slotAt) - DAY, Date.parse(row.slotAt) + DAY)).find(other => other.media && other.kind === row.kind && kongFormatOf(other) === kongFormatOf(row) && !other.networks.includes("tiktok") && other.look === row.look && other.clipId === row.clipId && other.eventIds.join() === row.eventIds.join() && other.withSong === (row.sound !== "none" && !!kongSongFor(row, songs)));
+      const twin = row.networks.includes("tiktok") || row.kind === "flyer_photo" ? undefined : (await deps.store.between(Date.parse(row.slotAt) - DAY, Date.parse(row.slotAt) + DAY)).find(other => other.media && other.kind === row.kind && kongFormatOf(other) === kongFormatOf(row) && !other.networks.includes("tiktok") && other.look === row.look && other.clipId === row.clipId && other.eventIds.join() === row.eventIds.join() && other.withSong === (row.sound !== "none" && !isKongWeek(row) && !!kongSongFor(row, songs)));
       if (twin) { if (await deps.store.saveMedia(row.id, until, { media: twin.media!, ...(twin.media4k ? { media4k: twin.media4k } : {}), withSong: twin.withSong, song: nameOf(row, twin.withSong) }, twin.id)) made++; else await deps.store.endRender(row.id, until); continue; }
-      let clipPath: string | undefined, songPath: string | undefined; const song = row.kind === "flyer_photo" || row.sound === "none" ? null : kongSongFor(row, songs);
+      let clipPath: string | undefined, songPath: string | undefined; const song = row.kind === "flyer_photo" || row.sound === "none" || isKongWeek(row) /* the song of one night is not the song of five */ ? null : kongSongFor(row, songs);
       if (row.clipId) { const clip = (await deps.store.clips()).find(item => item.id === row.clipId), stored = clip && await deps.media.head(clip.mediaId); if (stored) { clipPath = path.join(folder, clip.mediaId); await pipeline(Readable.from(readMedia(deps.media, stored)), createWriteStream(clipPath)); } }
       if (song) { const stored = await deps.store.songFile(song.id); if (stored) { songPath = path.join(folder, `song.${stored.extension}`); await writeFile(songPath, stored.data); } }
-      const format = kongFormatOf(row), kindOf = format === "still" || format === "short" || format === "hook" || format === "list" ? format : undefined;
+      const format = kongFormatOf(row), kindOf = format === "still" || format === "short" || format === "hook" || format === "list" || format === "week" ? format : undefined;
       const input: KongRenderInput = { kind: row.kind, events: row.events.map(event => ({ title: kongTitle(event), venue: event.venue, startsAt: event.hourKnown ? event.startsAt : kongDay(event.startsAt), timeConfirmed: event.hourKnown, flyerUrl: event.flyerUrl!, artists: event.artists, guestlistFor: event.guestlistFor })), variant: row.look, ...(kindOf ? { format: kindOf } : {}), ...(kongListKind(row) === "weekend" ? { weekend: true } : kongListKind(row) === "open" ? { open: true } : {}), ...(row.networks.includes("tiktok") ? { webAddress: false, maxBytes: KONG_TIKTOK_MAX_BYTES } : {}), ...(clipPath ? { clipPath } : {}), ...(songPath ? { songPath, songStartSeconds: song!.startSeconds } : {}) };
       const first: KongRendered = row.clipId && !clipPath ? { heldReason: "Falta el video real que subiste." } : format === "still" && !songPath && !kongByHand({ networks: row.networks, withSong: false, sound: row.sound }) ? { heldReason: "La foto fija necesita la canción y su archivo ya no está." } : await deps.render(input); if ("path" in first) files.push(first.path);
       // Only in 1080p: making it in 4K takes more memory than this server has.
@@ -410,7 +419,7 @@ export async function visitKongSocial(deps: KongDeps): Promise<Record<string, un
   await part("queued", async () => { let sent = 0, broken: unknown; const now = deps.now(); for (const row of await deps.store.between(now - 7 * HOUR, now + 15 * DAY)) if (["approved", "queued"].includes(row.state) && !row.byHand) try { sent += await handOffKongItem(deps, row.id); } catch (error) { broken = error; } if (broken) throw broken; return sent; });
   // What is due leaves now: making a video comes after, and can take minutes.
   if (deps.publish && hubOn(deps.env)) await part("published", async () => { await deps.publish!(); });
-  await part("planned", () => plan(deps)); await part("announced", () => announce(deps)); await part("roomMade", () => makeRoom(deps)); await part("putRight", () => putRight(deps)); await part("files", () => makeFiles(deps)); await part("approvedAlone", () => approveAlone(deps));
+  await part("planned", () => plan(deps)); await part("announced", () => announce(deps)); await part("mixed", () => mixWeeks(deps)); await part("roomMade", () => makeRoom(deps)); await part("putRight", () => putRight(deps)); await part("files", () => makeFiles(deps)); await part("approvedAlone", () => approveAlone(deps));
   await part("seen", () => syncKongSocial(deps)); await part("closed", () => close(deps)); await part("measured", () => measure(deps)); await part("learned", () => learn(deps)); await part("dropped", () => clean(deps)); await part("visited", () => deps.store.visited());
   await part("told", async () => { if (deps.tell && (await deps.store.auto()).on) await deps.tell(await kongStoppedWhy(deps)); });
   return { redesKong: failed.length ? "partial" : "ran", ...out, ...(failed.length ? { failed } : {}) };
@@ -471,14 +480,14 @@ export async function kongReport(deps: KongDeps, asked?: string): Promise<KongRe
   return { day, generatedAt: new Date(now).toISOString(), published: checked ? published : null, results, waiting: new Set(rows.filter(row => row.state === "waiting_owner" && Date.parse(row.slotAt) > now).map(kongGroupKey)).size, failures: checked ? failures : null, scouts: { written: scouts?.written ?? null, replies: scouts?.replies ?? null } };
 }
 /** A real video goes in only after he looked at it himself: he must not appear in it. */
-export async function addKongClip(deps: KongDeps, url: string, venue: string) {
-  const id = /^(?:https:\/\/[^/]+)?\/social-hub-media\/([A-Za-z0-9_-]{24}\.(?:mp4|mov|webm))$/.exec(url)?.[1]; if (!id || !await deps.media.head(id)) throw new KongSocialError(400, "Primero sube el video en el Social Hub."); if (kongClub(venue).rank >= 20) throw new KongSocialError(400, "No conozco ese local.");
-  await deps.store.addClip(venue.trim(), id);
+export async function addKongClip(deps: KongDeps, url: string, venue: string, general = false) {
+  const id = /^(?:https:\/\/[^/]+)?\/social-hub-media\/([A-Za-z0-9_-]{24}\.(?:mp4|mov|webm))$/.exec(url)?.[1]; if (!id || !await deps.media.head(id)) throw new KongSocialError(400, "Primero sube el video en el Social Hub."); if (!general && kongClub(venue).rank >= 20) throw new KongSocialError(400, "No conozco ese local.");
+  if (!await deps.store.addClip(venue.trim(), id, "usable", general)) throw new KongSocialError(409, "Ese video ya está guardado de la otra forma: súbelo otra vez.");
 }
 /** One that he uploads here waits until he has watched it. */
-export async function uploadKongClip(deps: KongDeps, venue: string, type: string, filename: string, data: Buffer | AsyncIterable<Buffer>) {
-  if (kongClub(venue).rank >= 20) throw new KongSocialError(400, "No conozco ese local."); if (!type.startsWith("video/")) throw new KongSocialError(400, "Eso no es un video.");
-  const saved = await saveUpload(deps.media, data, type, filename); await deps.store.addClip(venue.trim(), saved.id, "pending");
+export async function uploadKongClip(deps: KongDeps, venue: string, type: string, filename: string, data: Buffer | AsyncIterable<Buffer>, /** Of no event. */ general = false) {
+  if (!general && kongClub(venue).rank >= 20) throw new KongSocialError(400, "No conozco ese local."); if (!type.startsWith("video/")) throw new KongSocialError(400, "Eso no es un video.");
+  const saved = await saveUpload(deps.media, data, type, filename); await deps.store.addClip(venue.trim(), saved.id, "pending", general);
 }
 /** His answer, and he can change it. With a no, every piece made with that video stops. Returns how many could not be stopped. */
 export async function judgeKongClip(deps: KongDeps, id: string, use: boolean): Promise<number> {

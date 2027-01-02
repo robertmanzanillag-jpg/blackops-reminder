@@ -3,7 +3,7 @@
 // tap, changed or already scheduled is ever in what this answers.
 import { kongClub, kongDay, kongFormatOf, kongMonday, kongTime, kongAddDays, kongTitle, kongTooEarly, type KongEvent, type KongFormat, type KongGuestlistCount, type KongSound } from "@shared/kong-social";
 import { chooseKongFormat, chooseKongSound, kongInCharge } from "./kong-social-formats";
-import { AHEAD_DAYS, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
+import { AHEAD_DAYS, isKongWeek, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** To make a file again and still show it to him with enough time. A piece nearer than this stays as it is: what it says is still true. */
@@ -45,6 +45,8 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
 
   // 1. The pieces of a night whose guestlist opened say it, in the same place. Also the ones whose title repeats its date or its club.
   for (const row of live.filter(free)) { if (kongChanged(row, agenda)) continue; const is = row.events.map(today) as KongEvent[], who = is[0].guestlistFor, all = is.every(event => event.guestlistFor === who), opens = !row.guestlistFor && all && !!who, written = kongTemplateOf(row), old = !!written?.raw && row.events.some(event => kongTitle(event) !== event.title);
+    // The agenda of a week says it next to that night.
+    if (isKongWeek(row)) { const words = written && is.some((event, i) => event.guestlistFor !== row.events[i].guestlistFor) && kongWords(is, null, row.networks.includes("youtube"), written.variant, "week"); if (words) move(row, { ...keep(row), ...words }); continue; }
     if (!written || (!opens && !old)) continue; const words = kongWords(opens ? is : row.events, opens ? who : row.guestlistFor, row.networks.includes("youtube"), written.variant, kongListKind(row)); if (words) move(row, { ...keep(row), ...words }); }
 
   // 2. What no piece says yet, or has just opened, goes out in the next good place of each network.
