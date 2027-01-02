@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import sharp from "sharp";
 import { frameRate, kongMediaMissing, pickLayout, pieceDay, renderKongPiece, type KongPiece, type KongPieceEvent, type KongPieceInput, type KongPieceOptions } from "../server/kong-social-media/index";
 import { fetchFlyer, flyerAddress, isPublicAddress, readFlyer, type FlyerNetwork } from "../server/kong-social-media/flyer";
-import { designFlyer, designFormat, designReal, designWeek, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
+import { designFlyer, designFormat, designReal, designWeek, WEEK_ASK_SECONDS, WEEK_LOOKS, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
 import { cleanText, fitText, measure } from "../server/kong-social-media/text";
 import { sampleClip, sampleFlyer, sampleHlg, sampleSong } from "./kong-social-media-fixtures";
 
@@ -110,6 +110,14 @@ test("the agenda of the week: three to five nights inside the free area, nothing
     if (name === "none") assert.ok(!marks.some(mark => /guestlist|badge/.test(mark.what)), "no list, no word of it");
   }
   assert.equal((await designWeek(FULL, agenda(5), 11.64)).seconds, 11.6, "it never goes round"); assert.equal((await designWeek(FULL, agenda(5), 30, 9)).seconds, 9);
+});
+test("the looks of the agenda: each one shows every night, inside the free area, with time to read it, and is not like the others", async () => {
+  const tops = new Map<string, string>(); for (const look of WEEK_LOOKS) for (const count of look === "list" || look === "days" ? [3, 5] : [3, 4]) for (const list of [null, "GUESTLIST FOR EVERYONE"]) for (const site of [true, false]) for (const length of [30, 9.4]) {
+    const all = agenda(count, () => ({ guestlist: list })), { marks, seconds, layers } = await designWeek({ ...FULL, site }, all, length, 15, look, count === 3); check(marks, FULL, `${look} ${count} ${list} ${length}`); assert.equal(seconds, length > 15 ? 15 : 9.4); assert.ok(layers.length);
+    const of = (what: string) => marks.filter(mark => mark.what === what); assert.equal(of("title").length, count, look); assert.equal(of("venue").length, count, look); assert.equal(of("site").length, site ? 1 : 0, look); assert.ok(of("logo").length >= 1, look); assert.equal(of("guestlist").length, list ? look === "list" ? 1 : count : 0, look); assert.ok(of("title").every(mark => !mark.cut && (mark.end ?? seconds) - (mark.start ?? 0) >= 2 && mark.h >= 18), `${look} ${JSON.stringify(of("title"))}`);
+    if (look === "ask") assert.ok(of("question").length === 4 && of("question").every(mark => mark.end === WEEK_ASK_SECONDS)); if (look === "strip") assert.ok(!marks.some(mark => mark.y > 320 && mark.y < 1000), "the middle is for the video"); if (!site && !list && count === 3 && length === 30) tops.set(look, of("title").map(mark => Math.round(mark.y / 40)).join());
+  }
+  assert.equal(new Set(tops.values()).size, 5); const beat = await designWeek(FULL, agenda(4), 12, 15, "one", false, at => at + 0.1); assert.deepEqual(beat.marks.filter(mark => mark.what === "title").map(mark => Math.round(mark.start! * 10) / 10), [0, 3.1, 6.1, 9.1], "on the beat");
 });
 const KINDS = { post: piece("post"), tall: piece("tall", { guestlist: null, day: null }), wide: piece("wide", { guestlist: "GUESTLIST FOR EVERYONE" }), long: piece("square", { title: LONG, venue: "THE VERY LONG NAMED SAMPLE ROOM & GARDEN TERRACE", guestlist: "GUESTLIST FOR EVERYONE · 21+" }) };
 const threeNights = [piece("post"), piece("square", { title: "KILO VEGA + ÁMBAR LUNA", venue: "OTHER ROOM", day: "FRI · JAN 8" }), piece("tall", { guestlist: null, venue: "THIRD GARDEN", day: "SAT · JAN 9" })];
@@ -224,11 +232,15 @@ test("real video: the sound and the place recorded in the clip never go out; 60 
   assert.match(await reason({ kind: "real_video", clipPath: sampleClip(join(dir, "short.mp4"), { seconds: 2 }) }), /menos de 6/);
   assert.equal((await made({ kind: "real_video", clipPath: sampleClip(join(dir, "wide.mp4"), { size: "1920x1080", seconds: 7 }) }, { previewSeconds: 1 })).layout, "ventana");
 });
-test("the agenda of the week over a general video: the whole clip, without its sound or its place, and its lights brought down", { skip }, async () => {
+test("the agenda of the week over a general video: the whole clip, with its own sound and without its place, and its lights brought down", { skip }, async () => {
   const clip = sampleClip(join(dir, "general.mov"), { seconds: 12 }), nights = ["Sample Room", "Other Room", "Third Garden"].map((venue, i) => event({ venue, title: ["Nova Ríos", "Kilo Vega", "Ámbar Luna"][i], artists: ["Nova Ríos"], guestlistFor: null, flyerUrl: null })), one = await made({ kind: "real_video", format: "week", clipPath: clip, events: nights }), info = probe(one.path);
-  assert.deepEqual([one.layout, one.width, one.height, info.streams.length], ["semana", 1080, 1920, 1]); assert.ok(one.seconds! > 11 && one.seconds! <= 12); assert.doesNotMatch(JSON.stringify(info), /25\.79|SAMPLE/);
+  assert.deepEqual([one.layout, one.width, one.height, info.streams.length, one.audio], ["semana-list", 1080, 1920, 2, "clip"]); assert.equal(info.streams[1].codec_name, "aac"); assert.ok(Math.abs(Number(info.streams[1].duration) - Number(info.streams[0].duration)) < 0.1, "picture and sound end together"); assert.ok(one.seconds! > 11 && one.seconds! <= 12); assert.doesNotMatch(JSON.stringify(info), /25\.79|SAMPLE/);
   const white = join(dir, "white.mp4"); execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=white:s=1080x1920:r=30:d=9", "-pix_fmt", "yuv420p", white]); const smoke = await made({ kind: "real_video", format: "week", clipPath: white, events: nights, webAddress: false, maxBytes: 3_600_000 }), sides = [200, 900, 1700].map(y => pixel(smoke.path, 1040, y, 4)[0]);
-  assert.ok(sides.every(value => value < 140) && sides[1] < 85, `white smoke stays dark enough for white letters: ${sides}`); assert.ok(readFileSync(smoke.path).length <= 3_600_000);
+  assert.ok(sides.every(value => value < 140) && sides[1] < 85, `white smoke stays dark enough for white letters: ${sides}`); assert.ok(readFileSync(smoke.path).length <= 3_600_000); assert.equal(smoke.audio, "none", "a clip without sound goes as before"); assert.equal(probe(smoke.path).streams.length, 1);
+  // Real grain and flashes do not fit at full size: smaller in pixels, with its sound, and under the limit. Shorter than nine seconds: it starts again without a jump in the sound.
+  const noisy = join(dir, "noisy.mp4"); execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=1080x1920:r=30:d=7,noise=alls=60:allf=t", "-f", "lavfi", "-i", "sine=f=300:r=48000:d=7", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", noisy]); const light = await made({ kind: "real_video", format: "week", look: "strip", clipPath: noisy, events: nights, webAddress: false, maxBytes: 3_600_000, songPath: sampleSong(join(dir, "other.mp3")) }), is = probe(light.path);
+  assert.deepEqual([light.width, light.height, light.seconds, light.audio], [720, 1280, 9, "clip"], "never another song over it"); assert.ok(light.bytes <= 3_600_000 && is.streams.length === 2); const raw = execFileSync("ffmpeg", ["-v", "error", "-i", light.path, "-map", "0:a", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], { maxBuffer: 1e8 }), loud = (from: number, to: number) => { let most = 0; for (let i = Math.floor(from * 8000); i < to * 8000; i++) most = Math.max(most, Math.abs(raw.readInt16LE(i * 2))); return most; };
+  assert.ok(loud(3, 4) > 2000); assert.ok(loud(6.98, 7.02) < loud(3, 4) * 0.35, "down where it starts again"); assert.ok(loud(7.6, 8) > loud(3, 4) * 0.7, "and up again");
   for (const [input, why] of [[{ events: nights.slice(0, 2) }, /de 3 a 5 noches/], [{ events: nights, clipPath: sampleClip(join(dir, "general-wide.mp4"), { size: "1920x1080", seconds: 7 }) }, /vertical/], [{ events: nights, kind: "flyer_video" }, /va sobre un video real/], [{ events: nights, clipPath: undefined }, /Falta el video real/]] as const) assert.match(await reason({ kind: "real_video", format: "week", clipPath: clip, ...input } as Partial<KongPieceInput>), why);
 });
 test("song: only the supplied file is heard, at normal loudness", { skip }, async () => {

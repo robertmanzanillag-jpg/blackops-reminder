@@ -137,6 +137,8 @@ export interface SocialMetricSnapshot {
   clicks?: number;
   /** Seconds that each person watched, on average. */
   watchSeconds?: number;
+  /** What the network said about the music of this post: it muted it, blocked it or found an owner. In plain Spanish. */
+  musicNotice?: string;
 }
 
 /** Every stored reading of one published target, for agents that learn from their own posts. */

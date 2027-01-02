@@ -21,6 +21,11 @@ async function getJson(f: FetchLike, url: string, init: RequestInit = {}): Promi
  */
 async function reelMetrics(id: string, c: SocialAccountCredential, f: FetchLike): Promise<Metrics> {
   if (!/^\d+$/.test(id)) throw new Error("facebook: el reel todavía no está confirmado");
+  // Meta looks at the music after it publishes. What it found is told also when the numbers cannot be read.
+  let musicNotice: string | undefined; try { const check = (await getJson(f, `${GRAPH}/${id}?fields=copyright_check_information&access_token=${encodeURIComponent(c.accessToken)}`))?.copyright_check_information; if (check?.status?.matches_found === true) musicNotice = JSON.stringify(check.copyright_matches ?? "").includes('"BLOCK"') ? "Facebook bloqueó o silenció el video en algún país por la música" : "Facebook reconoció la música y avisó de que tiene dueño"; } catch { /* without that permission nobody knows */ }
+  try { return { ...await reelNumbers(id, c, f), ...(musicNotice ? { musicNotice } : {}) }; } catch (error) { if (musicNotice) return { musicNotice }; throw error; }
+}
+async function reelNumbers(id: string, c: SocialAccountCredential, f: FetchLike): Promise<Metrics> {
   const body = await getJson(f, `${GRAPH}/${id}/video_insights?metric=blue_reels_play_count,post_video_likes_by_reaction_type,post_video_social_actions&access_token=${encodeURIComponent(c.accessToken)}`);
   const of = (name: string) => (body?.data ?? []).find((d: any) => d.name === name)?.values?.[0]?.value;
   const views = of("blue_reels_play_count"), likes = of("post_video_likes_by_reaction_type"), actions = of("post_video_social_actions");
@@ -84,10 +89,10 @@ export const COLLECTORS: Record<SocialNetwork, Collector> = {
     return { ...(at > 0 ? { publishedAt: new Date(at).toISOString() } : {}), views: v.view_count, likes: v.like_count, comments: v.comment_count, shares: v.share_count };
   },
   async youtube(id, c, f) {
-    const body = await getJson(f, `https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${c.accessToken}` } });
-    const s = body.items?.[0]?.statistics, n = (v: unknown) => v === undefined ? undefined : Number(v);
+    const body = await getJson(f, `https://www.googleapis.com/youtube/v3/videos?part=statistics,status,contentDetails&id=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${c.accessToken}` } });
+    const video = body.items?.[0], refused = ["claim", "copyright"].includes(video?.status?.rejectionReason), countries = video?.contentDetails?.regionRestriction, musicNotice = refused ? "YouTube rechazó el video por los derechos de la música" : countries?.blocked?.length || countries?.allowed ? "YouTube bloqueó el video en algunos países, casi siempre por la música" : undefined, s = video?.statistics ?? (musicNotice ? {} : undefined), n = (v: unknown) => v === undefined ? undefined : Number(v);
     if (!s) throw new Error("youtube: sin métricas para este video"); // removed or hidden: that is not a zero
-    return { views: n(s.viewCount), likes: n(s.likeCount), comments: n(s.commentCount) };
+    return { views: n(s.viewCount), likes: n(s.likeCount), comments: n(s.commentCount), ...(musicNotice ? { musicNotice } : {}) };
   },
   async x(id, c, f) {
     const body = await getJson(f, `https://api.x.com/2/tweets/${encodeURIComponent(id)}?tweet.fields=public_metrics`, { headers: { Authorization: `Bearer ${c.accessToken}` } });

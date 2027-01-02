@@ -1,6 +1,7 @@
 // Official-API publishers for every network the Social Hub supports.
 // Each provider only talks to the network's own API with the account's OAuth token.
 import type { SocialMetricSnapshot, SocialNetwork, SocialPost, SocialPostTarget } from "@shared/social-hub";
+import { KONG_TEAM } from "@shared/social-hub";
 import { META_GRAPH as GRAPH, META_UPLOAD } from "./meta";
 import { COLLECTORS, resolveFacebookReel, resolveTiktokPost, type PostState } from "./analytics";
 import { METRICOOL_IMPORTED_ACCOUNTS } from "@shared/social-hub-accounts";
@@ -179,6 +180,9 @@ async function metaContainerPublish(network: "instagram" | "threads", root: stri
     creationId = c.id;
   }
   await waitReady(creationId);
+  // Instagram says it before it publishes. A Reel of Redes KONG with music that it will not take stays here, and it is said once.
+  if (network === "instagram" && post.mediaKind === "video" && post.createdBy === KONG_TEAM) { let found = false; for (let turn = 0; turn < 5; turn++) { const check = await call(network, f, `${root}/${creationId}?fields=copyright_check_status&access_token=${encodeURIComponent(token)}`, { method: "GET" }).then(body => body?.copyright_check_status, () => undefined); found = check?.matches_found === true; if (found || check?.status !== "in_progress") break; await new Promise(resolve => setTimeout(resolve, 3_000)); }
+    if (found) throw new SocialPublishError(network, "Instagram no acepta la música de este video: no se publicó y no se repite", false); }
   const published = await call(network, f, `${base}/${edge}_publish`, { method: "POST", body: form({ creation_id: creationId, access_token: token }) }, true);
   return { externalId: published.id };
 }

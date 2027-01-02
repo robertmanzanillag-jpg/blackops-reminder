@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Copy, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { NETWORK_NAME, formatName, fullText, handPending, hands, isPast, linkPending, pieceName, scheduledAt, whenOf } from "./kong-social-model";
+import { KONG_OWN_MUSIC, NETWORK_NAME, formatName, fullText, handPending, hands, isPast, linkPending, pieceName, scheduledAt, whenOf } from "./kong-social-model";
 import { PieceFile, focus, main, other, type Files } from "./kong-social-piece";
 import type { KongHandNetwork, KongPiece } from "./kong-social-types";
 
@@ -18,7 +18,7 @@ export function ByHandList({ pieces, files, now, busy, onDone }: { pieces: KongP
   const copy = async (id: string, what: "song" | "text", text: string) => { let ok = true; try { await navigator.clipboard.writeText(text); } catch { ok = false; } setCopied({ id, what, text, ok }); };
   return <section id="a-mano" aria-labelledby="kong-by-hand" className="mt-6 scroll-mt-4 rounded-2xl border border-[#4a4458] bg-[#100d16] p-4" data-testid="kong-social-by-hand">
     <h2 id="kong-by-hand" className="text-lg font-semibold">{rows.some(row => row.network === "instagram") ? "Para programar a mano" : "Para programar en TikTok"}{pending.length > 0 && ` (${pending.length})`}</h2>
-    <p className="mt-1 text-[15px] leading-snug text-[#c4bfd2]">{!pending.length ? "Ya están todas programadas." : `Descarga el video, copia el texto, busca la canción dentro de la app y prográmalo a esta hora de Miami.${rows.some(row => row.network === "instagram") ? " En Instagram va como Reel, sin compartirlo en el feed." : ""}`}</p>
+    <p className="mt-1 text-[15px] leading-snug text-[#c4bfd2]">{!pending.length ? "Ya están todas programadas." : `Descarga el video, copia el texto, busca la canción dentro de la app (si el video no la lleva ya) y prográmalo a esta hora de Miami.${rows.some(row => row.network === "instagram") ? " En Instagram va como Reel, sin compartirlo en el feed." : ""}`}</p>
     <ul className="mt-2 divide-y divide-[#25212f]">{(all ? rows : rows.slice(0, FIRST)).map(({ piece, network, id }) => {
       const media = (network === "tiktok" ? piece.tiktok?.media : null) ?? piece.media, done = !!scheduledAt(piece, network), name = `${NETWORK_NAME[network]}, ${pieceName(piece)}`, { song } = piece, mine = copied?.id === id ? copied : null, good = (what: "song" | "text") => mine?.what === what && mine.ok;
       return <li key={id} className="flex gap-3 py-4" data-testid={`hand-${id}`}>
@@ -26,6 +26,7 @@ export function ByHandList({ pieces, files, now, busy, onDone }: { pieces: KongP
         <div className="min-w-0 flex-1"><h3 className="text-[15px] font-semibold">{NETWORK_NAME[network]} · {whenOf(piece.slotAt)} · {piece.venue}</h3><p className="text-sm text-[#a9a4b8]">{formatName(piece)}</p>
           {!done && isPast(piece, now) && <p className="text-sm text-[#ffb98a]">Su hora ya pasó.</p>}
           {song !== undefined && <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]" data-testid="hand-song">{song ? <><span className="text-[#a9a4b8]">Canción: </span><span lang="en">{song.title}</span>, de {song.dj}</> : <span className="text-[#ffb98a]">Falta la canción</span>}</p>}
+          {media?.sound === "own" && <p className="mt-1 text-[15px] font-medium leading-snug text-[#c9b2ff]" data-testid="hand-own-music">{KONG_OWN_MUSIC}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {media && <Button asChild variant="outline" className={other}><a href={media.url} download={`kong-${network}-${piece.slotAt.slice(0, 10)}-${piece.id}.${piece.kind === "flyer_photo" ? "jpg" : "mp4"}`.replace(/[^\w.-]/g, "-")} aria-label={`Descargar el video de ${name}`}><Download aria-hidden="true" />Descargar</a></Button>}
             <Button variant="outline" className={other} aria-label={`Copiar texto de ${name}`} onClick={() => void copy(id, "text", fullText(piece))}><Copy aria-hidden="true" />{good("text") ? "Texto copiado" : "Copiar texto"}</Button>

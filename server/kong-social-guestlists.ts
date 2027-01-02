@@ -14,7 +14,7 @@ const NEWS_MS = DAY, SOON_MS = 30 * HOUR, LIST_FROM = 3;
 export const kongOpenings = (event: KongEvent) => [event.id, ...event.sameIds ?? []].flatMap(id => [event.guestlistFor, ...event.alsoFor ?? []].filter(who => !!who).map(guestlistFor => kongOpening({ id, guestlistFor })));
 export const kongOpening = (event: Pick<KongEvent, "id" | "guestlistFor">) => `${event.id}|${event.guestlistFor}`;
 /** What becomes of a piece that has not gone out. Its place (day, hour, networks) never changes. */
-export type KongRemake = Pick<KongDraft, "events" | "eventIds" | "venue" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "clipId" | "look" | "experiment" | "sound" | "news">;
+export type KongRemake = Pick<KongDraft, "events" | "eventIds" | "venue" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "clipId" | "look" | "experiment" | "sound" | "news" | "design">;
 export type KongGuestlistPlan = { moves: { id: string; revision: number; to: KongRemake }[]; fresh: KongDraft[]; sounds: { id: string; revision: number; sound: KongSound }[] };
 export type KongGuestlistInput = Omit<KongPlanInput, "weekOf"> & { /** When each open guestlist was seen for the first time. 0 = it was already open. */ opened: ReadonlyMap<string, number> };
 
@@ -37,7 +37,7 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
   // `live`: the week as it will be after each step, so that two guestlists never take the same place.
   let live: (KongRow | KongDraft)[] = [...input.rows]; const own = (row: KongRow | KongDraft): row is KongRow => "id" in row, standing = (row: KongRow | KongDraft) => !own(row) || !kongVacant(row);
   const free = (row: KongRow | KongDraft): row is KongRow => own(row) && kongRemakeable(row, now) && !kongTooEarly(row) && Date.parse(row.slotAt) >= earliest && row.events.every(event => Date.parse(event.startsAt) > now);
-  const keep = (row: KongRow): KongRemake => ({ events: row.events, eventIds: row.eventIds, venue: row.venue, guestlistFor: row.guestlistFor, caption: row.caption, hashtags: row.hashtags, youtubeTitle: row.youtubeTitle, kind: row.kind, format: kongFormatOf(row), clipId: row.clipId, look: row.look, experiment: row.experiment, sound: row.sound, news: row.news });
+  const keep = (row: KongRow): KongRemake => ({ events: row.events, eventIds: row.eventIds, venue: row.venue, guestlistFor: row.guestlistFor, caption: row.caption, hashtags: row.hashtags, youtubeTitle: row.youtubeTitle, kind: row.kind, format: kongFormatOf(row), clipId: row.clipId, look: row.look, experiment: row.experiment, sound: row.sound, news: row.news, design: row.design });
   const move = (row: KongRow, to: KongRemake) => { moves.set(row.id, { id: row.id, revision: row.revision, to }); live = live.map(old => own(old) && old.id === row.id ? { ...row, ...to } : old); };
   const today = (event: KongEvent) => kongNightIn(agenda, event), since = (event: KongEvent) => Math.min(...[event.id, ...event.sameIds ?? []].map(id => input.opened.get(kongOpening({ id, guestlistFor: event.guestlistFor })) ?? now));
   // With two guestlists in one night, a piece that says the other one is enough; unless this one opened later, and then it is told.

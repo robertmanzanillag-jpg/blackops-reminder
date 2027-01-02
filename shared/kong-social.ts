@@ -12,6 +12,13 @@ export const kongTooEarly = (row: { networks: readonly KongNetwork[]; slotAt: st
 export const KONG_FORMATS = ["animated", "still", "short", "hook", "club", "list", "week"] as const;
 export type KongFormat = (typeof KONG_FORMATS)[number] | "photo";
 export const KONG_FORMAT_NAME: Record<KongFormat, string> = { animated: "Flyer animado", still: "Foto fija con canción", short: "Video corto", hook: "Gancho primero", club: "Video real del club", list: "Lista de noches", week: "Agenda sobre video real", photo: "Foto del flyer" };
+/** The looks of the agenda of a week, which are compared among themselves, and how many nights each one can show with time to read them. */
+export const KONG_WEEK_DESIGNS = ["list", "one", "ask", "days", "strip"] as const;
+export type KongWeekDesign = (typeof KONG_WEEK_DESIGNS)[number];
+export const KONG_WEEK_DESIGN: Record<KongWeekDesign, { name: string; nights: number }> = { list: { name: "Lista completa", nights: 5 }, one: { name: "Una fiesta a la vez", nights: 4 }, ask: { name: "Pregunta y opciones", nights: 4 }, days: { name: "Calendario", nights: 5 }, strip: { name: "Casi todo video, con franja", nights: 4 } };
+/** What the screens say of a piece: its kind, and its look when it has one. */
+export const kongKindName = (row: { kind: KongSocialKind; format?: KongFormat | null; design?: KongWeekDesign | null }) => { const format = kongFormatOf(row); return format === "week" ? `${KONG_FORMAT_NAME.week}: ${KONG_WEEK_DESIGN[row.design ?? "list"].name.toLowerCase()}` : KONG_FORMAT_NAME[format]; };
+export const KONG_OWN_MUSIC = "Ya lleva su música: no añadir canción";
 /** A piece made before there were kinds says it by what it is. */
 export const kongFormatOf = (row: { kind: KongSocialKind; format?: KongFormat | null }): KongFormat => row.kind === "flyer_photo" ? "photo" : row.kind === "real_video" ? row.format === "week" ? "week" : "club" : row.format ?? "animated";
 export type KongGuestlist = "ladies" | "everyone" | "men" | null;
@@ -19,13 +26,13 @@ export type KongSocialState = "draft" | "needs_media" | "waiting_owner" | "appro
 export type KongVariable = "caption" | "time" | "format";
 export type KongVariant = "a" | "b";
 export type KongSongName = { dj: string; title: string; searchText: string };
-export type KongMedia = { url: string; sha256: string; width: number; height: number; seconds?: number; bytes?: number };
+export type KongMedia = { url: string; sha256: string; width: number; height: number; seconds?: number; bytes?: number; /** "own": the music that was playing when it was filmed. No other one is added. */ sound?: "own" };
 /** null = it could not be read. Never 0 for "we do not know". `watchSeconds`: how long each person watched, as an average; `watchPart`: that, against the length of the video. Absent = that network does not say it. */
 export type KongMetrics = Partial<Record<KongNetwork, { views: number | null; likes: number | null; comments: number | null; shares: number | null; clicks?: number; watchSeconds?: number; watchPart?: number }>>;
 /** How a piece of Instagram goes out: by itself and without a song, or by his hand with the DJ's song put inside the app. */
 export type KongSound = "none" | "song";
 export type KongSocialItem = {
-  id: string; weekOf: string; slotAt: string; networks: KongNetwork[]; kind: KongSocialKind; format?: KongFormat; eventIds: string[]; venue: string; guestlistFor: KongGuestlist;
+  id: string; weekOf: string; slotAt: string; networks: KongNetwork[]; kind: KongSocialKind; format?: KongFormat; /** Only in the agenda of a week. */ design?: KongWeekDesign; eventIds: string[]; venue: string; guestlistFor: KongGuestlist;
   caption: string; hashtags: string[]; /** Only for YouTube. */ youtubeTitle: string | null; state: KongSocialState; heldReason?: string; /** A guestlist that has just opened: that is why it goes out. */ news?: boolean; /** Only on Instagram. */ sound?: KongSound;
   /** The 1080p master, and the 4K one for YouTube and Facebook when there is. */
   media: KongMedia | null; media4k?: KongMedia | null;
@@ -40,12 +47,14 @@ export type KongSocialItem = {
   experiment?: { variable: KongVariable; variant: string }; results?: { at24h?: KongMetrics; at7d?: KongMetrics };
 };
 /** The same post made for several networks (each one is its own piece in the queue) is one thing for the owner: he sees and counts it once. */
-export const kongGroupKey = (item: Pick<KongSocialItem, "slotAt" | "kind" | "format" | "eventIds" | "venue">) => [Date.parse(item.slotAt), item.kind === "flyer_photo" ? "photo" : ["still", "short", "hook", "list", "week"].includes(kongFormatOf(item)) ? kongFormatOf(item) : "video", item.venue, [...item.eventIds].sort().join()].join("|");
+export const kongGroupKey = (item: Pick<KongSocialItem, "id" | "slotAt" | "kind" | "format" | "eventIds" | "venue">) => kongFormatOf(item) === "week" ? `week|${item.id}` /* each one has its own video */ : [Date.parse(item.slotAt), item.kind === "flyer_photo" ? "photo" : ["still", "short", "hook", "list"].includes(kongFormatOf(item)) ? kongFormatOf(item) : "video", item.venue, [...item.eventIds].sort().join()].join("|");
 export type KongAccount = { network: KongNetwork; label: string; connected: boolean };
 /** What is known of each kind of post in one network. `posts` went out; `measured` of them have their views of the first day; `views` is the one in the middle. */
 export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; /** Only seems better for now. */ hint?: KongFormat | null; text: string; /** Instagram: without a song against with it. */ sound?: { arms: { sound: KongSound; posts: number; measured: number; views: number | null }[]; text: string } };
+/** The looks of the agenda of a week, in all the networks together: each post against what is normal for an agenda in its network. `lead` only with enough of them. */
+export type KongDesignStanding = { arms: { design: KongWeekDesign; posts: number; measured: number }[]; lead: KongWeekDesign | null; sure: boolean; text: string };
 /** `proposal`: pieces that still wait for his yes and could take another kind. Nothing changes until he says so. */
-export type KongWeek = { enabled: boolean; weekOf: string; items: KongSocialItem[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; proposal?: { id: string; hash: string; format: KongFormat }[]; /** One line for the week: a network that has not started. */ note?: string; auto?: KongAuto; guestlists?: KongGuestlistCount };
+export type KongWeek = { enabled: boolean; weekOf: string; items: KongSocialItem[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; designs?: KongDesignStanding; proposal?: { id: string; hash: string; format: KongFormat }[]; /** One line for the week: a network that has not started. */ note?: string; auto?: KongAuto; guestlists?: KongGuestlistCount };
 /** Open guestlists of the week that is shown, and how many have a post that says it, out or on its way. `missing`: the ones without, and why. `warning`: it is already Wednesday and the weekend has none. */
 export type KongGuestlistCount = { open: number; posted: number; missing: string[]; warning?: string };
 /** "Publicar solo": off until the owner switches it on in his own session. `at`: the last time that he touched it. */
