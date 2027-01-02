@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import sharp from "sharp";
-import { frameRate, kongMediaMissing, pickLayout, pieceDay, renderKongPiece, type KongPiece, type KongPieceEvent, type KongPieceInput, type KongPieceOptions } from "../server/kong-social-media/index";
+import { frameRate, kongMediaMissing, pickLayout, pieceDay, pieceMoment, renderKongPiece, type KongPiece, type KongPieceEvent, type KongPieceInput, type KongPieceOptions } from "../server/kong-social-media/index";
 import { fetchFlyer, flyerAddress, isPublicAddress, readFlyer, type FlyerNetwork } from "../server/kong-social-media/flyer";
 import { designFlyer, designFormat, designReal, designWeek, WEEK_ASK_SECONDS, WEEK_LOOKS, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
 import { cleanText, fitText, measure } from "../server/kong-social-media/text";
@@ -42,6 +42,10 @@ test("the day is Miami's, and the hour is written only when it is confirmed", ()
   assert.equal(pieceDay("2027-01-08T03:00:00Z", true), "THU · JAN 7 · 10 PM");
   assert.equal(pieceDay("2027-01-08", true), "FRI · JAN 8");
   assert.equal(pieceDay("2027-02-31"), null); assert.equal(pieceDay("soon"), null); assert.equal(pieceDay(null), null);
+});
+test("a night without a confirmed hour stays in its own day", () => {
+  const friday = pieceMoment("2027-01-09T04:00:00.000Z"), saturday = pieceMoment("2027-01-09"), late = pieceMoment("2027-01-10T03:00:00.000Z"); // Friday 11 PM, Saturday without hour, Saturday 10 PM
+  assert.ok(friday < saturday && saturday < late); assert.ok(Number.isNaN(pieceMoment(null)));
 });
 test("neighbours in the week never repeat a layout, and the same variant always gives the same one", () => {
   for (const [kind, events, count] of [["flyer_photo", 1, 4], ["flyer_video", 3, 3], ["real_video", 1, 3]] as const) assert.equal(new Set(Array.from({ length: count }, (_, i) => pickLayout(kind, events, i).layout)).size, count);
