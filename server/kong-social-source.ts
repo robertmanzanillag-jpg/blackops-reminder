@@ -29,6 +29,7 @@ export function parseKongEvent(row: unknown, shared?: ReadonlySet<string>): Kong
   let guestlistFor: KongGuestlist = r.guestlistEnabled === true && !tables ? FOR[String(r.guestlistGenderTarget)] ?? null : null; if (guestlistFor === "everyone" && /\b(?:ladies|women|females?) only\b|\bonly (?:ladies|women|females?)\b/i.test(notes)) guestlistFor = "ladies";
   return { id, title, venue, startsAt: new Date(start).toISOString(), hourKnown: r.startDatePrecision === "instant" && typeof r.sourceLocalTime === "string", guestlistFor, flyerUrl: kongFlyer(r, shared), artists: kongArtists(title, venue), soldOut: r.isSoldOut === true, city: cityOf(r.venueCity) };
 }
+const ORDER: KongGuestlist[] = ["ladies", "everyone", "men"];
 /** Both doors together. The same event comes in both and sometimes under two numbers; the one with a guestlist is kept. */
 export function parseKongAgenda(events: unknown, deals: unknown): KongEvent[] {
   if (!Array.isArray(events) || !Array.isArray(deals)) throw new KongSourceError("KONG_ANSWER_INVALID");
@@ -37,7 +38,10 @@ export function parseKongAgenda(events: unknown, deals: unknown): KongEvent[] {
   const shared = new Set([...covers].filter(([, ids]) => ids.size > 2).map(([cover]) => cover)), out = new Map<string, KongEvent>();
   for (const event of rows.map(row => parseKongEvent(row, shared))) { if (!event) continue;
     const twin = out.get(event.id) ?? [...out.values()].find(other => other.venue === event.venue && other.startsAt === event.startsAt && other.title.toLowerCase() === event.title.toLowerCase());
-    if (!twin) out.set(event.id, event); else if (!twin.guestlistFor && event.guestlistFor) { out.delete(twin.id); out.set(event.id, event); } }
+    if (!twin) { out.set(event.id, event); continue; }
+    // Always the same one of the two, in whatever order KONG gives them.
+    const weight = (one: KongEvent) => one.guestlistFor ? ORDER.indexOf(one.guestlistFor) : ORDER.length, next = weight(event) < weight(twin) || (weight(event) === weight(twin) && event.id < twin.id), [kept, other] = next ? [event, twin] : [twin, event], also = [...new Set([...twin.alsoFor ?? [], ...event.alsoFor ?? [], other.guestlistFor])].filter((who): who is Exclude<KongGuestlist, null> => !!who && who !== kept.guestlistFor);
+    const { alsoFor: _old, ...rest } = kept; out.delete(twin.id); out.set(kept.id, { ...rest, ...(also.length ? { alsoFor: also } : {}) }); }
   return [...out.values()].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 }
 type Wait = (ms: number) => Promise<void>; const pause: Wait = ms => new Promise(resolve => { setTimeout(resolve, ms); });

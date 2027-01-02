@@ -7,9 +7,9 @@ import { kongAddDays, kongCaption, kongCaptionProblems, kongClub, kongDay, kongF
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** `lane`: v = video for YouTube and Facebook; i = the one for Instagram, apart because its music may be put by hand; t = TikTok's own file; p = flyer photo, only on Facebook. */
 export type KongRow = Omit<KongSocialItem, "hash"> & { day: string; lane: string; revision: number; events: KongEvent[]; /** Which layout the picture takes. */ look: number; clipId: string | null; /** Its file carries the DJ's song, from a file of the owner. */ withSong: boolean; byHand: "pending" | "scheduled" | null; /** A post that he made himself: where it is, and when it came out if the network says it. */ posted?: { url: string; ref: string | null; at: string | null } | null;
-  /** How many times its file could not be made. */ tries?: number;
+  /** How many times its file could not be made, and how many of them it was the machine and not the piece. */ tries?: number; machineTries?: number;
   /** He changed it, or asked for another kind: from then on it only goes out with his own yes. */ touched?: boolean; approvedBy?: "owner" | "standing"; /** The last order about "Publicar solo" when it got its yes. */ yesSeq?: number; /** Its file is being made, until then at most. */ renderUntil?: string | null };
-export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand" | "tries" | "posted" | "touched" | "approvedBy" | "yesSeq" | "renderUntil">;
+export type KongDraft = Omit<KongRow, "id" | "revision" | "media" | "media4k" | "withSong" | "instagram" | "tiktok" | "song" | "state" | "byHand" | "tries" | "machineTries" | "posted" | "touched" | "approvedBy" | "yesSeq" | "renderUntil">;
 /** Two names joined by "&" are kept as one act: a song may be known by either of them. */
 const isDj = (artist: string, dj: string) => [artist, ...artist.split(/\s+(?:&|and|x)\s+/i)].some(name => kongPlain(name) === kongPlain(dj));
 /** The owner's own file of a song, for the nights of that DJ. */
@@ -129,13 +129,13 @@ export function kongTemplateOf(row: Parameters<typeof kongFromTemplate>[0]): { v
   return null;
 }
 /** Why a piece waits for his own yes also with "Publicar solo" on, in plain Spanish. Null = it may go by itself. */
-export function kongStandingProblem(row: KongRow, look: { now: number; agenda: readonly KongEvent[]; siblings: readonly KongRow[]; clips: ReadonlySet<string>; connected: (network: KongNetwork) => boolean }): string | null {
+export function kongStandingProblem(row: KongRow, look: { now: number; agenda: readonly KongEvent[]; siblings: readonly KongRow[]; clips: ReadonlySet<string>; connected: (network: KongNetwork) => boolean; /** What others put on the same channel that day. */ others?: (row: Pick<KongRow, "slotAt">, network: KongNetwork) => number }): string | null {
   if (row.touched) return "La cambiaste tú, así que espera tu sí."; if (row.state !== "waiting_owner" || !row.media) return "Todavía no está lista."; if (kongTooEarly(row)) return "Esa red todavía no ha empezado.";
   if (row.kind === "real_video" && !(row.clipId && look.clips.has(row.clipId))) return "Lleva un video que no has revisado.";
   const facts = kongFacts(row.events, row.guestlistFor), rules = [...kongCaptionProblems(row.caption, row.hashtags, facts), ...(row.youtubeTitle ? kongYoutubeTitleProblems(row.youtubeTitle, facts) : [])]; if (rules.length) return rules[0]; if (!kongFromTemplate(row)) return "El texto no es el que escribe el equipo.";
   const untrue = kongChanged(row, look.agenda); if (untrue) return untrue; if (!row.networks.some(look.connected)) return "La cuenta de KONG no está conectada.";
   if (Date.parse(row.slotAt) < look.now + KONG_NOTICE_MS) return "Falta poco para su hora: solo sale si la apruebas tú.";
-  const full = row.networks.find(network => look.siblings.filter(other => other.id !== row.id && other.day === row.day && other.networks.includes(network) && ["approved", "queued", "published"].includes(other.state)).length >= dailyMax(network)); return full ? "Ese día ya salen todas las que caben en esa red." : null;
+  const full = row.networks.find(network => look.siblings.filter(other => other.id !== row.id && other.day === row.day && other.networks.includes(network) && ["approved", "queued", "published"].includes(other.state)).length + (look.others?.(row, network) ?? 0) >= dailyMax(network)); return full ? "Ese día ya salen todas las que caben en esa red." : null;
 }
 
 /** On Facebook a night can have its photo and its video: the photo takes the other text, so that nobody reads the same one twice. */
@@ -153,7 +153,7 @@ export function kongChanged(row: Pick<KongRow, "events" | "guestlistFor">, agend
   for (const was of row.events) {
     const is = agenda.find(event => event.id === was.id) ?? agenda.find(event => event.venue === was.venue && event.startsAt === was.startsAt && event.title.toLowerCase() === was.title.toLowerCase());
     if (!is) return `KONG ya no muestra «${was.title}».`; if (was.hourKnown && !is.hourKnown) return `KONG ya no confirma la hora de «${was.title}».`; if (is.startsAt !== was.startsAt) return `KONG cambió la fecha o la hora de «${was.title}».`; if (is.venue !== was.venue || is.title !== was.title) return `KONG cambió el nombre o el local de «${was.title}».`;
-    if (row.guestlistFor && is.guestlistFor !== row.guestlistFor) return `La guestlist de «${was.title}» cambió en KONG.`; if (is.soldOut && !is.guestlistFor) return `«${was.title}» está agotado.`; if (file(is.flyerUrl) !== file(was.flyerUrl)) return `KONG cambió el flyer de «${was.title}».`;
+    if (row.guestlistFor && is.guestlistFor !== row.guestlistFor && !is.alsoFor?.includes(row.guestlistFor)) return `La guestlist de «${was.title}» cambió en KONG.`; if (is.soldOut && !is.guestlistFor) return `«${was.title}» está agotado.`; if (file(is.flyerUrl) !== file(was.flyerUrl)) return `KONG cambió el flyer de «${was.title}».`;
   }
   return null;
 }

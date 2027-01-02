@@ -60,6 +60,7 @@ export type KongReport = {
 export type KongEvent = {
   id: string; title: string; venue: string; startsAt: string; /** False: only the day is known. */ hourKnown: boolean;
   guestlistFor: KongGuestlist; flyerUrl: string | null; artists: string[]; soldOut: boolean; /** As KONG writes it: some clubs are not in Miami. */ city?: string | null;
+  /** KONG can have the same night twice, each with its own guestlist (women and men). One is told; the others that are open are written here. */ alsoFor?: Exclude<KongGuestlist, null>[];
 };
 
 // ---- Days and hours in Miami ----
