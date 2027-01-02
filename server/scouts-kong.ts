@@ -11,7 +11,7 @@ import { noteScoutTry, planScoutDay, readScoutLearning, saveScoutLearning, scout
 import { scoutModelKey, ScoutMoneyError, type ScoutMoney } from "./scouts-kong-money";
 import { AGENDA_OLD_MS, bucketOf, configuredScoutKong, nightDate, nightDay, nightHour, nightsFor, refreshScoutAgenda, refreshScoutOffers, refreshScoutPeople, type ScoutAgenda, type ScoutKong } from "./scouts-kong-nights";
 import { checkPartnerPages, discoverScoutSites, runScoutArm, SCOUT_ARMS, SCOUT_CHECKS_MS, SCOUT_SOURCES, scoutArm, scoutPartnersOn, ScoutSourceError, type ScoutContext, type ScoutFound, type ScoutWeb } from "./scouts-kong-sources";
-import { ASKED_TRIES, scoutAgeProblem, ScoutError, SCOUT_DAY_MS, type ScoutLeadRow, type ScoutOffer, type ScoutProgress, type ScoutRunRow, type ScoutStore } from "./scouts-kong-store";
+import { ASKED_TRIES, NOT_GOING, scoutAgeProblem, ScoutError, SCOUT_DAY_MS, type ScoutLeadRow, type ScoutOffer, type ScoutProgress, type ScoutRunRow, type ScoutStore } from "./scouts-kong-store";
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const scoutsEnabled = (env: Env) => env.SCOUTS_KONG_ENABLED === "true";
@@ -68,7 +68,7 @@ export async function writeScoutDraft(deps: Pick<ScoutDeps, "owner" | "store" | 
   const known = `${lead.ask_summary} ${lead.trip_when ?? ""} ${lead.party_size ?? ""} ${lead.partner?.name ?? ""}`, approved = [...(night ? [night.title, night.venue, nightDate(night, language), nightHour(night) ?? "", night.list ? "complimentary entry, entrada de cortesía" : ""] : []), ...facts, ...words.flatMap(rule => [rule.say.en, rule.say.es]).filter(Boolean)];
   const problem = (text: string): { words: string | null; wrong: string } | null => { const slipped = forbiddenScoutWords(text, words, lead.ask_summary); if (slipped.length) return { words: quote(slipped), wrong: `usaba ${quote(slipped)}` };
     const code = scoutDraftProblem(text, { facts: approved, ask: known, max }) ?? (others.some(other => scoutSimilarity(bodyOf(other), text) > SCOUT_MAX_SIMILARITY) ? "PARECIDO" : null), wrong = code ? AGAIN[code] ?? "no cumplía las reglas" : lead.partner ? scoutHelloProblem(text, language) : scoutPersonProblem(text, language, { night: night && { venue: night.venue, title: night.title, day: nightDay(night), list: night.list }, venues: [...new Set(agenda!.nights.map(item => item.venue))], ask: lead.ask_summary }); return wrong ? { words: null, wrong } : null; };
-  const refused = async (text: string) => { if (lead.partner || !/^["'«\s]*no[.»"'\s]*$/i.test(text)) return false; await store.expirePerson(owner, lead.id, "no es alguien que quiere salir", now()); return true; };
+  const refused = async (text: string) => { if (lead.partner || lead.his_word || !/^["'«\s]*no[.»"'\s]*$/i.test(text)) return false; await store.expirePerson(owner, lead.id, NOT_GOING, now()); return true; };
   let text = await ask(tries, ""); if (await refused(text)) return; let bad = problem(text);
   if (bad) {
     if (today + 1 >= ASKED_TRIES) throw fail("NO_SALIO");

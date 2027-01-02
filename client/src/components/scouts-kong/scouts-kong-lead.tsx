@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { agoWords, type RoughAge } from "@shared/scouts-kong-people";
+import { agoWords, monthFrom, type RoughAge } from "@shared/scouts-kong-people";
 import { kongAgo } from "@shared/kong-crew";
 import { scoutWordsToConfirm, linkHost, MANY_IN_A_GROUP, saysKongIsMine, sourceName, type ScoutLead, type ScoutState, type ScoutWordRule } from "./scouts-kong-data";
 import { chip, field, main, quiet, textLink, wrap } from "./scouts-kong-style";
@@ -61,7 +61,7 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
     {partner && <p className="mt-2 text-[15px] leading-snug text-[#c4bfd2] [overflow-wrap:anywhere]">{partner.email ? `Correo del negocio: ${partner.email}. ` : partner.contact ? `${partner.looked ? "No vi un correo general en su web." : "Todavía no busqué su correo."} Su página de contacto: ${shown(partner.contact)}. ` : partner.looked ? "No vi un correo general ni página de contacto en su web. " : "Todavía no busqué su correo. "}{partner.checked === "viva" ? "Su web abre." : partner.checked === "no_abre" ? "Su web no abre." : "Su web está sin comprobar."}</p>}
     {openLink(`${textLink} mt-1`)}
 
-    {unsure && <div className="mt-3 rounded-2xl border-2 border-[#ffb648] px-4 py-3" data-testid="scout-age"><p className="text-base font-semibold">¿De cuándo es ese mensaje, más o menos?</p><p className="mt-0.5 text-[15px] leading-snug text-[#c4bfd2]">No lo dice. A los de hace más de un mes no se les escribe.</p><div className="mt-3 grid grid-cols-2 gap-2">{([["hoy", "De hoy"], ["semana", "Últimos 7 días"], ["mes", `Este mes, desde el 1 de ${new Intl.DateTimeFormat("es", { month: "long", timeZone: "America/New_York" }).format(now)}`], ["viejo", "Más viejo o no sé"]] as const).map(([said, label]) => <button key={said} type="button" disabled={off} onClick={() => onAge(said)} className={quiet}>{label}</button>)}</div></div>}
+    {unsure && <div className="mt-3 rounded-2xl border-2 border-[#ffb648] px-4 py-3" data-testid="scout-age"><p className="text-base font-semibold">¿De cuándo es ese mensaje, más o menos?</p><p className="mt-0.5 text-[15px] leading-snug text-[#c4bfd2]">No lo dice. A los de hace más de un mes no se les escribe.</p><div className="mt-3 grid grid-cols-2 gap-2">{([["hoy", "De hoy"], ["semana", "Últimos 7 días"], ["mes", `Este mes, desde el ${new Intl.DateTimeFormat("es", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${monthFrom(now)}T12:00:00Z`))}`], ["viejo", "Más viejo o no sé"]] as const).map(([said, label]) => <button key={said} type="button" disabled={off} onClick={() => onAge(said)} className={quiet}>{label}</button>)}</div>{!monthFrom(now).endsWith("-01") && <p className="mt-2 text-sm text-[#ffcf8a]">Lo del día 1 ya cumplió un mes: si es de ese día, toca “Más viejo o no sé”.</p>}</div>}
     {allowed && pending && !unsure && <form className="mt-1" onSubmit={event => { event.preventDefault(); if (edit) onSave(); }}>
       {edit && lead.draft && edit.base !== lead.draft.version && <div role="status" className="mb-3 rounded-2xl border border-[#ffb648] px-4 py-3 text-[15px]"><p className="font-semibold text-[#ffcf8a]">Esta respuesta cambió en otro sitio. Ahora dice:</p><p dir="auto" className={`mt-1 ${wrap}`}>{lead.draft.text}</p><p className="mt-2 text-[#c4bfd2]">Lo tuyo sigue abajo.</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" className={chip} onClick={() => onEdit({ text: edit.text, base: lead.draft!.version })}>Usar lo mío</button><button type="button" className={chip} onClick={() => onEdit(null)}>Usar la nueva</button></div></div>}
       <label className="block text-sm text-[#c4bfd2]" htmlFor={`${id}-text`}>Tu respuesta. Puedes cambiarla aquí mismo.</label>
@@ -103,6 +103,7 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
       {lead.state === "respondio" && <><p className="mb-2 text-[15px] text-[#c4bfd2]">Márcalo solo si sabes que ya entró.</p>{next("entro_kong", "Entró a KONG")}</>}
       {lead.state === "entro_kong" && <p className="text-[15px] text-[#c4bfd2]">{lead.joinedBy === "enlace" ? "Se sabe porque entró con su propio enlace." : lead.joinedBy === "manual" ? "Lo marcaste tú." : "No consta cómo se supo."}</p>}
       {lead.state === "descartado" && <p className={`text-[15px] text-[#c4bfd2] ${wrap}`}>Motivo: {lead.discardReason || "no consta"}.</p>}
+      {lead.state === "descartado" && lead.undoTo === "encontrado" && <button type="button" disabled={off} onClick={() => onState("encontrado")} className={`${quiet} mt-3 w-full`}>{busy === "state" ? "Guardando…" : "Recuperar"}</button>}
       {asking && (lead.state === "enviado" || lead.state === "respondio") && reasons}
     </div>
   </article>;

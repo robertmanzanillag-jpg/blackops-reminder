@@ -47,7 +47,7 @@ export const bucketOf = (agenda: ScoutAgenda, when: GoingWhen | null, now: numbe
 export async function refreshScoutPeople(store: ScoutStore, owner: string, agenda: ScoutAgenda, now: number): Promise<number> {
   let gone = 0; for (const row of await store.people(owner, now)) {
     const written = row.posted_at ? Date.parse(row.posted_at) : null; if (written !== null && oldMessage(written, now)) { gone++; await store.expirePerson(owner, row.id, SCOUT_OLD_MESSAGE, now); continue; }
-    if (tooYoungToGoOut(row.ask_summary)) { gone++; await store.expirePerson(owner, row.id, YOUNG, now); continue; }
+    if (!row.his_word && tooYoungToGoOut(row.ask_summary)) { gone++; await store.expirePerson(owner, row.id, YOUNG, now); continue; }
     const seen = goingOut(row.ask_summary, { written, ...(row.posted_about ? { day: null } : {}), now, place: "Miami", chosen: true }), today = scoutDay(now), kept: GoingWhen | null = row.trip_from && row.trip_to ? { from: row.trip_from, to: row.trip_to, ...(row.trip_vague ? { vague: true as const } : {}) } : null;
     const over = kept ? kept.to < today : "no" in seen && seen.no !== "negocio"; if (over) { gone++; await store.expirePerson(owner, row.id, "ya pasó su fecha", now); continue; }
     const when = kept ?? ("no" in seen ? null : seen.when), fit = "no" in seen ? row.fit_score : Math.max(row.source === "pegado" ? 60 : 0, seen.fit), bucket = written === null ? "edad" : bucketOf(agenda, when, now); if (fit !== row.fit_score || bucket !== row.bucket || (!kept && when)) await store.placePerson(owner, row.id, { fit, bucket, when });
