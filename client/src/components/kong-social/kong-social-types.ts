@@ -9,12 +9,14 @@ export type KongMetrics = Partial<Record<KongNetwork, Record<KongMetric, number 
 export type KongMedia = { url: string; sha256: string; width: number; height: number; seconds?: number };
 export type KongFormat = "animated" | "still" | "short" | "hook" | "club" | "list" | "photo";
 /** What is known of each kind of post in one network. views: the one in the middle; null = nobody could read it. */
-export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; hint?: KongFormat | null; text: string };
+export type KongWorking = { network: KongNetwork; formats: { format: KongFormat; posts: number; measured: number; views: number | null }[]; lead: KongFormat | null; hint?: KongFormat | null; text: string; sound?: { arms: { sound: "none" | "song"; posts: number; measured: number; views: number | null }[]; text: string } };
 export type KongPiece = {
   id: string; weekOf: string; slotAt: string; networks: KongNetwork[];
   kind: "flyer_photo" | "flyer_video" | "real_video";
   /** Which kind of video it is. Absent = an older server: the kind says it. */
   format?: KongFormat;
+  /** A guestlist that has just opened. sound: on Instagram, "none" goes by itself and "song" is his. */
+  news?: boolean; sound?: "none" | "song";
   eventIds: string[]; venue: string; guestlistFor: "ladies" | "everyone" | "men" | null;
   caption: string; hashtags: string[];
   media: KongMedia | null;
@@ -36,7 +38,7 @@ export type KongPiece = {
   results?: { at24h?: KongMetrics; at7d?: KongMetrics };
 };
 export type KongAccount = { network: KongNetwork; label: string; connected: boolean };
-export type KongWeek = { enabled: boolean; weekOf: string; items: KongPiece[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; /** Pieces that wait for him and could take another kind of video, if he wants. */ proposal?: { id: string; hash: string; format: KongFormat }[]; note?: string; auto?: KongAuto };
+export type KongWeek = { enabled: boolean; weekOf: string; items: KongPiece[]; accounts: KongAccount[]; missing: string[]; working?: KongWorking[]; /** Pieces that wait for him and could take another kind of video, if he wants. */ proposal?: { id: string; hash: string; format: KongFormat }[]; note?: string; auto?: KongAuto; guestlists?: { open: number; posted: number; missing: string[]; warning?: string } };
 export type KongAuto = { on: boolean; at: string | null };
 /** back: pieces that wait for him again. late: already going out. inApp: scheduled inside TikTok or Instagram. */
 export type KongAutoAnswer = { auto: KongAuto; back: number; late: number; inApp: number };

@@ -9,7 +9,7 @@ import { KONG_SOCIAL_API, KongSocialError, approvePieces, changeFormats, readWee
 import { NETWORK_NAME, addDays, allByHand, aloneNetworks, byDay, canApprove, count, dayName, dayWords, destinations, dayOf, groupPieces, hands, isApproved, isPast, needsOwner, networkList, weekdayShort, whenOf, type DayGroup, type PieceGroup } from "@/components/kong-social/kong-social-model";
 import { GroupCard, focus, main, other, type Files } from "@/components/kong-social/kong-social-piece";
 import { ApproveWeek, EditGroup, PieceViewer, RejectGroup } from "@/components/kong-social/kong-social-dialogs";
-import { AutoPanel, DailyReport, Missing, MixFormats, Working } from "@/components/kong-social/kong-social-side";
+import { AutoPanel, DailyReport, Guestlists, Missing, MixFormats, Working } from "@/components/kong-social/kong-social-side";
 import { MyFiles } from "@/components/kong-social/kong-social-mine";
 import { ByHandList, LinkList } from "@/components/kong-social/kong-social-by-hand";
 import type { KongHandNetwork, KongMedia, KongPiece, KongWeek } from "@/components/kong-social/kong-social-types";
@@ -108,6 +108,7 @@ export default function KongSocialPage() {
         {week.enabled && <div className="mt-2 flex items-center gap-1"><Button variant="ghost" size="icon" className={`-ml-2 ${step}`} aria-label="Semana anterior" onClick={() => go(-7)}><ChevronLeft className="!size-5" /></Button><p className="text-[17px] font-medium" aria-live="polite" data-testid="kong-social-week">{dayWords(week.weekOf)} al {dayWords(addDays(week.weekOf, 6))}</p><Button variant="ghost" size="icon" className={step} aria-label="Semana siguiente" onClick={() => go(7)}><ChevronRight className="!size-5" /></Button></div>}
         {week.enabled && week.auto && <div className="mt-3"><AutoPanel auto={week.auto} queued={items.filter(isApproved).length} busy={busy.size > 0} onSwitch={on => void obey(on ? "se encendió" : "se apagó", () => switchAuto(on))} onStop={() => void obey("se paró todo", stopAll)} /></div>}
         {items.length > 0 && <p className="mb-4 mt-1 text-[15px] leading-relaxed text-[#c4bfd2]" data-testid="kong-social-summary">{[waiting && `${waiting} ${waiting === 1 ? "espera" : "esperan"} tu sí`, approved && count(approved, "aprobada", "aprobadas"), published && count(published, "publicada", "publicadas"), stopped && `${stopped} no ${stopped === 1 ? "sale" : "salen"} todavía`].filter(Boolean).join(" · ")}{week.missing.length > 0 && <span className="lg:hidden"> · <a href="#falta" className={`underline decoration-[#5d5870] underline-offset-4 ${focus}`}>{count(week.missing.length, "cosa falta", "cosas faltan")} para publicar solo</a></span>}</p>}
+        {week.enabled && week.guestlists && <Guestlists count={week.guestlists} />}
         {week.note && <p className="mb-4 text-[15px] leading-relaxed text-[#c4bfd2]" data-testid="kong-social-note">{week.note}</p>}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
           <div className="min-w-0">

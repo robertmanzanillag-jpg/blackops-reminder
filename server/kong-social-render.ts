@@ -5,7 +5,7 @@ import { kongMediaMissing, renderKongPiece } from "./kong-social-media";
 
 export type KongRenderInput = {
   kind: KongSocialKind; events: { title: string; venue: string; startsAt: string; /** The hour is written only with true. */ timeConfirmed: boolean; flyerUrl: string; artists: string[]; guestlistFor: KongGuestlist }[];
-  /** The place in the week: the layouts take turns with it. */ variant: number; /** false = without the web address on the picture (TikTok). */ webAddress?: boolean; /** The file may not weigh more than this. */ maxBytes?: number; /** Another kind of video. Absent = the animated flyer. */ format?: Extract<KongFormat, "still" | "short" | "hook" | "list">; /** Every night of the list is of this weekend. */ weekend?: boolean; songPath?: string; /** Where the song starts. */ songStartSeconds?: number; clipPath?: string;
+  /** The place in the week: the layouts take turns with it. */ variant: number; /** false = without the web address on the picture (TikTok). */ webAddress?: boolean; /** The file may not weigh more than this. */ maxBytes?: number; /** Another kind of video. Absent = the animated flyer. */ format?: Extract<KongFormat, "still" | "short" | "hook" | "list">; /** Every night of the list is of this weekend. */ weekend?: boolean; /** The list is of guestlists that just opened. */ open?: boolean; songPath?: string; /** Where the song starts. */ songStartSeconds?: number; clipPath?: string;
 };
 export type KongRendered = { path: string; sha256: string; width: number; height: number; seconds?: number } | { heldReason: string };
 export type KongRenderer = (input: KongRenderInput) => Promise<KongRendered>;

@@ -22,7 +22,7 @@ export type KongPieceInput = {
   /** A number (the place in the week: 0, 1, 2…) goes through the layouts in order, so neighbours never match. Also the name of a layout, or any text. */
   variant: number | string;
   /** Another kind of flyer_video: a still photo, a short one that loops, one that opens with a big line, or several nights one after the other. Absent = the animated flyer. */
-  format?: Format; /** Only for the list: every night is of this weekend. */ weekend?: boolean;
+  format?: Format; /** Only for the list: every night is of this weekend. */ weekend?: boolean; /** Only for the list: it is of open guestlists, and not of nights. */ open?: boolean;
   /** Song file handed over by the owner. Without it the video has no sound at all. */
   songPath?: string; clipPath?: string;
   /** Where the song starts, in seconds. Absent = from the beginning. */
@@ -231,7 +231,7 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
     if (box.w % 2) box.w++; if (box.h % 2) box.h++;
     if (!covers(box.w, box.h)) hold(`el video es demasiado pequeño (${info.width}x${info.height}) y se vería borroso: hace falta el original`);
     design = chosen ? { ...made, seconds: Math.round(length * 10) / 10 } : made; clip = { path: input.clipPath!, probe: info, box, start };
-  } else if (format) { design = await designFormat(canvas, ready, format, seed, input.weekend === true); used = format; } else { design = await designFlyer(canvas, ready, layout, seed); if (ready.length === 1 && isBanner(ready[0])) used = "cartelera"; }
+  } else if (format) { design = await designFormat(canvas, ready, format, seed, input.weekend === true, input.open === true); used = format; } else { design = await designFlyer(canvas, ready, layout, seed); if (ready.length === 1 && isBanner(ready[0])) used = "cartelera"; }
   if (options.previewSeconds) design.seconds = options.previewSeconds;
   const from = input.songStartSeconds ?? 0;
   if (input.songPath && canvas.video) {

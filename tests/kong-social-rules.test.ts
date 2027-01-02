@@ -64,7 +64,7 @@ test("the week: three a day in each network, photos only on Facebook, TikTok apa
   const there = (city: string | null) => kongCaption(agenda(["2027-01-05", "2027-01-06"].map(night => kongRow(`Lina Prueba ${night.slice(-1)}`, "DAER Nightclub", night, { venueCity: city }))), null, "a").caption.split("\n")[0]; assert.deepEqual([there("Hollywood"), there("Miami"), there(null)], ["2 nights in Hollywood, all on KONG", "2 nights in Miami, all on KONG", "2 nights at DAER Nightclub, all on KONG"]);
   // The guestlist opens after the night had its piece: it is announced, once.
   const closed = [kongRow("Uno Ejemplo", "Club Space Miami", "2027-01-08")], opened = [{ ...closed[0], ...ladies }], had = plan({ agenda: agenda(closed) }).map(draft => row(draft)), news = plan({ agenda: agenda(opened), rows: had }); assert.ok(had.length && news.filter(draft => draft.lane.startsWith("v")).length === 1 && news.every(draft => draft.guestlistFor === "ladies")); assert.deepEqual(plan({ agenda: agenda(opened), rows: [...had, ...news.map(draft => row(draft))] }), []);
-  assert.match(kongCaption(agenda([kongRow("LA PRUEBA at Candela", "Candela Bar Brickell", "2027-01-08")]), null, "a").caption, /^LA PRUEBA at Candela, Fri, Jan 8\n/);
+  assert.match(kongCaption(agenda([kongRow("LA PRUEBA at Candela", "Candela Bar Brickell", "2027-01-08")]), null, "a").caption, /^LA PRUEBA at Candela Bar Brickell, Fri, Jan 8\n/);
   assert.deepEqual(plan({ agenda: [] }), []); assert.ok(plan({ now: T0 + 3 * DAY }).every(draft => draft.day >= "2027-01-07"), "nothing for hours that passed");
 });
 test("a test changes one thing only and decides with enough pieces", () => {

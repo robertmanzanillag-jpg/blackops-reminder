@@ -425,9 +425,9 @@ async function bigLine(board: Board, event: PieceEvent): Promise<void> {
 }
 const NIGHT_SECONDS = 2.7, LAST_SECONDS = 0.9;
 /** One flyer after the other under the same headline. `weekend`: whoever asks knows that all of them are this weekend's. */
-async function listed(board: Board, all: PieceEvent[], weekend: boolean): Promise<void> {
+async function listed(board: Board, all: PieceEvent[], weekend: boolean, open: boolean): Promise<void> {
   const { safe } = board.canvas, { x0, x1 } = safe, width = x1 - x0, { common, events } = shared(all), one = new Set(all.map(event => event.venue)).size === 1, gap = 26;
-  const head = title(`${all.length} NIGHTS`, width, 92, 1), under = label(weekend ? "THIS WEEKEND" : one ? all[0].venue : "COMING UP", width, 36, 1), foot: Detail[] = [...invite(common), { fit: address(board, width), style: { ...LABEL, fill: WHITE }, what: "site" }], still: Partial<Layer> = { start: 0, still: true };
+  const head = title(open ? `${all.length} GUESTLISTS` : `${all.length} NIGHTS`, width, 92, 1), under = label(open ? "OPEN ON KONG" : weekend ? "THIS WEEKEND" : one ? all[0].venue : "COMING UP", width, 36, 1), foot: Detail[] = [...invite(common), { fit: address(board, width), style: { ...LABEL, fill: WHITE }, what: "site" }], still: Partial<Layer> = { start: 0, still: true };
   let top = await board.text(head.fit, head.style, "left", x0, x1, safe.y0, "headline", still); top = await board.text(under, LABEL, "left", x0, x1, top + 26, "headline", still) + 26;
   const dash = (width - 20 * (events.length - 1)) / events.length; for (const [i] of events.entries()) { await board.add({ x: x0 + i * (dash + 20), y: top, w: dash, h: 4 }, `<rect x="${x0 + i * (dash + 20)}" y="${top}" width="${dash}" height="4" fill="#4B2A80"/>`, still); await board.rule(x0 + i * (dash + 20), top, dash, { start: i * NIGHT_SECONDS, quick: i > 0, still: !i }); }
   top += 28; const SMALL: Style = { ...LABEL, tracking: 0.16 }, footTall = shown(foot).length ? tall(foot, 28) + 30 : 0;
@@ -439,10 +439,10 @@ async function listed(board: Board, all: PieceEvent[], weekend: boolean): Promis
   }
   await stack(board, foot, "left", x0, x1, safe.y1 - tall(foot, 28), 28, 0); for (const layer of board.layers.slice(-shown(foot).length)) if (shown(foot).length) Object.assign(layer, { start: 0, still: true, dy: undefined });
 }
-export async function designFormat(canvas: Canvas, events: PieceEvent[], format: Format, seed: number, weekend = false): Promise<Design> {
+export async function designFormat(canvas: Canvas, events: PieceEvent[], format: Format, seed: number, weekend = false, open = false): Promise<Design> {
   const board = new Board(canvas), seconds = { still: 8, short: 6.5, hook: HOOK_SECONDS + 7.5, list: Math.round((events.length * NIGHT_SECONDS + LAST_SECONDS) * 10) / 10 }[format];
   await backdrop(board, seed, format === "short" ? "sway" : format === "still" ? "still" : "drift", true);
-  if (format === "list") await listed(board, events, weekend);
+  if (format === "list") await listed(board, events, weekend, open);
   else if (format === "hook") { await bigLine(board, events[0]); await clean(board, events[0], { start: HOOK_SECONDS, quick: true }); }
   else {
     const box = await clean(board, events[0], { start: 0, breathe: format === "short" });

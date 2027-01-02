@@ -1,6 +1,6 @@
 // The kinds of video of "Redes KONG" and how they are compared. Pure rules, no AI and no chance. Each network is judged apart,
 // with what it really said: a number that it did not give is unknown and never a zero.
-import { KONG_FORMAT_NAME, KONG_FORMATS, KONG_NETWORK_NAME, KONG_SOCIAL_NETWORKS, type KongFormat, type KongMetrics, type KongNetwork, type KongWorking } from "@shared/kong-social";
+import { type KongSound, KONG_FORMAT_NAME, KONG_FORMATS, KONG_NETWORK_NAME, KONG_SOCIAL_NETWORKS, type KongFormat, type KongMetrics, type KongNetwork, type KongWorking } from "@shared/kong-social";
 
 const DAY = 24 * 3_600_000;
 type Video = (typeof KONG_FORMATS)[number];
@@ -18,7 +18,7 @@ export const kongMedian = (values: readonly number[]) => { const sorted = [...va
 // ---- What the results say ----
 type Reading = NonNullable<KongMetrics[KongNetwork]>;
 /** One post in one network. `fair`: nothing else of it was being tried, so it can be compared. */
-export type KongSample = { network: KongNetwork; format: KongFormat; at: number; reading: Reading | null | undefined; fair?: boolean };
+export type KongSample = { network: KongNetwork; format: KongFormat; at: number; reading: Reading | null | undefined; fair?: boolean; sound?: KongSound };
 const SIGNALS: { weight: number; of: (row: Reading) => number | null | undefined }[] = [
   { weight: 1, of: row => row.views }, { weight: 0.5, of: row => row.watchPart }, { weight: 0.25, of: row => typeof row.shares === "number" && row.views ? row.shares / row.views : null }, { weight: 0.25, of: row => typeof row.clicks === "number" && row.views ? row.clicks / row.views : null },
 ];
@@ -60,9 +60,18 @@ export function kongStanding(samples: readonly KongSample[], now: number, leads:
   });
 }
 
+/** Instagram without a song against with it, by the same rules. The still photo only goes with a song, so it is left out of both sides. */
+export function kongSoundStanding(samples: readonly KongSample[], now: number): NonNullable<KongWorking["sound"]> {
+  const rows = samples.filter(row => row.network === "instagram" && row.sound && row.at <= now && row.at > now - KONG_STANDING_DAYS * DAY), name = { none: "sin canción", song: "con la canción del DJ" }, read = (sound: KongSound) => rows.filter(row => row.sound === sound && row.fair !== false && row.format !== "still" && known(row.reading?.views)).map(row => row.reading!.views!);
+  const arms = (["none", "song"] as const).map(sound => { const views = read(sound); return { sound, posts: rows.filter(row => row.sound === sound).length, measured: views.length, views: views.length ? kongMedian(views) : null }; }), [best, other] = [...arms].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)), least = Math.min(...arms.map(arm => arm.measured)), more = other.views ? `, con ${times(best.views! / other.views)} veces sus vistas` : "";
+  const text = least < KONG_MIN_SAMPLES ? `Todavía es pronto para saber si va mejor con canción o sin ella: hacen falta ${KONG_MIN_SAMPLES} publicaciones medidas de cada una.` : !(best.views! > 0) || best.views! < other.views! * KONG_MIN_LIFT ? "Todavía no hay una diferencia clara entre con canción y sin ella."
+    : least >= KONG_SURE_SAMPLES && kongApart(read(best.sound), read(other.sound)) >= KONG_SURE_Z ? `Va mejor ${name[best.sound]}${more}.` : `Por ahora parece que va mejor ${name[best.sound]}${more}. Todavía puede ser casualidad.`;
+  return { arms, text };
+}
+
 // ---- What is tried next ----
 /** One video that already has a place in that lane. `hour`: which of the slots of the day. */
-export type KongUse = { format: KongFormat; at: number; weekOf: string; hour: number; club: string; weekend: boolean };
+export type KongUse = { format: KongFormat; at: number; weekOf: string; hour: number; club: string; weekend: boolean; sound?: KongSound };
 /** One of every four slots goes on trying others when there is a winner, and one of every two while it only seems so. Both numbers take turns with the three slots of a day, so it meets every hour. */
 export const kongExplores = (turn: number, sure = true) => sure ? turn % 4 === 3 : turn % 2 === 1;
 /** The network that decides in this slot: YouTube and Facebook share a file, so they take turns. */
@@ -78,6 +87,11 @@ export function chooseKongFormat(slot: Omit<KongUse, "format">, able: readonly K
   // A real video or a list fits in few slots: between equals they go first. The rest take turns.
   const turns = KONG_FORMATS.filter(format => format !== "club" && format !== "list"), place = (format: KongFormat) => format === "club" ? -2 : format === "list" ? -1 : (turns.indexOf(format as Video & typeof turns[number]) - turn % turns.length + turns.length) % turns.length;
   return [...rest].sort((a, b) => cost(a) - cost(b) || place(a) - place(b))[0];
+}
+/** Half of Instagram without a song, by itself, and half with the DJ's, by his hand: as many of each in every week, hour and club. What went out before this was a choice was by hand. */
+export function chooseKongSound(slot: Omit<KongUse, "format">, uses: readonly KongUse[], turn: number): KongSound {
+  const cost = (sound: KongSound) => uses.filter(use => use.weekOf === slot.weekOf && use.sound === sound).reduce((sum, use) => sum + 4 + (use.hour === slot.hour ? 3 : 0) + (use.club === slot.club ? 2 : 0) + (use.weekend === slot.weekend ? 1 : 0), 0), none = cost("none"), song = cost("song");
+  return none === song ? turn % 2 ? "song" : "none" : none < song ? "none" : "song";
 }
 /** Which of the pieces of one lane and week that still wait for him could take another kind, so that the week has a bit of each. Empty when it already has. */
 export function mixKongFormats<T>(waiting: readonly T[], others: readonly KongFormat[]): { piece: T; format: KongFormat }[] {
