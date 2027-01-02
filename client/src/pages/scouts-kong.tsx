@@ -2,17 +2,19 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Link } from "wouter";
+import type { RoughAge } from "@shared/scouts-kong-people";
 import { kongAgo } from "@shared/kong-crew";
 import { plain, postedToday, sayError, SCOUT_STATES, ScoutError, scoutsApi, searchToday, sourceName, usd, type ScoutLead, type ScoutPage, type ScoutState, type ScoutSummary } from "@/components/scouts-kong/scouts-kong-data";
 import { SAID_NO, ScoutLeadCard, STATE_WORDS, type ScoutEdit, type ScoutWork } from "@/components/scouts-kong/scouts-kong-lead";
 import { ScoutsFacts, ScoutsLearned, ScoutsWords } from "@/components/scouts-kong/scouts-kong-learned";
 import { PasteConversations } from "@/components/scouts-kong/scouts-kong-paste";
+import { GroupPosts, PartnersAway, TurnOnSources } from "@/components/scouts-kong/scouts-kong-more";
 import { chip, field, focus, main, quiet, textLink, wrap } from "@/components/scouts-kong/scouts-kong-style";
 
 // The owner's screen of "Scouts KONG". Nothing goes out without his tap: one tap, one person, the text he has in front.
 const Robots = lazy(() => import("@/components/scouts-kong/scouts-kong-robots").catch(() => ({ default: () => null })));
-type Filter = ScoutState | "todas";
-const FILTERS: ReadonlyArray<readonly [Filter, string]> = [["encontrado", "Pendientes"], ["aprobado", "Por publicar"], ["enviado", "Enviados"], ["respondio", "Respondieron"], ["entro_kong", "Entraron"], ["descartado", "Descartadas"], ["todas", "Todas"]];
+type Filter = ScoutState | "todas" | "fecha" | "edad";
+const FILTERS: ReadonlyArray<readonly [Filter, string]> = [["encontrado", "Pendientes"], ["fecha", "Preguntar fecha"], ["edad", "¿De cuándo es?"], ["aprobado", "Por publicar"], ["enviado", "Enviados"], ["respondio", "Respondieron"], ["entro_kong", "Entraron"], ["descartado", "Descartadas"], ["todas", "Todas"]];
 /** A tap that can still be undone. */
 type Toast = { id: string; lead: ScoutLead; text: string };
 type Back = { lead: ScoutLead; why: string; doubt: boolean };
@@ -63,10 +65,10 @@ export default function ScoutsKongPage() {
   const pages = useInfiniteQuery({ queryKey: key, queryFn: ({ pageParam, signal }) => scoutsApi.leads(filter === "todas" ? null : filter, q, pageParam, signal), initialPageParam: null as string | null, getNextPageParam: (last: ScoutPage) => last.next, retry: false, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const loaded = useMemo(() => { const seen = new Set<string>(), all = [...(pinned && !q ? [pinned] : []), ...(pages.data?.pages.flatMap(page => page.leads) ?? [])]; return all.filter(lead => !seen.has(lead.id) && seen.add(lead.id)); }, [pages.data, pinned, q]);
   const searched = pages.data?.pages[0]?.searched === true;
-  const isHere = (lead: ScoutLead) => !backs[lead.id] && lead.attention === null && !(gone[lead.id] && (filter === "encontrado" || lead.state === "encontrado"));
+  const isHere = (lead: ScoutLead) => !backs[lead.id] && lead.attention === null && !(gone[lead.id] && (filter === "encontrado" || filter === "fecha" || filter === "edad" || lead.state === "encontrado"));
   const leads = useMemo(() => loaded.filter(lead => isHere(lead) && (!q || searched || plain(`${lead.group} ${lead.ask} ${lead.source} ${sourceName(lead.source)}`).includes(plain(q)))), [loaded, q, searched, gone, backs, filter]);
   const waiting: Back[] = [...Object.values(backs), ...(returned > 0 ? attention.data ?? [] : []).filter(lead => !backs[lead.id] && !toasts.some(toast => toast.id === lead.id)).map(lead => ({ lead, why: lead.attention ?? "Se mandó y no llegó la respuesta.", doubt: lead.unconfirmed }))];
-  const oneByOne = filter === "encontrado" && !q, current = oneByOne ? leads[at] : undefined, stopped = summary.data?.stopped === true, { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = pages;
+  const oneByOne = (filter === "encontrado" || filter === "fecha" || filter === "edad") && !q, current = oneByOne ? leads[at] : undefined, stopped = summary.data?.stopped === true, { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = pages;
 
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
   useEffect(() => { const timer = setTimeout(() => setQ(typed.trim()), 350); return () => clearTimeout(timer); }, [typed]);
@@ -164,6 +166,10 @@ export default function ScoutsKongPage() {
     const fresh = await change(lead, "state", async () => scoutsApi.state(lead.state === "encontrado" ? (await scoutsApi.state(lead, "aprobado", undefined, true)).lead : lead, "enviado"), "enviado");
     if (fresh) { setEdit(lead.id, null); leave(fresh); showToast(fresh, "Enviado"); }
   }
+  async function sayAge(lead: ScoutLead, said: RoughAge) {
+    const fresh = await change(lead, "age", () => scoutsApi.age(lead, said)); if (!fresh) return;
+    if (fresh.state === "descartado") { leave(fresh); return showToast(fresh, "Descartada"); } setNotice(fresh.bucket === "fecha" ? "Pasó a “Preguntar fecha”." : fresh.bucket === "espera" ? "Guardada. Sube sola cuando KONG tenga algo esas noches." : "Pasó a “Pendientes”."); setPinned(null); setAt(0); void client.resetQueries({ queryKey: key });
+  }
   async function save(lead: ScoutLead) { const edit = editOf(lead); if (edit && await change(lead, "draft", () => scoutsApi.draft({ ...lead, draft: lead.draft && { ...lead.draft, version: edit.base } }, edit.text))) setEdit(lead.id, null); }
   async function halt(next: boolean) {
     if (halting) return; setHalting(true); setNotice("");
@@ -171,7 +177,7 @@ export default function ScoutsKongPage() {
   }
 
   const card = (lead: ScoutLead, back?: Back) => <ScoutLeadCard key={lead.id} lead={lead} now={now} words={sheet.data ? sheet.data.words : sheet.isError ? null : []} stopped={stopped} busy={busy[lead.id] ?? null} error={errors[lead.id] ?? ""} edit={editOf(lead)} posted={postedToday(summary.data, lead)} doubt={back?.doubt ?? false} back={!!back && !back.doubt}
-    onEdit={edit => setEdit(lead.id, edit)} onState={(to, reason) => void move(lead, to, reason)} onSave={() => void save(lead)} onWrite={() => void change(lead, "write", () => scoutsApi.write(lead))} onRules={state => void change(lead, "rules", () => scoutsApi.rules(lead, state))} onSend={(words, base, agreed) => void send(lead, words, base, false, agreed)} onCopied={(words, base, agreed) => send(lead, words, base, true, agreed)} onPosted={(words, base, agreed) => void postedByHim(lead, words, base, agreed)} onUnqueue={() => void unqueue(lead)} onAnswer={sent => void answer(lead, sent)} />;
+    onEdit={edit => setEdit(lead.id, edit)} onState={(to, reason) => void move(lead, to, reason)} onAge={said => void sayAge(lead, said)} onSave={() => void save(lead)} onWrite={() => void change(lead, "write", () => scoutsApi.write(lead))} onRules={state => void change(lead, "rules", () => scoutsApi.rules(lead, state))} onSend={(words, base, agreed) => void send(lead, words, base, false, agreed)} onCopied={(words, base, agreed) => send(lead, words, base, true, agreed)} onPosted={(words, base, agreed) => void postedByHim(lead, words, base, agreed)} onUnqueue={() => void unqueue(lead)} onAnswer={sent => void answer(lead, sent)} />;
   const totals = summary.data?.totals, left = totals && totals.encontrado !== null ? totals.encontrado : null, outbox = summary.data?.outbox ?? null;
   const robots = !summary.data || !summary.data.run || stopped || !summary.data.enabled ? "sin datos" as const : summary.data.run.state === "failed" ? "problema" as const : searchToday(summary.data).today ? "trabajando" as const : "parado" as const;
   const more = hasNextPage && <button type="button" disabled={isFetching} onClick={() => void fetchNextPage()} className={`${quiet} mt-4 w-full`}>{isFetching ? "Cargando…" : q && !searched ? "Buscar en más" : "Ver más"}</button>;
@@ -190,11 +196,13 @@ export default function ScoutsKongPage() {
       </div>
 
       <section aria-label="Conversaciones" className="mt-5 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-14">
+        {summary.data && <PartnersAway count={summary.data.lists.negocio} away={summary.data.lists.away} onDone={() => { reread(); void client.resetQueries({ queryKey: key }); }} />}{summary.data && <TurnOnSources sources={summary.data.sources} />}
         {(waiting.length > 0 || (returned > 0 && attention.isError)) && <section aria-labelledby="scouts-attention" data-testid="scouts-attention" className="mb-5 rounded-2xl border-2 border-[#ff8089] px-4 pb-1 pt-3"><h2 id="scouts-attention" className="text-lg font-semibold">Necesitan tu atención</h2>
           {attention.isError && returned > 0 && <p role="alert" className="py-2 text-[15px]">No se pudieron leer las que volvieron. <button type="button" onClick={() => void attention.refetch()} className={textLink}>Volver a leer</button></p>}
           <ul role="list" aria-live="polite" className="divide-y divide-[#25212f]">{waiting.map(back => <li key={back.lead.id}>{row(back.lead, <strong className={`font-semibold ${back.doubt ? "text-[#ffcf8a]" : "text-[#ffb3b8]"}`}>{back.doubt ? "Sin confirmar. " : ""}{back.why}</strong>, () => card(back.lead, back))}</li>)}</ul></section>}
         {outbox !== null && outbox > 0 && filter !== "aprobado" && <button type="button" data-testid="scouts-outbox" onClick={() => choose("aprobado")} className={`mb-3 flex min-h-11 w-full items-center justify-between gap-3 rounded-xl bg-[#17131f] px-4 text-left text-[15px] text-[#c4bfd2] ${focus}`}><span>{outbox === 1 ? "1 espera" : `${outbox} esperan`} a la próxima tanda</span><span className="text-[#c9b2ff] underline underline-offset-4">Ver</span></button>}
-        <div role="group" aria-label="Qué conversaciones ver" className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] lg:mx-0 lg:flex-wrap lg:px-0">{FILTERS.map(([id, label]) => { const n = id === "todas" ? null : id === "encontrado" ? left : totals?.[id] ?? null; return <button key={id} type="button" aria-pressed={filter === id} onClick={() => choose(id)} className={`${chip} shrink-0 ${filter === id ? "!bg-white !text-black" : ""}`}>{label}{n !== null ? ` ${n}` : ""}</button>; })}</div>
+        <div role="group" aria-label="Qué conversaciones ver" className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] lg:mx-0 lg:flex-wrap lg:px-0">{FILTERS.map(([id, label]) => { const n = id === "todas" ? null : id === "fecha" || id === "edad" ? summary.data?.lists[id] ?? null : id === "encontrado" ? left : totals?.[id] ?? null; return <button key={id} type="button" aria-pressed={filter === id} onClick={() => choose(id)} className={`${chip} shrink-0 ${filter === id ? "!bg-white !text-black" : ""}`}>{label}{n !== null ? ` ${n}` : ""}</button>; })}</div>
+        {filter === "encontrado" && (summary.data?.lists.espera ?? 0) > 0 && <p className="mt-2 text-sm text-[#c4bfd2]">{summary.data!.lists.espera} más con fecha, pero KONG todavía no tiene nada esas noches. Suben solas cuando lo tenga.</p>}
         <label className="mt-2 block"><span className="sr-only">Buscar por grupo o por lo que piden</span><input type="search" value={typed} onChange={event => setTyped(event.target.value)} placeholder="Buscar grupo o petición" autoComplete="off" className={field} /></label>
         {notice && <p role="alert" className={`mt-3 rounded-2xl border border-[#ffb648] px-4 py-3 text-[15px] ${wrap}`}>{notice}</p>}
         <ul role="list" aria-label="Lo último que tocaste" aria-live="polite" data-testid="scouts-toasts" className="pointer-events-none fixed inset-x-0 bottom-0 z-[200] mx-auto flex max-h-[45svh] max-w-xl flex-col gap-2 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] empty:hidden">{toasts.map(toast => <li key={toast.id} className="pointer-events-auto relative flex min-h-14 shrink-0 items-center gap-3 overflow-hidden rounded-2xl border border-[#5d5870] bg-[#25212f] py-1 pl-4 pr-2 shadow-[0_8px_30px_#000]">
@@ -207,7 +215,7 @@ export default function ScoutsKongPage() {
             : oneByOne ? <>
               {current ? card(current) : pages.isFetchingNextPage || hasNextPage ? isFetchNextPageError ? <div role="alert" className="space-y-3 py-6"><p data-scout-end="" tabIndex={-1} className="outline-none">No se pudieron traer más.</p><button type="button" onClick={() => void fetchNextPage()} className={main}>Volver a intentar</button></div> : <p role="status" data-scout-end="" tabIndex={-1} className="py-8 outline-none">Trayendo más…</p>
                 : <div className="py-6"><p data-scout-end="" tabIndex={-1} className="text-xl font-bold outline-none">{loaded.length ? "Ya viste todas las pendientes." : "No hay pendientes."}</p><p className="mt-1 text-[15px] text-[#c4bfd2]">{!summary.data || searchToday(summary.data).checked.length ? "Cuando los scouts encuentren más, salen aquí. También puedes pegar una." : "Hoy no se ha podido revisar ningún sitio, así que puede haber más. También puedes pegar una."}</p><button type="button" onClick={() => { setAt(0); setPinned(null); void client.resetQueries({ queryKey: key }); }} className={`${quiet} mt-4`}>Volver a leer</button></div>}
-              {leads.length > 0 && <nav aria-label="Pasar de una a otra" className="mt-5 flex items-center justify-between gap-2 border-t border-[#25212f] pt-3"><button type="button" disabled={at === 0} onClick={() => go(at - 1)} className={textLink}>Anterior</button><p className="text-sm text-[#c4bfd2]">{left === null ? "" : left === 1 ? "Queda 1" : `Quedan ${left}`}</p><button type="button" disabled={!current} onClick={() => go(at + 1)} className={textLink}>Siguiente</button></nav>}
+              {leads.length > 0 && <nav aria-label="Pasar de una a otra" className="mt-5 flex items-center justify-between gap-2 border-t border-[#25212f] pt-3"><button type="button" disabled={at === 0} onClick={() => go(at - 1)} className={textLink}>Anterior</button><p className="text-sm text-[#c4bfd2]">{filter === "fecha" ? `${leads.length} sin fecha` : filter === "edad" ? `${leads.length} por confirmar` : left === null ? "" : left === 1 ? "Queda 1" : `Quedan ${left}`}</p><button type="button" disabled={!current} onClick={() => go(at + 1)} className={textLink}>Siguiente</button></nav>}
             </> : <>
               {filter === "aprobado" && !q && <p className="mb-2 text-[15px] leading-snug text-[#c4bfd2]">Ya dijiste que sí y todavía no han salido. No cuentan como enviadas.</p>}
               {q && !searched && <p className="mb-2 text-sm text-[#c4bfd2]">Busqué solo en las {loaded.length} que ya se cargaron.</p>}
@@ -217,7 +225,7 @@ export default function ScoutsKongPage() {
         </div>
       </section>
 
-      <div className="mt-8 lg:col-start-1 lg:row-start-2 lg:mt-6"><div className="pb-5"><PasteConversations onSaved={lead => { choose(lead.state, lead); setGone(all => without(all, lead.id)); reread(); }} /></div><ScoutsLearned /><ScoutsFacts /><ScoutsWords /></div>
+      <div className="mt-8 lg:col-start-1 lg:row-start-2 lg:mt-6"><div className="pb-5"><PasteConversations onSaved={lead => { choose(lead.state === "encontrado" && (lead.bucket === "fecha" || lead.bucket === "edad") ? lead.bucket : lead.state, lead); setGone(all => without(all, lead.id)); reread(); }} /></div><GroupPosts /><ScoutsLearned /><ScoutsFacts /><ScoutsWords /></div>
     </div>
     <style>{"@keyframes scouts-undo{from{transform:scaleX(1)}to{transform:scaleX(0)}}"}</style>
   </main>;
