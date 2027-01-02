@@ -1,6 +1,6 @@
 # Codebase Map
 
-Generated: 2026-11-25T23:08:47-05:00
+Generated: 2027-01-02T10:05:18-05:00
 Repo: `.`
 Package: `rest-express`
 
@@ -13,7 +13,7 @@ Package: `rest-express`
 ## Totals
 | Git-visible files | Indexed files | Imports | Routes | Symbols |
 | ---: | ---: | ---: | ---: | ---: |
-| 1494 | 1369 | 5764 | 676 | 31976 |
+| 1794 | 1651 | 7493 | 738 | 39729 |
 
 ## Entrypoints
 - `client/src/App.tsx`
@@ -28,33 +28,34 @@ Package: `rest-express`
 ## Main Directories
 | Directory | Visible | Indexed | Main kinds |
 | --- | ---: | ---: | --- |
-| `tests` | 415 | 410 | test:415 |
-| `server` | 318 | 311 | server:318 |
-| `script` | 171 | 154 | script:171 |
-| `docs` | 96 | 93 | docs:96 |
+| `tests` | 515 | 510 | test:515 |
+| `server` | 387 | 380 | server:387 |
+| `client/src` | 197 | 195 | client-component:81, ui-component:55, client-page:32, client-lib:22 |
+| `script` | 196 | 175 | script:196 |
+| `docs` | 106 | 103 | docs:106 |
+| `shared` | 90 | 81 | shared:90 |
 | `examples/clippers-motivation` | 71 | 71 | other:70, docs:1 |
-| `client/src/components/ui` | 55 | 55 | ui-component:55 |
-| `shared` | 62 | 55 | shared:62 |
-| `client/src/components` | 38 | 38 | client-component:38 |
-| `client/src/pages` | 29 | 27 | client-page:29 |
-| `client/src/lib` | 21 | 21 | client-lib:21 |
 | `.` | 33 | 18 | other:21, docs:11, package:1 |
-| `server/blackroom-team` | 12 | 12 | server:12 |
-| `server/social-hub` | 9 | 9 | server:9 |
-| `tests/fixtures` | 8 | 8 | test:8 |
-| `client/src/components/agents-world-office` | 7 | 7 | client-component:7 |
+| `server/blackroom-team` | 17 | 17 | server:17 |
+| `server/social-hub` | 14 | 14 | server:14 |
+| `tests/fixtures` | 14 | 12 | test:14 |
+| `tests/helpers` | 11 | 11 | test:11 |
+| `server/replit_integrations` | 9 | 9 | server:9 |
+| `script/office-api-budget-v6` | 10 | 8 | script:10 |
 | `script/release-gate` | 7 | 7 | script:7 |
+| `script/series-cloud` | 7 | 6 | script:7 |
 | `.agents/memory` | 5 | 5 | docs:5 |
-| `client/src/components/company-office` | 5 | 5 | client-component:5 |
 | `server/social-publishing` | 5 | 5 | server:5 |
-| `script/office-api-budget-v6` | 6 | 4 | script:6 |
-| `script/office-api-budget-v6/files/server` | 4 | 4 | script:4 |
-| `server/replit_integrations/chat` | 4 | 4 | server:4 |
-| `tests/helpers` | 4 | 4 | test:4 |
-| `client/src` | 3 | 3 | other:3 |
+| `server/kong-social-media` | 9 | 4 | server:9 |
+| `script/office-api-budget-v7-integrity` | 3 | 3 | script:3 |
+| `script/social-publishing` | 4 | 3 | script:4 |
+| `server/social-analytics` | 3 | 3 | server:3 |
+| `client/public` | 16 | 2 | other:16 |
+| `script/social-analytics` | 2 | 2 | script:2 |
 
 ## Routes Detected
-- `client/src/App.tsx`: `/`, `/agent-chat`, `/agents-office`, `/agents-office/panel`, `/app-qa-agent`, `/assistant`, `/automations`, `/ceo`, `/clippers`, `/code-agent`, `/cybersecurity-agent`, `/dashboard`, `/dropshipping-ceo`, `/github-agent`, `/legal-compliance`, `/marketing-command-center`, `/news`, `/news/article/:slug`, `/news/miami`, `/news/new-york`, `/portfolio`, `/portfolio/:symbol`, `/projects`, `/promo-video`, `/radio`, `/revenue-engine`, `/revenue-engine/advanced`, `/social-hub`, `/tools`
+- `client/src/App.tsx`: `/`, `/agent-chat`, `/agents-office`, `/agents-office/kong`, `/agents-office/panel`, `/agents-office/redes-kong`, `/agents-office/scouts`, `/app-qa-agent`, `/assistant`, `/automations`, `/ceo`, `/clippers`, `/code-agent`, `/cybersecurity-agent`, `/dashboard`, `/dropshipping-ceo`, `/github-agent`, `/legal-compliance`, `/marketing-command-center`, `/news`, `/news/article/:slug`, `/news/miami`, `/news/new-york`, `/portfolio`, `/portfolio/:symbol`, `/projects`, `/promo-video`, `/radio`, `/revenue-engine`, `/revenue-engine/advanced`, `/social-hub`, `/tools`
+- `script/kong-invitations-ui-fixture.mjs`: `/`, `/api/agent-council/state`, `/api/agents-office/kong-invitations`, `/fixture.js`, `/fixture/mismatch`
 - `script/software-factory-office-ui-fixture.mjs`: `/api/agent-council/state`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/ceo/conversation-history`, `/api/legal-compliance/reports`, `/api/monthly-goals`
 - `server/agent-chat-routes.ts`: `/api/agent-chat/:agentId/messages`, `/api/agent-chat/:agentId/threads`, `/api/agent-chat/:agentId/threads/:threadId`, `/api/agent-chat/agents`, `/api/agent-chat/handoffs`
 - `server/agent-council-routes.ts`: `/api/agent-company/orders`, `/api/agent-company/orders/:id/done`, `/api/agent-council/internal-work`, `/api/agent-council/run`, `/api/agent-council/state`, `/api/agents-office/kong-invitations`
@@ -66,24 +67,29 @@ Package: `rest-express`
 - `server/clippers-private-final-routes.ts`: `${base}/${route}`, `${base}/chunks/:index`, `${base}/cleanup`, `${base}/preview`, `${base}/status`
 - `server/clippers-reviewed-derivative-routes.ts`: `/api/clippers/reviewed-derivatives`, `/api/clippers/reviewed-derivatives/approve`, `/api/clippers/reviewed-derivatives/propose`, `/api/clippers/reviewed-derivatives/reconcile`, `/api/clippers/reviewed-derivatives/review`, `/api/clippers/reviewed-derivatives/revoke`
 - `server/clippers-streamers-status.ts`: `/api/clippers/streamers/holds/resolved`, `/api/clippers/streamers/status`, `/api/clippers/streamers/takedown`, `/api/clippers/streamers/takedown/removed`
-- `server/index.ts`: `/clippers/legal/privacy`, `/clippers/legal/terms`, `/clippers/review-demo`, `/dropshipping/legal/checkout-readiness`, `/dropshipping/legal/privacy`, `/dropshipping/legal/refund-policy`, `/dropshipping/legal/shipping-policy`, `/dropshipping/legal/terms`, `/tiktokxXFfBZAFcOIGUKNMLUhs8E9M66NBKXCP.txt`, `/tiktokzjohuZmzXSsUwXRmI6fqM3JDKo7jsLUN.txt`
+- `server/index.ts`: `/clippers/legal/privacy`, `/clippers/legal/terms`, `/clippers/review-demo`, `/dropshipping/legal/checkout-readiness`, `/dropshipping/legal/privacy`, `/dropshipping/legal/refund-policy`, `/dropshipping/legal/shipping-policy`, `/dropshipping/legal/terms`, `/google057a15d5c243008e.html`, `/tiktokxXFfBZAFcOIGUKNMLUhs8E9M66NBKXCP.txt`, `/tiktokzjohuZmzXSsUwXRmI6fqM3JDKo7jsLUN.txt`
 - `server/kong-mirror-routes.ts`: `/api/kong-mirror/:key/:decision`, `/api/kong-mirror/:key/chat`, `/api/kong-mirror/agents/switch`, `/api/kong-mirror/images/:imageKey`, `/api/kong-mirror/reports`
 - `server/kong-operations-routes.ts`: `/api/kong-ops/cards`, `/api/kong-ops/lease`, `/api/kong-ops/metrics`, `/api/kong-ops/publications`, `/api/kong-ops/reconcile`, `/api/kong-ops/state`
 - `server/kong-repair-routes.ts`: `/api/integrations/kong/software-repairs`, `/api/integrations/kong/software-repairs/status`, `/api/integrations/kong/software-repairs/worker`, `/api/kong-repairs`, `/api/kong-repairs/:key/:action`, `/api/kong-repairs/pull`
+- `server/kong-round-routes.ts`: `/api/kong-round`
 - `server/kong-supervisor-routes.ts`: `/api/kong-supervisor/chat`, `/api/kong-supervisor/state`
+- `server/kong-tech-team-routes.ts`: `/api/kong-tech-team`
 - `server/local-auth.ts`: `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/register`
 - `server/marketing-learning-routes.ts`: `/api/marketing-command-center`, `/api/marketing-command-center/run-day`
 - `server/office-business-routes.ts`: `/api/agents-office/${route.path}`
 - `server/office-review-benchmarks.ts`: `/diagnostics`, `/notes`, `/profile`, `/projects/:id`, `/report`, `/users/:id`
-- `server/office-routes.ts`: `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/contact-action`, `/api/agents-office/kong-snapshot`, `/api/agents-office/roster-status`, `/api/agents-office/runs`, `/api/agents-office/verification`
+- `server/office-routes.ts`: `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/contact-action`, `/api/agents-office/journal`, `/api/agents-office/kong-snapshot`, `/api/agents-office/roster-status`, `/api/agents-office/runs`, `/api/agents-office/verification`
+- `server/repair-inbox-routes.ts`: `/api/office-repairs`, `/api/office-repairs/:ticket/close`, `/api/office-repairs/:ticket/decision`
 - `server/replit_integrations/chat/routes.ts`: `/api/conversations`, `/api/conversations/:id`, `/api/conversations/:id/messages`
 - `server/replit_integrations/image/routes.ts`: `/api/generate-image`
 - `server/revenue-stripe-routes.ts`: `/api/stripe/revenue-readiness`, `/api/stripe/revenue-webhook`
 - `server/routes.ts`: `/api/agent/actions`, `/api/agent/actions/:category`, `/api/agent/execute-batch`, `/api/agent/execute/:actionId`, `/api/agent/history`, `/api/ai-spend/monthly`, `/api/app-qa-agent/history`, `/api/app-qa-agent/scan`, `/api/app-qa-agent/status`, `/api/approval-history`, `/api/assistant/permissions`, `/api/assistant/permissions/:scope`, `/api/audit-logs`, `/api/automation-manager/summary`, `/api/automation-runs`, `/api/automations`, `/api/automations/:id`, `/api/automations/:id/pause`, `/api/automations/:id/resume`, `/api/automations/:id/run`, `/api/automations/:id/runs`, `/api/calendar/events`, `/api/calendar/status`, `/api/calendar/sync`, `/api/calendar/zoho/sync`, `/api/canva/auth`, `/api/canva/oauth/callback`, `/api/canva/status`, `/api/ceo-dashboard`, `/api/ceo/commitments`, `/api/ceo/commitments/:id`, `/api/ceo/communication-drafts`, `/api/ceo/decisions`, `/api/ceo/decisions/:id`, `/api/ceo/follow-ups`, `/api/ceo/follow-ups/:id/complete`, `/api/ceo/meetings/:id/prep`, `/api/ceo/meetings/prep`, `/api/ceo/people`, `/api/ceo/people/:id`, `/api/clippers/account-permission-readiness`, `/api/clippers/apply-external-closeout-evidence-import`, `/api/clippers/apply-ready-external-closeout-evidence-import`, `/api/clippers/bootstrap-accounts`, `/api/clippers/bootstrap-workspace`, `/api/clippers/external-closeout-evidence-import`, `/api/clippers/external-closeout-next-action`, `/api/clippers/external-closeout-operator-queue`, `/api/clippers/external-closeout-pack`, `/api/clippers/external-closeout-proof-todo`, `/api/clippers/external-closeout-repair-work-packet`, `/api/clippers/external-next-work-run`, `/api/clippers/import-credential-drop-files`, `/api/clippers/import-launch-evidence-drop-files`, `/api/clippers/import-metricool-approval-evidence`, `/api/clippers/import-source-drop-files`, `/api/clippers/ingest-metrics`, `/api/clippers/ingest-trends`, `/api/clippers/local-news/bootstrap`, `/api/clippers/local-news/growth-scout`, `/api/clippers/local-news/growth-scout/run`, `/api/clippers/local-news/ingest-events`, `/api/clippers/local-news/record-metrics`, `/api/clippers/local-news/run-cycle`, `/api/clippers/local-news/status`, `/api/clippers/local-news/sync-metricool-analytics`, `/api/clippers/oauth/:platform/callback`, `/api/clippers/oauth/:platform/start`, `/api/clippers/operational-readiness`, `/api/clippers/prepare-100-clips-execution-sprint`, `/api/clippers/prepare-account-creation-pack`, `/api/clippers/prepare-account-evidence-vault`, `/api/clippers/prepare-account-identity-kit`, `/api/clippers/prepare-account-launch-kit`, `/api/clippers/prepare-account-permission-readiness`, `/api/clippers/prepare-account-setup-session`, `/api/clippers/prepare-analytics-reporting-pack`, `/api/clippers/prepare-app-review-demo-pack`, `/api/clippers/prepare-app-review-submission-pack`, `/api/clippers/prepare-automation-schedule`, `/api/clippers/prepare-blocker-resolution-pack`, `/api/clippers/prepare-command-center`, `/api/clippers/prepare-credential-doctor`, `/api/clippers/prepare-credential-drop-starter`, `/api/clippers/prepare-credential-setup`, `/api/clippers/prepare-developer-app-evidence-vault`, `/api/clippers/prepare-developer-application-drafts`, `/api/clippers/prepare-draft-specs`, `/api/clippers/prepare-drive-workspace`, `/api/clippers/prepare-dropzone-ready-pack`, `/api/clippers/prepare-external-account-permission-sprint`, `/api/clippers/prepare-external-closeout-pack`, `/api/clippers/prepare-external-connect-sprint`, `/api/clippers/prepare-external-execution-handoff`, `/api/clippers/prepare-external-execution-session`, `/api/clippers/prepare-external-launch-dossier`, `/api/clippers/prepare-external-next-work-run`, `/api/clippers/prepare-external-setup-queue`, `/api/clippers/prepare-go-live-autopilot-brief`, `/api/clippers/prepare-go-live-completion-audit`, `/api/clippers/prepare-go-live-evidence-bundle`, `/api/clippers/prepare-go-live-execution-pack`, `/api/clippers/prepare-go-live-operator-brief`, `/api/clippers/prepare-https-tunnel-plan`, `/api/clippers/prepare-intake-kit`, `/api/clippers/prepare-launch-evidence-fix-pack`, `/api/clippers/prepare-launch-lane-matrix`, `/api/clippers/prepare-legal-policy-pack`, `/api/clippers/prepare-manual-posting-pack`, `/api/clippers/prepare-metricool-approval-report`, `/api/clippers/prepare-metricool-approval-session`, `/api/clippers/prepare-metricool-execution-queue`, `/api/clippers/prepare-metricool-mvp-launch-pack`, `/api/clippers/prepare-metricool-publishing-plan`, `/api/clippers/prepare-oauth-connection-pack`, `/api/clippers/prepare-oauth-go-live`, `/api/clippers/prepare-official-permission-matrix`, `/api/clippers/prepare-official-permission-source-audit`, `/api/clippers/prepare-operational-readiness`, `/api/clippers/prepare-owner-connect-pack`, `/api/clippers/prepare-permission-request-pack`, `/api/clippers/prepare-permission-submission-dossier`, `/api/clippers/prepare-permission-tracker`, `/api/clippers/prepare-permissions`, `/api/clippers/prepare-platform-portal-checklist`, `/api/clippers/prepare-platform-readiness`, `/api/clippers/prepare-production-queue`, `/api/clippers/prepare-production-url-setup`, `/api/clippers/prepare-publisher-connectors`, `/api/clippers/prepare-publisher-execution-queue`, `/api/clippers/prepare-publishing-package`, `/api/clippers/prepare-rights-evidence-ledger`, `/api/clippers/prepare-rights-outreach`, `/api/clippers/prepare-robert-next-actions`, `/api/clippers/prepare-source-acquisition`, `/api/clippers/prepare-source-discovery-handoff`, `/api/clippers/prepare-source-hunt`, `/api/clippers/prepare-source-ingestion-sprint`, `/api/clippers/prepare-source-scout`, `/api/clippers/prepare-source-scout-daily-sprint`, `/api/clippers/prepare-source-scout-exact-url-kit`, `/api/clippers/prepare-source-scout-permission-pack`, `/api/clippers/prepare-source-scout-source-file-kit`, `/api/clippers/prepare-source-scout-work-queue`, `/api/clippers/prepare-source-supply-drop-kit`, `/api/clippers/prepare-trend-rights-outreach`, `/api/clippers/prepare-viral-discovery`, `/api/clippers/prepare-weekly-production-funnel`, `/api/clippers/preview-credential-secrets-batch`, `/api/clippers/preview-external-closeout-evidence-import`, `/api/clippers/preview-launch-evidence-batch`, `/api/clippers/record-account-evidence`, `/api/clippers/record-credential-secret`, `/api/clippers/record-credential-secrets-batch`, `/api/clippers/record-developer-app-evidence`, `/api/clippers/record-launch-evidence-batch`, `/api/clippers/record-metricool-account-evidence`, `/api/clippers/record-owner-connect-progress`, `/api/clippers/record-permission-status`, `/api/clippers/record-production-public-url`, `/api/clippers/record-source-intake-batch`, `/api/clippers/record-source-rights`, `/api/clippers/record-source-scout-intake`, `/api/clippers/record-trend-candidates-batch`, `/api/clippers/reload-credentials`, `/api/clippers/render-draft-videos`, `/api/clippers/reports/:id`, `/api/clippers/run-automation-cycle`, `/api/clippers/run-daily-plan`, `/api/clippers/run-external-connect-autopilot`, `/api/clippers/run-go-live-autopilot`, `/api/clippers/run-go-live-prep-sweep`, `/api/clippers/run-intake-refresh-sweep`, `/api/clippers/run-local-drop-sync`, `/api/clippers/run-post-connect-activation-sweep`, `/api/clippers/runtime-status`, `/api/clippers/status`, `/api/clippers/verify-production-local-preflight`, `/api/clippers/verify-production-url`, `/api/code/apply`, `/api/code/files`, `/api/code/generate`, `/api/code/history`, `/api/code/query`, `/api/code/read`, `/api/code/schema`, `/api/code/structure`, `/api/code/table`, `/api/code/table/:name`, `/api/code/table/:name/column`, `/api/code/template/:id`, `/api/code/templates`, `/api/code/undo`, `/api/code/write`, `/api/cybersecurity-agent/import-missing-apps`, `/api/cybersecurity-agent/scan`, `/api/cybersecurity-agent/status`, `/api/developer-autopilot/handoff`, `/api/developer-autopilot/qa-gate`, `/api/developer-health/apps`, `/api/developer-health/apps/:id/overview`, `/api/developer-health/apps/:id/timeline`, `/api/developer-health/dashboard`, `/api/developer-health/incidents`, `/api/developer-health/incidents/:id`, `/api/developer-health/incidents/:id/investigate`, `/api/djs`, `/api/djs/:id`, `/api/djs/:id/message`, `/api/dropshipping-ceo`, `/api/dropshipping-ceo/approval-decisions`, `/api/dropshipping-ceo/approval-outbox-migration`, `/api/dropshipping-ceo/autopilot-product-hunter`, `/api/dropshipping-ceo/capital-plan`, `/api/dropshipping-ceo/execution-setup`, `/api/dropshipping-ceo/fulfillment`, `/api/dropshipping-ceo/growth-sprint`, `/api/dropshipping-ceo/launch-pack`, `/api/dropshipping-ceo/launch-pack-approval-preview`, `/api/dropshipping-ceo/launch-pack-approvals`, `/api/dropshipping-ceo/launch-plan`, `/api/dropshipping-ceo/launch-readiness`, `/api/dropshipping-ceo/learning-review`, `/api/dropshipping-ceo/ledger`, `/api/dropshipping-ceo/live-signal-readiness`, `/api/dropshipping-ceo/marketing-campaign`, `/api/dropshipping-ceo/operating-cycle`, `/api/dropshipping-ceo/order`, `/api/dropshipping-ceo/pending-approval`, `/api/dropshipping-ceo/product-research`, `/api/dropshipping-ceo/product-scout-batch`, `/api/dropshipping-ceo/product-scout-candidate`, `/api/dropshipping-ceo/product-scout-promote`, `/api/dropshipping-ceo/report-preview`, `/api/dropshipping-ceo/run-cycle`, `/api/dropshipping-ceo/send-report`, `/api/dropshipping-ceo/shopify-draft`, `/api/dropshipping-ceo/shopify-preflight`, `/api/dropshipping-ceo/social-analysis`, `/api/dropshipping-ceo/social-metrics`, `/api/dropshipping-ceo/social-post-batch`, `/api/dropshipping-ceo/social-publish`, `/api/dropshipping-ceo/supplier-review`, `/api/finance/history/:symbol`, `/api/finance/market`, `/api/finance/news`, `/api/finance/news/:symbol`, `/api/finance/news/market`, `/api/finance/price/:symbol`, `/api/finance/search`, `/api/github/repos`, `/api/github/repos/:owner/:repo/contents`, `/api/github/repos/:owner/:repo/file`, `/api/github/status`, `/api/google-drive/auth`, `/api/google-drive/oauth/callback`, `/api/google-drive/organize`, `/api/google-drive/status`, `/api/investments`, `/api/investments/:id`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/monthly-goals/:id`, `/api/monthly-goals/all`, `/api/pending-actions`, `/api/pending-actions/:id`, `/api/pending-actions/:id/approve`, `/api/pending-actions/:id/cancel`, `/api/pending-actions/:id/edit`, `/api/pending-actions/:id/events`, `/api/pending-actions/:id/execute`, `/api/pending-actions/:id/reject`, `/api/pending-actions/:id/snooze`, `/api/portfolio/gains/:period`, `/api/portfolio/history`, `/api/portfolio/margin`, `/api/portfolio/opportunities`, `/api/portfolio/rebalance`, `/api/portfolio/send-report`, `/api/portfolio/summary`, `/api/portfolio/test-notification`, `/api/portfolio/weekly-report`, `/api/price-alerts`, `/api/price-alerts/:id`, `/api/projects`, `/api/projects/:id`, `/api/projects/:id/check`, `/api/projects/:id/incidents`, `/api/projects/:id/logs`, `/api/projects/github-overview`, `/api/projects/import-github`, `/api/promo-video/auto-daily`, `/api/promo-video/generate`, `/api/promo-video/import-source`, `/api/promo-video/output/:filename`, `/api/promo-video/preview-options`, `/api/promo-video/source`, `/api/promo-video/status`, `/api/public/local-news`, `/api/public/local-news/:slug`, `/api/push/subscribe`, `/api/push/test`, `/api/push/test-evening`, `/api/push/test-insights`, `/api/push/test-morning`, `/api/push/test-news`, `/api/push/test-weekly`, `/api/push/unsubscribe`, `/api/push/vapid-key`, `/api/radio/analysis`, `/api/radio/import-djs`, `/api/radio/notify-slots`, `/api/radio/slots`, `/api/radio/templates/assets`, `/api/radio/templates/generate-today`, `/api/revenue-engine`, `/api/revenue-engine/agent-runs`, `/api/revenue-engine/approval-decisions`, `/api/revenue-engine/assets/three.module.js`, `/api/revenue-engine/automation-agent-command`, `/api/revenue-engine/automation-intakes`, `/api/revenue-engine/automation-intakes/answer`, `/api/revenue-engine/automation-intakes/convert`, `/api/revenue-engine/automation-opportunities`, `/api/revenue-engine/automation-opportunities/close`, `/api/revenue-engine/automation-opportunities/delivery-workspace`, `/api/revenue-engine/automation-quote`, `/api/revenue-engine/daily-scout-sprint`, `/api/revenue-engine/daily-scout-sprint/submit`, `/api/revenue-engine/delivery-review`, `/api/revenue-engine/delivery-workspaces`, `/api/revenue-engine/delivery-workspaces/app-qa-gate`, `/api/revenue-engine/delivery-workspaces/deliver`, `/api/revenue-engine/delivery-workspaces/github-handoff`, `/api/revenue-engine/delivery-workspaces/improvement-review`, `/api/revenue-engine/delivery-workspaces/pr-status`, `/api/revenue-engine/delivery-workspaces/qa`, `/api/revenue-engine/delivery-workspaces/release-gate`, `/api/revenue-engine/delivery-workspaces/trusted-deliver`, `/api/revenue-engine/expense-preflight`, `/api/revenue-engine/improvement-review`, `/api/revenue-engine/launch-readiness`, `/api/revenue-engine/lead-radar`, `/api/revenue-engine/leads`, `/api/revenue-engine/ledger`, `/api/revenue-engine/mockup`, `/api/revenue-engine/mockup-previews/:slug`, `/api/revenue-engine/mockup-template-pack`, `/api/revenue-engine/money-sprint`, `/api/revenue-engine/money-sprint-preview`, `/api/revenue-engine/money-sprint/public-candidates`, `/api/revenue-engine/outreach-drafts`, `/api/revenue-engine/outreach-drafts/approve`, `/api/revenue-engine/outreach-drafts/update`, `/api/revenue-engine/outreach-outcome`, `/api/revenue-engine/outreach-send`, `/api/revenue-engine/plan`, `/api/revenue-engine/project-plan`, `/api/revenue-engine/proposal-email`, `/api/revenue-engine/public-lead-candidates`, `/api/revenue-engine/public-lead-candidates/approve`, `/api/revenue-engine/public-lead-candidates/batch`, `/api/revenue-engine/public-scout-agent-command`, `/api/revenue-engine/public-scout-connector-intake`, `/api/revenue-engine/public-scout-evidence`, `/api/revenue-engine/sales-autopilot`, `/api/revenue-engine/scout-dispatch`, `/api/revenue-engine/scouting-mission`, `/api/revenue-engine/website-delivery-workspace`, `/api/revenue-engine/website-opportunities`, `/api/revenue-engine/website-opportunities/close`, `/api/tasks`, `/api/tasks/:id`, `/api/tasks/by-title/:title`, `/api/tasks/deduplicate`, `/api/transactions`, `/api/watchlist`, `/api/watchlist/:id`, `/api/weekly-summaries`, `/api/weekly-summaries/:id`, `/api/weekly-summaries/:weekStart`, `/api/weekly-tasks`, `/api/weekly-tasks/:id`, `/api/yearly-goals`, `/api/yearly-goals/:id`, `/api/zoho/auth`, `/api/zoho/callback`, `/clippers/external-portal-launcher`, `/clippers/legal/privacy`, `/clippers/legal/terms`, `/clippers/review-demo`, `/news/article/:slug`
+- `server/scouts-kong-routes.ts`: `/api/scouts/enabled`
 - `server/shopify-routes.ts`: `/api/shopify/install`, `/api/shopify/oauth/callback`, `/api/shopify/oauth/start`, `/api/shopify/oauth/status`
-- `server/social-hub/routes.ts`: `/api/social-hub/analytics`, `/api/social-hub/analytics/refresh`, `/api/social-hub/best-time`, `/api/social-hub/connections`, `/api/social-hub/connections/:network/:accountId/disconnect`, `/api/social-hub/media`, `/api/social-hub/metricool`, `/api/social-hub/networks`, `/api/social-hub/oauth/callback`, `/api/social-hub/oauth/start/:network`, `/api/social-hub/posts`, `/api/social-hub/posts/:id/approve`, `/api/social-hub/posts/:id/cancel`, `/api/social-hub/posts/:id/publish-now`, `/api/social-hub/posts/:id/reschedule`, `/social-hub-agent/accounts`, `/social-hub-agent/drive/sets`, `/social-hub-agent/drive/sets/:id`, `/social-hub-agent/drive/sets/:id/trash`, `/social-hub-agent/media`, `/social-hub-agent/media/cleanup`, `/social-hub-agent/metrics`, `/social-hub-agent/posts`, `/social-hub-agent/state/:key`, `/social-hub-media/:id`
+- `server/social-hub/blackroom-bridge.ts`: `/api/blackroom-bridge/control`, `/api/blackroom-bridge/devices`, `/api/blackroom-bridge/devices/:id/revoke`, `/api/blackroom-bridge/install-command`, `/api/blackroom-bridge/schedule`, `/api/blackroom-bridge/status`, `/blackroom-bridge-agent/done`, `/blackroom-bridge-agent/heartbeat`, `/blackroom-bridge-agent/upload-session`, `/blackroom-bridge/install.sh`, `/blackroom-bridge/worker.mjs`
+- `server/social-hub/routes.ts`: `/api/social-hub/analytics`, `/api/social-hub/analytics/refresh`, `/api/social-hub/best-time`, `/api/social-hub/connections`, `/api/social-hub/connections/:network/:accountId/disconnect`, `/api/social-hub/media`, `/api/social-hub/metricool`, `/api/social-hub/networks`, `/api/social-hub/oauth/callback`, `/api/social-hub/oauth/start/:network`, `/api/social-hub/posts`, `/api/social-hub/posts/:id/approve`, `/api/social-hub/posts/:id/cancel`, `/api/social-hub/posts/:id/publish-now`, `/api/social-hub/posts/:id/reschedule`, `/api/social-hub/youtube/redirect-uri`, `/social-hub-agent/accounts`, `/social-hub-agent/drive/sets`, `/social-hub-agent/drive/sets/:id`, `/social-hub-agent/drive/sets/:id/direct`, `/social-hub-agent/drive/sets/:id/trash`, `/social-hub-agent/drive/sets/upload-session`, `/social-hub-agent/media`, `/social-hub-agent/media/cleanup`, `/social-hub-agent/metrics`, `/social-hub-agent/posts`, `/social-hub-agent/state/:key`, `/social-hub-agent/tick`, `/social-hub-media/:id`
 - `server/software-factory-agents-routes.ts`: `/api/software-factory/agents`
-- `server/software-factory-routes.ts`: `/api/software-factory`, `/api/software-factory/budget`, `/api/software-factory/company-orders`, `/api/software-factory/pause`, `/api/software-factory/projects`
+- `server/software-factory-routes.ts`: `/api/software-factory`, `/api/software-factory/budget`, `/api/software-factory/ceo-report`, `/api/software-factory/company-orders`, `/api/software-factory/pause`, `/api/software-factory/projects`
 - `server/telegram-routes.ts`: `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/go-live/evidence`, `/api/ceo/readiness`, `/api/telegram/configure`, `/api/telegram/disconnect`, `/api/telegram/health`, `/api/telegram/setup-webhook`, `/api/telegram/status`, `/api/telegram/test`, `/api/telegram/test-ceo-brief`, `/api/telegram/toggle`, `/api/telegram/webhook`, `/api/telegram/webhook-status`
 - `server/workspace-access.ts`: `/api/workspace/invitations`, `/api/workspace/invitations/:id`, `/api/workspace/invitations/accept`, `/api/workspace/invitations/preview`, `/api/workspace/me`, `/api/workspace/partners`, `/api/workspace/partners/:userId`
 - `tests/agents-office-local-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
@@ -98,9 +104,15 @@ Package: `rest-express`
 - `tests/clippers-reviewed-derivative-routes.test.ts`: `/favicon.ico`
 - `tests/developer-autopilot-wiring.test.ts`: `/api/revenue-engine/delivery-workspaces/app-qa-gate`, `/api/revenue-engine/delivery-workspaces/github-handoff`, `/api/revenue-engine/delivery-workspaces/pr-status`, `/api/revenue-engine/delivery-workspaces/release-gate`
 - `tests/harness/agents-world-integrated.tsx`: `/agents-office`
+- `tests/helpers/scouts-site.mjs`: `/api/auth/me`, `/api/workspace/me`
+- `tests/kong-crew.test.mjs`: `/`
 - `tests/kong-office-browser-qa.test.mjs`: `/api/agent-council/state`, `/api/agents-office/cities`, `/api/agents-office/connections`, `/api/agents-office/kong-snapshot`, `/api/app-qa-agent/status`, `/api/ceo/conversation-history`, `/api/ceo/go-live`, `/api/ceo/readiness`, `/api/fixture-owner-boundary`, `/api/github/repos`, `/api/github/repos/fixture/office-fixture/contents`, `/api/github/status`, `/api/legal-compliance/reports`, `/api/monthly-goals`, `/api/projects`, `/health`
 - `tests/kong-repair-status-panel.test.mjs`: `/`, `/api/agent-council/state`, `/api/auth/me`, `/api/kong-supervisor/state`, `/panel.js`
-- `tests/software-factory-panel.test.mjs`: `/`, `/agents-office`, `/api/software-factory`, `/api/software-factory/:action`, `/api/workspace/me`, `/panel.js`
+- `tests/kong-social-joined.test.ts`: `/api/auth/me`, `/api/workspace/me`, `/social-hub-media/:id`
+- `tests/kong-social-screen.test.mjs`: `/api/auth/me`, `/api/kong-social/approve`, `/api/kong-social/auto`, `/api/kong-social/clips`, `/api/kong-social/clips/:id`, `/api/kong-social/clips/upload`, `/api/kong-social/enabled`, `/api/kong-social/formats`, `/api/kong-social/items/:id`, `/api/kong-social/items/:id/:network(tiktok|instagram)-link`, `/api/kong-social/items/:id/:network(tiktok|instagram)-scheduled`, `/api/kong-social/items/:id/reject`, `/api/kong-social/report`, `/api/kong-social/stop`, `/api/kong-social/week`, `/api/workspace/me`, `/media/:name`
+- `tests/kong-tech-team-panel.test.mjs`: `/`, `/panel.js`
+- `tests/scouts-kong-joined.test.ts`: `/api/auth/me`, `/api/workspace/me`
+- `tests/software-factory-panel.test.mjs`: `/`, `/agents-office`, `/api/software-factory`, `/api/software-factory/:action`, `/api/software-factory/agents`, `/api/workspace/me`, `/panel.js`
 - `tests/user-context.test.ts`: `/api/auth/login`, `/api/github/status`
 - `tests/workspace-access.test.ts`: `/api/agent-company/orders`, `/api/blackroom-team`, `/api/github/repos/:owner/:repo/file`, `/api/investments`, `/api/portfolio/summary`, `/api/radio/slots`, `/api/workspace/me`, `/api/x`, `/blackroom`, `/owner`
 
@@ -117,6 +129,7 @@ Package: `rest-express`
 - `tests/agent-council-store.test.ts`
 - `tests/agent-council.test.ts`
 - `tests/agent-efficiency.test.ts`
+- `tests/agent-journal.test.ts`
 - `tests/agent-live-status.test.ts`
 - `tests/agent-outcome-learning.test.ts`
 - `tests/agent-vitality.test.ts`
@@ -126,6 +139,7 @@ Package: `rest-express`
 - `tests/ai-model-policy.test.ts`
 - `tests/ai-model-router.test.ts`
 - `tests/ai-router-cost-override.test.ts`
+- `tests/api-monthly-caps.test.ts`
 - `tests/app-context-pack.test.ts`
 - `tests/app-qa-agent.test.ts`
 - `tests/app-qa-health-probe.test.ts`
@@ -212,6 +226,7 @@ Package: `rest-express`
 - `tests/credit-pacer.test.ts`
 - `tests/cybersecurity-agent.test.ts`
 - `tests/db-config.test.ts`
+- `tests/db-push-runtime-tables.test.ts`
 - `tests/developer-autopilot-wiring.test.ts`
 - `tests/developer-autopilot.test.ts`
 - `tests/developer-health-inventory.test.ts`
@@ -225,6 +240,7 @@ Package: `rest-express`
 - `tests/factory-api-request-binding.test.ts`
 - `tests/factory-api-token-cost.test.ts`
 - `tests/factory-api-unknown-resolve.test.ts`
+- `tests/factory-board-projection.test.ts`
 - `tests/factory-build-input-fit.test.ts`
 - `tests/factory-claude-primary.test.ts`
 - `tests/factory-model-step-shape.test.ts`
@@ -237,9 +253,15 @@ Package: `rest-express`
 - `tests/google-connector.test.ts`
 - `tests/google-drive-folder-command.test.ts`
 - `tests/google-drive-oauth.test.ts`
+- `tests/kong-api-checks.test.ts`
+- `tests/kong-auto-review.test.ts`
+- `tests/kong-cloud-settings.test.ts`
+- `tests/kong-cloud-steps.test.ts`
 - `tests/kong-company-routes.test.ts`
 - `tests/kong-company.test.ts`
+- `tests/kong-first-day.test.ts`
 - `tests/kong-improvement-agent-handoff.test.ts`
+- `tests/kong-incident-place.test.ts`
 - `tests/kong-invitation-agent.test.ts`
 - `tests/kong-invitation-routes.test.ts`
 - `tests/kong-mirror-lab.test.ts`
@@ -248,9 +270,35 @@ Package: `rest-express`
 - `tests/kong-office-wing.test.ts`
 - `tests/kong-operations-routes.test.ts`
 - `tests/kong-operations.test.ts`
+- `tests/kong-publish-report.test.ts`
+- `tests/kong-release-lane.test.ts`
+- `tests/kong-release-owner.test.ts`
 - `tests/kong-repair-bridge.test.ts`
+- `tests/kong-repair-places.test.ts`
 - `tests/kong-repair-pull.test.ts`
+- `tests/kong-repair-release.test.ts`
+- `tests/kong-round-joined.test.ts`
+- `tests/kong-round-runners.test.ts`
+- `tests/kong-round-wake-workflow.test.ts`
+- `tests/kong-round.test.ts`
 - `tests/kong-same-rules.test.ts`
+- `tests/kong-screens.test.ts`
+- `tests/kong-social-auto.test.ts`
+- `tests/kong-social-formats.test.ts`
+- `tests/kong-social-guard.test.ts`
+- `tests/kong-social-guestlists.test.ts`
+- `tests/kong-social-joined.test.ts`
+- `tests/kong-social-media-files.test.ts`
+- `tests/kong-social-media.test.ts`
+- `tests/kong-social-postgres.test.ts`
+- `tests/kong-social-recovery.test.ts`
+- `tests/kong-social-rules.test.ts`
+- `tests/kong-social-week.test.ts`
+- `tests/kong-tech-team-web.test.ts`
+- `tests/kong-tech-team.test.ts`
+- `tests/kong-watch-areas.test.ts`
+- `tests/kong-watch-signals.test.ts`
+- `tests/kong-watch-v2.test.ts`
 - `tests/legacy-publication-containment.test.ts`
 - `tests/legal-compliance-agent.test.ts`
 - `tests/local-auth-cli.test.ts`
@@ -266,8 +314,13 @@ Package: `rest-express`
 - `tests/marketing-social-metrics-sync.test.ts`
 - `tests/metricool-analytics-sync.test.ts`
 - `tests/metricool-tracking.test.ts`
+- `tests/off-blackroom.test.ts`
+- `tests/off-clippers.test.ts`
+- `tests/off-core.test.ts`
+- `tests/off-social-hub-queue.test.ts`
 - `tests/office-academy-benchmarks.test.ts`
 - `tests/office-academy-promotion.test.ts`
+- `tests/office-academy-reconciliation.test.ts`
 - `tests/office-academy-runner.test.ts`
 - `tests/office-business-routes.test.ts`
 - `tests/office-business-work.test.ts`
@@ -294,6 +347,7 @@ Package: `rest-express`
 - `tests/office-kong-supervisor.test.ts`
 - `tests/office-kong.test.ts`
 - `tests/office-layout.test.ts`
+- `tests/office-link.test.ts`
 - `tests/office-lock-timeout.test.ts`
 - `tests/office-on-duty.test.ts`
 - `tests/office-openai.test.ts`
@@ -302,6 +356,7 @@ Package: `rest-express`
 - `tests/office-revenue-work.test.ts`
 - `tests/office-review-benchmarks.test.ts`
 - `tests/office-role-academy-integration.test.ts`
+- `tests/office-role-academy-recovery.test.ts`
 - `tests/office-role-academy.test.ts`
 - `tests/office-role-audits.test.ts`
 - `tests/office-role-curricula.test.ts`
@@ -321,6 +376,7 @@ Package: `rest-express`
 - `tests/office-training-receipts.test.ts`
 - `tests/office-verification.test.ts`
 - `tests/office-web-role-live.test.ts`
+- `tests/office-web-role-partial-metrics.test.ts`
 - `tests/office-web-role-sources.test.ts`
 - `tests/office-web-role-store.test.ts`
 - `tests/office-web-source-scheduler.test.ts`
@@ -328,7 +384,9 @@ Package: `rest-express`
 - `tests/office-worker-once-failure-code.test.ts`
 - `tests/office-worker-once.test.ts`
 - `tests/office-worker-watchdog.test.ts`
+- `tests/openai-monthly-grant.test.ts`
 - `tests/owner-office-storage.test.ts`
+- `tests/parse-task-midnight.test.ts`
 - `tests/postgres-pool-safety.test.ts`
 - `tests/public-local-news.test.ts`
 - `tests/radio-slot-policies.test.ts`
@@ -338,6 +396,7 @@ Package: `rest-express`
 - `tests/radio-youtube-command.test.ts`
 - `tests/rate-limit.test.ts`
 - `tests/reminder-scheduler.test.ts`
+- `tests/repair-inbox.test.ts`
 - `tests/request-origin.test.ts`
 - `tests/revenue-engine-delivery-qa.test.ts`
 - `tests/revenue-engine-money-readiness-cli.test.ts`
@@ -345,15 +404,29 @@ Package: `rest-express`
 - `tests/revenue-engine-state-store.test.ts`
 - `tests/revenue-engine.test.ts`
 - `tests/revenue-stripe.test.ts`
+- `tests/scouts-kong-joined.test.ts`
+- `tests/scouts-kong-office.test.ts`
+- `tests/scouts-kong-partners.test.ts`
+- `tests/scouts-kong-people.test.ts`
+- `tests/scouts-kong-postgres.test.ts`
+- `tests/scouts-kong-rules.test.ts`
 - `tests/session-config.test.ts`
 - `tests/shared-credit-config-from-db.test.ts`
 - `tests/shared-credit-grant.test.ts`
 - `tests/shared-openai-credit-ledger.test.ts`
 - `tests/shared-openai-credit-store.test.ts`
 - `tests/shopify-oauth.test.ts`
+- `tests/social-hub-accounts-merge.test.ts`
+- `tests/social-hub-copies-postgres.test.ts`
+- `tests/social-hub-drafts-reels.test.ts`
+- `tests/social-hub-lost-answer.test.ts`
+- `tests/social-hub-meta-version.test.ts`
+- `tests/social-hub-once.test.ts`
+- `tests/social-hub-queue-merge.test.ts`
 - `tests/social-hub.test.ts`
 - `tests/social-publishing-provider.test.ts`
 - `tests/software-factory-actions.test.ts`
+- `tests/software-factory-agents-runtime-route.test.ts`
 - `tests/software-factory-agents.test.ts`
 - `tests/software-factory-anthropic-fallback.test.ts`
 - `tests/software-factory-api-budget.test.ts`
@@ -373,6 +446,7 @@ Package: `rest-express`
 - `tests/software-factory-company.test.ts`
 - `tests/software-factory-db-cli.test.ts`
 - `tests/software-factory-diagnostics.test.ts`
+- `tests/software-factory-docker-relay.test.ts`
 - `tests/software-factory-encrypted-state.test.ts`
 - `tests/software-factory-gcs.test.ts`
 - `tests/software-factory-github-client.test.ts`
@@ -381,6 +455,7 @@ Package: `rest-express`
 - `tests/software-factory-github-transport.test.ts`
 - `tests/software-factory-github.test.ts`
 - `tests/software-factory-loop.test.ts`
+- `tests/software-factory-month.test.ts`
 - `tests/software-factory-object-store.test.ts`
 - `tests/software-factory-office-connection.test.ts`
 - `tests/software-factory-office-mode.test.ts`
@@ -388,6 +463,7 @@ Package: `rest-express`
 - `tests/software-factory-office-ui-artifact.test.ts`
 - `tests/software-factory-office-ui-evidence.test.ts`
 - `tests/software-factory-office-ui-scope.test.ts`
+- `tests/software-factory-on-demand.test.ts`
 - `tests/software-factory-once.test.ts`
 - `tests/software-factory-openai-builder.test.ts`
 - `tests/software-factory-openai-count.test.ts`
@@ -432,7 +508,7 @@ Package: `rest-express`
 - `client/src/pages/._assistant.tsx` (client-page)
 - `client/src/pages/._dropshipping-ceo.tsx` (client-page)
 - `client/src/pages/agent-chat.tsx` (client-page; 29 symbols, 6 imports)
-- `client/src/pages/agents-office.tsx` (client-page; 103 symbols, 26 imports)
+- `client/src/pages/agents-office.tsx` (client-page; 108 symbols, 33 imports)
 - `client/src/pages/app-qa-agent.tsx` (client-page; 12 symbols, 9 imports)
 - `client/src/pages/assistant.tsx` (client-page; 49 symbols, 7 imports)
 - `client/src/pages/auth.tsx` (client-page; 6 symbols, 8 imports)
@@ -445,6 +521,8 @@ Package: `rest-express`
 - `client/src/pages/github-agent.tsx` (client-page; 32 symbols, 9 imports)
 - `client/src/pages/investment-detail.tsx` (client-page; 41 symbols, 9 imports)
 - `client/src/pages/invite.tsx` (client-page; 8 symbols, 9 imports)
+- `client/src/pages/kong-crew.tsx` (client-page; 22 symbols, 7 imports)
+- `client/src/pages/kong-social.tsx` (client-page; 35 symbols, 15 imports)
 - `client/src/pages/legal-compliance.tsx` (client-page; 5 symbols, 7 imports)
 - `client/src/pages/local-news-public.tsx` (client-page; 73 symbols, 4 imports)
 - `client/src/pages/marketing-command-center.tsx` (client-page; 15 symbols, 10 imports)
@@ -454,20 +532,21 @@ Package: `rest-express`
 - `client/src/pages/promo-video.tsx` (client-page; 22 symbols, 11 imports)
 - `client/src/pages/radio.tsx` (client-page; 19 symbols, 12 imports)
 - `client/src/pages/revenue-engine-simple.tsx` (client-page; 33 symbols, 7 imports)
-- `client/src/pages/social-hub.tsx` (client-page; 52 symbols, 12 imports)
+- `client/src/pages/scouts-kong.tsx` (client-page; 65 symbols, 12 imports)
+- `client/src/pages/social-hub.tsx` (client-page; 48 symbols, 13 imports)
 - `client/src/pages/tools.tsx` (client-page; 2 symbols, 6 imports)
 - `package.json` (package)
 - `script/app-context-pack.ts` (script; 9 symbols, 5 imports)
-- `script/blackroom-cloud-clips.ts` (script; 49 symbols, 10 imports)
-- `script/blackroom-control-server.mjs` (script; 87 symbols, 12 imports)
+- `script/blackroom-cloud-clips.ts` (script; 154 symbols, 8 imports)
+- `script/blackroom-control-server.mjs` (script; 87 symbols, 13 imports)
 - `script/blackroom-daily-agent.ts` (script; 16 symbols, 2 imports)
 - `script/blackroom-deterministic-editor.ts` (script; 60 symbols, 8 imports)
 - `script/blackroom-local-evidence.ts` (script; 30 symbols, 10 imports)
-- `script/blackroom-local-worker.ts` (script; 73 symbols, 7 imports)
+- `script/blackroom-local-worker.ts` (script; 73 symbols, 8 imports)
 - `script/blackroom-mac-bridge.mjs` (script; 60 symbols, 5 imports)
 - `script/blackroom-metricool-csv-bridge.mjs` (script; 38 symbols)
-- `script/blackroom-metricool-exporter.mjs` (script; 42 symbols, 7 imports)
-- `script/blackroom-publication-collector.ts` (script; 13 symbols, 2 imports)
+- `script/blackroom-metricool-exporter.mjs` (script; 42 symbols, 8 imports)
+- `script/blackroom-publication-collector.ts` (script; 13 symbols, 3 imports)
 - `script/blackroom-remote-sync.mjs` (script; 24 symbols)
 - `script/blackroom-worker-ledger.ts` (script; 29 symbols, 4 imports)
 - `script/build-agents-world-client.mjs` (script; 4 imports)
@@ -483,33 +562,29 @@ Package: `rest-express`
 - `script/ceo-restore.ts` (script; 9 symbols, 4 imports)
 - `script/ceo-smoke.ts` (script; 29 symbols, 15 imports)
 - `script/ceo-verify-local.mjs` (script; 2 symbols, 1 imports)
-- `script/clippers-account-permission-readiness.mjs` (script; 82 symbols, 2 imports)
+- `script/clippers-account-permission-readiness.mjs` (script; 83 symbols, 3 imports)
 - `script/clippers-cleanup-published-vyro-media.mjs` (script; 47 symbols, 4 imports)
-- `script/clippers-cloud-lanes.mjs` (script; 82 symbols, 6 imports)
+- `script/clippers-cloud-lanes.mjs` (script; 81 symbols, 8 imports)
 - `script/clippers-content-learning-ceo.mjs` (script; 85 symbols, 3 imports)
 - `script/clippers-content-local-worker.mjs` (script; 112 symbols, 10 imports)
 - `script/clippers-creator-routing.mjs` (script; 53 symbols, 8 imports)
 - `script/clippers-creator-selection.mjs` (script; 73 symbols, 1 imports)
-- `script/clippers-daily-learning.mjs` (script; 113 symbols, 13 imports)
+- `script/clippers-daily-learning.mjs` (script; 113 symbols, 14 imports)
 - `script/clippers-daily-watchdog.mjs` (script; 102 symbols, 8 imports)
 - `script/clippers-derivative-campaign.mjs` (script; 12 symbols, 1 imports)
 - `script/clippers-drive-workspace.mjs` (script; 59 symbols, 6 imports)
-- `script/clippers-external-closeout-pack.mjs` (script; 249 symbols, 3 imports)
-- `script/clippers-free-local-worker.mjs` (script; 46 symbols, 7 imports)
+- `script/clippers-external-closeout-pack.mjs` (script; 249 symbols, 4 imports)
+- `script/clippers-free-local-worker.mjs` (script; 46 symbols, 8 imports)
 - `script/clippers-generate-owned-gap-sources.mjs` (script; 30 symbols, 3 imports)
 - `script/clippers-generate-owned-meme-sources.ts` (script; 23 symbols, 3 imports)
 - `script/clippers-generate-owned-sports-streamer-sources.ts` (script; 26 symbols, 3 imports)
 - `script/clippers-generate-owned-weekly-backlog-sources.ts` (script; 34 symbols, 3 imports)
 - `script/clippers-import-external-closeout-evidence.ts` (script; 117 symbols, 3 imports)
-- `script/clippers-install-local-write-fence.mjs` (script; 33 symbols, 5 imports)
+- `script/clippers-install-local-write-fence.mjs` (script; 33 symbols, 6 imports)
 - `script/clippers-local-subtitles.mjs` (script; 47 symbols, 5 imports)
 - `script/clippers-mac-ledger-guard.mjs` (script; 69 symbols, 9 imports)
 - `script/clippers-manual-observations.mjs` (script; 12 symbols, 3 imports)
 - `script/clippers-marketplace-intake.mjs` (script; 59 symbols, 3 imports)
-- `script/clippers-marketplace-refresh.mjs` (script; 50 symbols, 4 imports)
-- `script/clippers-metricool-autopilot.mjs` (script; 107 symbols, 8 imports)
-- `script/clippers-motivation-shorts.mjs` (script; 158 symbols, 7 imports)
-- `script/clippers-native-media-receipts.mjs` (script; 38 symbols, 10 imports)
 
 ## How Agents Should Use This
 1. Read this map before broad repo exploration.
