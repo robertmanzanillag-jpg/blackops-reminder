@@ -88,8 +88,8 @@ test("budget over a whole month: never past the cap, and the office always gets 
 
 // ---- where it looks ----
 test("what is on today, and what may never be", () => {
-  assert.deepEqual(SCOUT_SOURCES.map(source => [source.id, source.off({})]), [["aliados", null], ["youtube", "apagada hasta que la prendas"], ["bluesky", "apagada hasta que la prendas"]]);
-  assert.equal(SCOUT_SOURCES[1].off({ SCOUTS_YOUTUBE_ENABLED: "true" }), "falta la llave gratis de YouTube"); assert.equal(SCOUT_SOURCES[2].off({ SCOUTS_BLUESKY_ENABLED: "true" }), "falta conectar tu cuenta de Bluesky");
+  assert.deepEqual(SCOUT_SOURCES.map(source => [source.id, source.off({})]), [["bluesky", "falta conectar tu cuenta de Bluesky (gratis)"], ["youtube", "falta la llave gratis de YouTube"], ["aliados", "apagada: pediste personas que quieren salir, no compañías"]]);
+  assert.equal(SCOUT_SOURCES[1].off({ SCOUTS_YOUTUBE_API_KEY: "x" }), null, "giving the key is switching it on"); assert.equal(SCOUT_SOURCES[1].off({ SCOUTS_YOUTUBE_API_KEY: "x", SCOUTS_YOUTUBE_ENABLED: "false" }), "apagada por ti"); assert.equal(SCOUT_SOURCES[0].off({ SCOUTS_BLUESKY_HANDLE: "x", SCOUTS_BLUESKY_APP_PASSWORD: "y" }), null); assert.ok(SCOUT_SOURCES.every(source => source.steps.length <= 2));
   for (const host of ["www.reddit.com", "m.facebook.com", "x.com", "www.tripadvisor.es", "losviajeros.com", "boards.cruisecritic.com", "fodors.com", "weddingwire.com", "mochileiros.com"]) assert.ok(scoutSiteBlocked(host), host);
 });
 test("robots.txt: the longest rule decides; our name first, then everybody", () => {

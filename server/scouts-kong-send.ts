@@ -7,10 +7,11 @@
 // the page. Where a site has no official way in, the approved text waits in the same place, up to 72 hours, for whoever posts it with
 // him (GET /api/scouts/outbox). Waiting is never called sent, and what does not go out comes back to him with its reason.
 import { randomUUID } from "node:crypto";
-import { onDomain, redactScoutText, saysKongIsMine, scoutSha, scoutThreadKey } from "@shared/scouts-kong";
+import { saysRelativeDay } from "@shared/scouts-kong-people";
+import { onDomain, redactScoutText, saysKongIsMine, scoutDay, scoutSha, scoutThreadKey } from "@shared/scouts-kong";
 import { blueskySession, scoutSiteBlocked } from "./scouts-kong-sources";
 import { scoutWordsToConfirm, type ScoutWordRule } from "@shared/scouts-kong-words";
-import { ScoutError, type ScoutClient, type ScoutLeadRow, type ScoutStore } from "./scouts-kong-store";
+import { listProblem, scoutAgeProblem, ScoutError, type ScoutClient, type ScoutLeadRow, type ScoutStore } from "./scouts-kong-store";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = typeof fetch;
@@ -56,19 +57,21 @@ function brake(lead: ScoutLeadRow, mode: ScoutSendMode, traffic: ScoutTraffic): 
   return null;
 }
 /** Everything that does not depend on the text or on the traffic. */
-function obstacle(lead: ScoutLeadRow, stopped: boolean): ScoutError | null {
+function obstacle(lead: ScoutLeadRow, stopped: boolean, now: number): ScoutError | null {
   if (stopped) return new ScoutError("PARADO", "Todo está parado. Quita la parada para seguir.");
   if (lead.opted_out) return new ScoutError("BAJA", "Pidió no recibir más. No se le escribe.");
   if (!["encontrado", "aprobado"].includes(lead.state)) return new ScoutError(lead.state === "descartado" ? "CAMBIO_INVALIDO" : "YA_ENVIADO", lead.state === "descartado" ? "Este lead está descartado." : "A este lead ya se le escribió.");
   if (lead.rules_state !== "allowed") return new ScoutError(lead.rules_state === "forbidden" ? "REGLAS_PROHIBEN" : "REGLAS_SIN_LEER", lead.rules_state === "forbidden" ? "Las reglas de ese grupo no dejan hablar de un negocio propio." : "Primero di si las reglas del grupo lo permiten.");
   if (lead.partner && lead.partner.checked !== "viva") return new ScoutError("SIN_COMPROBAR", "La página de ese negocio todavía no está comprobada.");
+  const age = scoutAgeProblem(lead, now); if (age) return age;
+  if (lead.draft?.stale) return new ScoutError("OFERTA_VIEJA", `${lead.draft.stale} Escríbelo de nuevo o espera: la oficina lo cambia en su próxima vuelta.`);
   if (lead.last_send?.result === "unconfirmed") return new ScoutError("SIN_CONFIRMAR", "Ya se intentó y no sé si llegó. No se repite: míralo y, si salió, márcalo como enviado.");
   return lead.partner || lead.canonical_url ? null : new ScoutError("SIN_ENLACE", "Este lead no tiene enlace: copia el texto y publícalo donde lo encontraste.");
 }
 const maxLength = (lead: ScoutLeadRow) => bluesky(lead) ? 300 : 3000;
 const length = (text: string) => [...new Intl.Segmenter().segment(text)].length;
-export function scoutSendView(lead: ScoutLeadRow, env: Env, stopped: boolean, traffic: ScoutTraffic): ScoutSendView {
-  const mode = scoutSendMode(lead, env), why = obstacle(lead, stopped) ?? brake(lead, mode, traffic);
+export function scoutSendView(lead: ScoutLeadRow, env: Env, stopped: boolean, traffic: ScoutTraffic, now: number): ScoutSendView {
+  const mode = scoutSendMode(lead, env), why = obstacle(lead, stopped, now) ?? brake(lead, mode, traffic);
   return { mode, can: !why, why: why?.message ?? null, label: mode === "asistido" ? "Copiar y abrir" : mode === "cola" ? "Enviar (sale en la próxima tanda)" : "Enviar", open_url: lead.partner ? lead.partner.contact_url ?? lead.partner.website : lead.canonical_url, footer: mode === "correo" ? footer(env, lead) : null, subject: mode === "correo" ? subjectOf(lead) : null, max_length: maxLength(lead), last: lead.last_send ? { result: lead.last_send.result, at: lead.last_send.at } : null, undo_until: lead.last_send?.result === "queued" ? lead.last_send.release_at : null };
 }
 /** Before anything is claimed or sent, and again when approving. */
@@ -121,7 +124,7 @@ export async function sendScoutLead(deps: Omit<ScoutSendDeps, "posts">, id: stri
     if (row && ["refused", "failed", "expired"].includes(row.state)) throw new ScoutError("NO_SALIO", row.reason ?? REFUSED);
     // Already tapped: whatever it is doing, it does it once.
     if (row && row.state !== "opened") return null; if (past && ["queued", "sending", "sent"].includes(past.result)) return null; if (row && row.text_sha === scoutSha(text) && lead.state === "aprobado") return null;
-    const traffic = await readScoutTraffic(c, owner, at), stop = obstacle(lead, own.stopped) ?? scoutTextProblem(lead, text) ?? scoutWordsConsent(text, own.words_json, lead.ask_summary, input.words_ok === true) ?? brake(lead, way, traffic); if (stop) throw stop;
+    const traffic = await readScoutTraffic(c, owner, at), stop = obstacle(lead.draft?.stale && lead.draft.text !== text ? { ...lead, draft: { ...lead.draft, stale: null } } : lead, own.stopped, at) ?? scoutTextProblem(lead, text) ?? (lead.partner ? null : listProblem(lead, text, await store.agendaIn(c, owner), at)) ?? scoutWordsConsent(text, own.words_json, lead.ask_summary, input.words_ok === true) ?? brake(lead, way, traffic); if (stop) throw stop;
     // The exact words on his screen: the latest text, or the ones he has just changed, which are kept first. That version is what goes out.
     store.fresh(lead, input.draft_version); let version = lead.draft?.version ?? 0; if (lead.draft?.text !== text) version = await store.addDraft(c, lead, text, true, at);
     if (await saidNo(c, store, owner, own.salt, lead)) throw new ScoutError("BAJA", GOODBYE);
@@ -149,8 +152,9 @@ async function giveBack(c: ScoutClient, store: ScoutStore, owner: string, row: {
   if (lead.state === "aprobado") await store.move(c, lead, "encontrado", "motor", now); return true;
 }
 /** What may no longer go out although he approved it. */
-async function spoiled(c: ScoutClient, store: ScoutStore, owner: string, salt: string, row: Waiting, lead: ScoutLeadRow): Promise<string | null> {
-  const stop = obstacle({ ...lead, last_send: null }, false); if (stop) return stop.message; if (row.approved === null || scoutSha(row.approved) !== row.text_sha) return "El texto aprobado cambió.";
+async function spoiled(c: ScoutClient, store: ScoutStore, owner: string, salt: string, row: Waiting, lead: ScoutLeadRow, now: number): Promise<string | null> {
+  const stop = obstacle({ ...lead, last_send: null }, false, now); if (stop) return stop.message; if (row.approved === null || scoutSha(row.approved) !== row.text_sha) return "El texto aprobado cambió.";
+  if (!lead.partner) { const closed = listProblem(lead, row.approved, await store.agendaIn(c, owner), now); if (closed) return closed.message; if (saysRelativeDay(row.approved) && scoutDay(new Date(row.created_at).getTime()) !== scoutDay(now)) return "Decía «hoy», «mañana» o algo así, y ya es otro día. Escríbelo con la fecha."; }
   if (row.mode === "correo" && (!row.address || row.address !== lead.partner?.email)) return "La dirección de correo cambió después de tu toque, así que no salió. Míralo y vuelve a enviarlo."; return await saidNo(c, store, owner, salt, lead) ? GOODBYE : null;
 }
 /** When this one may leave: a minute after the last on its site, and never past the day's limits, whatever it waited for. Null = now. */
@@ -163,7 +167,7 @@ async function waitFor(c: ScoutClient, owner: string, row: Waiting, now: number)
  * and what was taken and never answered is unconfirmed. */
 export const expireScoutQueue = (deps: Pick<ScoutSendDeps, "owner" | "store" | "now">) => deps.store.run(async c => { const { owner, store } = deps, now = deps.now(), { salt } = await store.settings(c, owner, true); let back = 0;
   await c.query("UPDATE scout_sends SET state = 'unconfirmed', ended_at = $2 WHERE owner_user_id = $1 AND state = 'sending' AND started_at < (CASE WHEN mode = 'cola' THEN $3 ELSE $4 END)::timestamptz", [owner, new Date(now), new Date(now - 30 * 60_000), new Date(now - 3 * 60_000)]);
-  for (const row of (await c.query(`${WAITING} ORDER BY s.lead_id`, [owner])).rows as Waiting[]) { const old = now - new Date(row.created_at).getTime() >= SCOUT_QUEUE_MS, bad = old ? null : await spoiled(c, store, owner, salt, row, await store.one(c, owner, row.lead_id, now)); if (old || bad) { back++; await giveBack(c, store, owner, row, "queued", old ? "expired" : "failed", bad ?? "Pasaron 72 horas y no salió. ¿Lo mandamos todavía?", now); } }
+  for (const row of (await c.query(`${WAITING} ORDER BY s.lead_id`, [owner])).rows as Waiting[]) { const old = now - new Date(row.created_at).getTime() >= SCOUT_QUEUE_MS, bad = old ? null : await spoiled(c, store, owner, salt, row, await store.one(c, owner, row.lead_id, now), now); if (old || bad) { back++; await giveBack(c, store, owner, row, "queued", old ? "expired" : "failed", bad ?? "Pasaron 72 horas y no salió. ¿Lo mandamos todavía?", now); } }
   return back; });
 /** Sends what he tapped and did not undo, by the official ways only. Each one is taken from the queue before it leaves. */
 export async function releaseScoutSends(deps: ScoutSendDeps, limit = 5): Promise<number> {
@@ -172,7 +176,7 @@ export async function releaseScoutSends(deps: ScoutSendDeps, limit = 5): Promise
     const next = await store.run(async c => { const at = now(), own = await store.settings(c, owner, true); if (own.stopped) return null; const row = (await c.query(`${WAITING} AND s.mode IN ('directo','correo') AND s.release_at <= $2 ORDER BY s.release_at, s.id LIMIT 1`, [owner, new Date(at)])).rows[0] as Waiting | undefined; if (!row) return null;
       // He may have undone or discarded it while this waited for the lead. What he was told is what counts: read again, now that nobody else can change it.
       const lead = await store.one(c, owner, row.lead_id, at, true); if (lead.last_send?.id !== row.id || lead.last_send.result !== "queued") return { row, lead, go: false as const };
-      const bad = await spoiled(c, store, owner, own.salt, row, lead) ?? (scoutSendMode(lead, env) !== row.mode ? "Ese canal ya no está encendido." : null); if (bad) { await giveBack(c, store, owner, row, "queued", "failed", bad, at); return { row, lead, go: false as const }; }
+      const bad = await spoiled(c, store, owner, own.salt, row, lead, at) ?? (scoutSendMode(lead, env) !== row.mode ? "Ese canal ya no está encendido." : null); if (bad) { await giveBack(c, store, owner, row, "queued", "failed", bad, at); return { row, lead, go: false as const }; }
       // After a sleep or a stop many are due at once: each one waits for its own minute and for the day's limit.
       const wait = await waitFor(c, owner, row, at); if (wait) { await c.query("UPDATE scout_sends SET release_at = $2 WHERE id = $1 AND state = 'queued'", [row.id, wait]); return { row, lead, go: false as const }; }
       const taken = (await c.query("UPDATE scout_sends SET state = 'sending', started_at = $2 WHERE id = $1 AND state = 'queued' RETURNING id", [row.id, new Date(at)])).rows.length === 1; return { row, lead, go: taken }; });
@@ -189,7 +193,7 @@ export async function scoutOutbox(deps: Pick<ScoutSendDeps, "owner" | "store" | 
   const { owner, store, now } = deps; await expireScoutQueue(deps);
   return store.run(async c => { const at = now(), { stopped, salt } = await store.settings(c, owner), rows = (await c.query(`${WAITING} AND s.mode = 'cola' ORDER BY s.created_at, s.id`, [owner])).rows as Waiting[], items: ScoutOutboxItem[] = [], site: Record<string, number> = {}, group: Record<string, number> = {};
     for (const row of (await c.query("SELECT site, group_key, count(*)::int AS n FROM scout_sends WHERE owner_user_id = $1 AND (state IN ('sending','unconfirmed') OR (state IN ('sent','opened') AND ended_at > $2)) AND COALESCE(ended_at, started_at, created_at) > $2 GROUP BY 1, 2", [owner, new Date(at - 86_400_000)])).rows) { site[row.site] = (site[row.site] ?? 0) + row.n; group[row.site + row.group_key] = row.n; }
-    for (const row of rows) { const lead = await store.one(c, owner, row.lead_id, at), key = row.site + row.group_key; if (stopped || new Date(row.release_at).getTime() > at || (site[row.site] ?? 0) >= SCOUT_BRAKES.sitePerDay || (group[key] ?? 0) >= SCOUT_BRAKES.groupPerDay || await spoiled(c, store, owner, salt, row, lead)) continue; site[row.site] = (site[row.site] ?? 0) + 1; group[key] = (group[key] ?? 0) + 1;
+    for (const row of rows) { const lead = await store.one(c, owner, row.lead_id, at), key = row.site + row.group_key; if (stopped || new Date(row.release_at).getTime() > at || (site[row.site] ?? 0) >= SCOUT_BRAKES.sitePerDay || (group[key] ?? 0) >= SCOUT_BRAKES.groupPerDay || await spoiled(c, store, owner, salt, row, lead, at)) continue; site[row.site] = (site[row.site] ?? 0) + 1; group[key] = (group[key] ?? 0) + 1;
       items.push({ id: row.lead_id, group_name: lead.group_name, open_url: lead.canonical_url!, text: row.approved!, rules_note: lead.rules_note, approved_at: new Date(row.created_at).toISOString(), expires_at: new Date(new Date(row.created_at).getTime() + SCOUT_QUEUE_MS).toISOString() }); }
     return { stopped, items, waiting: rows.length }; });
 }
@@ -198,7 +202,7 @@ export async function scoutOutcome(deps: Pick<ScoutSendDeps, "owner" | "store" |
   const { owner, store, now } = deps; await expireScoutQueue(deps); const offered = result === "started" ? (await scoutOutbox(deps)).items.some(item => item.id === id.toLowerCase()) : true;
   const done = await store.run(async c => { const at = now(), own = await store.settings(c, owner, true), lead = await store.one(c, owner, id, at, true), past = lead.last_send; if (past?.mode !== "cola") throw new ScoutError("NO_EN_COLA", "Ese lead no está en la cola.");
     if (past.result === result) return { text: null, already: true }; const row = (await c.query(`SELECT s.*, d.text AS approved FROM scout_sends s LEFT JOIN scout_drafts d ON d.lead_id = s.lead_id AND d.version = s.draft_version WHERE s.id = $1`, [past.id])).rows[0] as Waiting;
-    if (result === "started") { if (past.result !== "queued" || !offered || own.stopped || await spoiled(c, store, owner, own.salt, row, lead)) throw new ScoutError("NO_TOCA", "Ese no se puede publicar ahora."); if (!(await c.query("UPDATE scout_sends SET state = 'sending', started_at = $2 WHERE id = $1 AND state = 'queued' RETURNING id", [past.id, new Date(at)])).rows.length) throw new ScoutError("NO_TOCA", "Ese no se puede publicar ahora."); return { text: row.approved, already: false }; }
+    if (result === "started") { if (past.result !== "queued" || !offered || own.stopped || await spoiled(c, store, owner, own.salt, row, lead, at)) throw new ScoutError("NO_TOCA", "Ese no se puede publicar ahora."); if (!(await c.query("UPDATE scout_sends SET state = 'sending', started_at = $2 WHERE id = $1 AND state = 'queued' RETURNING id", [past.id, new Date(at)])).rows.length) throw new ScoutError("NO_TOCA", "Ese no se puede publicar ahora."); return { text: row.approved, already: false }; }
     // Only what was taken first has an outcome. One that was lost may still be cleared up.
     if (!["sending", "unconfirmed"].includes(past.result)) throw new ScoutError("NO_TOCA", "Primero hay que tomarlo de la cola."); if (lead.state !== "aprobado") throw new ScoutError("CAMBIO_INVALIDO", "Ese lead ya cambió.");
     if (result === "failed") await giveBack(c, store, owner, row, (await c.query("SELECT state FROM scout_sends WHERE id = $1", [row.id])).rows[0].state, "failed", redactScoutText(reason ?? "", 200) || "No se pudo publicar.", at); else { await c.query("UPDATE scout_sends SET state = $2, ended_at = $3 WHERE id = $1", [past.id, result, new Date(at)]); if (result === "sent") await store.move(c, lead, "enviado", "tanda", at); }
