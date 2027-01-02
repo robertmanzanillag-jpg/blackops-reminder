@@ -4,9 +4,9 @@
 import { kongClub, kongTitle, kongDay, type KongEvent } from "@shared/kong-social";
 import { goingOut, oldMessage, SCOUT_OLD_MESSAGE, type GoingWhen } from "@shared/scouts-kong-people";
 import { forbiddenScoutWords, type ScoutWordRule } from "@shared/scouts-kong-words";
-import { scoutDay, scoutSha, type ScoutLanguage } from "@shared/scouts-kong";
+import { scoutDay, scoutSha, tooYoungToGoOut, type ScoutLanguage } from "@shared/scouts-kong";
 import { KONG_DEALS_URL, parseKongEvent, readKongAgenda } from "./kong-social-source";
-import type { ScoutGroup, ScoutStore } from "./scouts-kong-store";
+import { YOUNG, type ScoutGroup, type ScoutStore } from "./scouts-kong-store";
 
 export type ScoutNight = { id: string; title: string; venue: string; city: string | null; at: string; hour: boolean; list: "ladies" | "everyone" | "men" | null; address: string | null; rank: number };
 export type ScoutAgenda = { nights: ScoutNight[]; readAt: number | null; openAt: number | null };
@@ -47,9 +47,10 @@ export const bucketOf = (agenda: ScoutAgenda, when: GoingWhen | null, now: numbe
 export async function refreshScoutPeople(store: ScoutStore, owner: string, agenda: ScoutAgenda, now: number): Promise<number> {
   let gone = 0; for (const row of await store.people(owner, now)) {
     const written = row.posted_at ? Date.parse(row.posted_at) : null; if (written !== null && oldMessage(written, now)) { gone++; await store.expirePerson(owner, row.id, SCOUT_OLD_MESSAGE, now); continue; }
-    const seen = goingOut(row.ask_summary, { written, now, place: "Miami", chosen: true }), today = scoutDay(now), kept: GoingWhen | null = row.trip_from && row.trip_to ? { from: row.trip_from, to: row.trip_to, ...(row.trip_vague ? { vague: true as const } : {}) } : null;
+    if (tooYoungToGoOut(row.ask_summary)) { gone++; await store.expirePerson(owner, row.id, YOUNG, now); continue; }
+    const seen = goingOut(row.ask_summary, { written, ...(row.posted_about ? { day: null } : {}), now, place: "Miami", chosen: true }), today = scoutDay(now), kept: GoingWhen | null = row.trip_from && row.trip_to ? { from: row.trip_from, to: row.trip_to, ...(row.trip_vague ? { vague: true as const } : {}) } : null;
     const over = kept ? kept.to < today : "no" in seen && seen.no !== "negocio"; if (over) { gone++; await store.expirePerson(owner, row.id, "ya pasó su fecha", now); continue; }
-    const when = kept ?? ("no" in seen ? null : seen.when), fit = "no" in seen ? row.fit_score : Math.max(row.source === "pegado" ? 60 : 0, seen.fit), bucket = written === null && !row.recent_ok ? "edad" : bucketOf(agenda, when, now); if (fit !== row.fit_score || bucket !== row.bucket || (!kept && when)) await store.placePerson(owner, row.id, { fit, bucket, when });
+    const when = kept ?? ("no" in seen ? null : seen.when), fit = "no" in seen ? row.fit_score : Math.max(row.source === "pegado" ? 60 : 0, seen.fit), bucket = written === null ? "edad" : bucketOf(agenda, when, now); if (fit !== row.fit_score || bucket !== row.bucket || (!kept && when)) await store.placePerson(owner, row.id, { fit, bucket, when });
   } return gone;
 }
 /** Texts that offer something that is over, or a guestlist that closed: they do not go out like that. */
@@ -59,13 +60,18 @@ export async function refreshScoutOffers(store: ScoutStore, owner: string, agend
 }
 
 // ---- what is said of a night ----
-const LOCALE: Record<ScoutLanguage, string> = { en: "en-US", es: "es", pt: "pt-BR", fr: "fr", it: "it" }, TODAY: Record<ScoutLanguage, string> = { en: "tonight", es: "esta noche", pt: "hoje à noite", fr: "ce soir", it: "stasera" };
-export const nightDate = (night: ScoutNight, language: ScoutLanguage, now: number) => nightDay(night) === scoutDay(now) ? TODAY[language] : new Intl.DateTimeFormat(LOCALE[language], { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${nightDay(night)}T12:00:00Z`));
+const LOCALE: Record<ScoutLanguage, string> = { en: "en-US", es: "es", pt: "pt-BR", fr: "fr", it: "it" };
+/** Always the day and the date: «tonight» is another night for who reads it tomorrow. */
+export const nightDate = (night: ScoutNight, language: ScoutLanguage) => new Intl.DateTimeFormat(LOCALE[language], { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${nightDay(night)}T12:00:00Z`));
 export const nightHour = (night: ScoutNight) => night.hour ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).format(new Date(night.at)).replace(/\u202f/g, " ").replace(":00", "") : null;
 
 // ---- «Para publicar en grupos»: one text for each group and day, for him to paste ----
-/** Which groups may get one: the page is in it, and what he read of its rules does not ask for anything first. A group that publishes no rules is told apart. */
-export const groupTakesPosts = (group: ScoutGroup): boolean => group.member && !group.excluded && /^facebook\.com\//.test(group.key) && !/admin|permiso|prohib|hablando con|hablar con|falta|agregar|aprobaci|pagad|no salga|solo mujeres/i.test(group.note) && (group.rules_state === "allowed" || (group.rules_state === "unknown" && /sin reglas publicadas/i.test(group.note)));
+/** What a rule may say without asking for anything that the text does not already do: the exact address is in it, and it has no link to Facebook.
+ * How many posts a group has in a month is how alive it is, and not a limit. Anything else that it says is a condition nobody checks here. */
+const RULES_MET = [/\(?["“«]post your event here["”»]\)?/g, /para ofertas locales/g, /con ubicacion exacta|ubicacion exacta/g, /sin enlaces a (?:otros )?grupos o (?:otras )?paginas(?: de facebook)?/g, /sin spam/g, /(?:casi )?sin movimiento/g, /[\d.,]+ publicaciones al mes/g, /para compartir consejos y buenos planes/g, /es de ofertas de viajes/g];
+/** Which groups may get one: the page is in it, and its rules are only «permitida», with nothing else or with what the text keeps. He said yes to the ones that publish no rules (January 2, 2027). */
+export const groupTakesPosts = (group: ScoutGroup): boolean => { if (!group.member || group.excluded || !/^facebook\.com\//.test(group.key)) return false; let note = group.note.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); const none = /^sin reglas publicadas(?![a-z])/.test(note), yes = /^(?:promocion )?permitid[ao](?![a-z])/.test(note);
+  if (!(none && group.rules_state === "unknown") && !(yes && group.rules_state === "allowed")) return false; note = note.replace(/^sin reglas publicadas|^(?:promocion )?permitid[ao]/, " "); for (const rule of RULES_MET) note = note.replace(rule, " "); return !/[a-z0-9]/.test(note); };
 export type ScoutGroupPost = { key: string; name: string; url: string; rule: string; text: string; night: string; done: boolean };
 const LIST: Record<"en" | "es" | "fr", Record<"ladies" | "everyone" | "men", string>> = { en: { ladies: "The ladies guestlist is open", everyone: "The guestlist is open for everyone", men: "The guestlist for men is open" }, es: { ladies: "La guestlist para mujeres está abierta", everyone: "La guestlist está abierta para todos", men: "La guestlist para hombres está abierta" }, fr: { ladies: "La guestlist pour les femmes est ouverte", everyone: "La guestlist est ouverte à tous", men: "La guestlist pour les hommes est ouverte" } };
 const ENTRY = { en: "complimentary entry", es: "entrada de cortesía", fr: "entrée offerte" }, ROWS = { en: ["Who's going out {d}?", "Plans for {d}?", "For {d}:"], es: ["¿Quién sale {d}?", "¿Plan para {d}?", "Para {d}:"], fr: ["Qui sort {d} ?", "Un plan pour {d} ?", "Pour {d} :"] }, SIGN = { en: "Sign up on KONG, our all-in-one nightlife app", es: "Te apuntas en KONG, nuestra app todo en uno de vida nocturna", fr: "Inscription sur KONG, notre app tout-en-un pour sortir" };
@@ -75,6 +81,6 @@ export function scoutGroupPosts(groups: readonly ScoutGroup[], agenda: ScoutAgen
   // Without an address it is not said: some groups ask for the exact place. The nearest nights first, and another one for each group while there are.
   const nights = agenda.nights.filter(night => night.list && night.address && Date.parse(night.at) > now + HOUR && nightDay(night) <= last).sort((a, b) => nightDay(a).localeCompare(nightDay(b)) || a.rank - b.rank); if (!nights.length) return [];
   return [...groups].filter(groupTakesPosts).sort((a, b) => a.key.localeCompare(b.key)).flatMap((group, index) => { const turn = parseInt(scoutSha(`${today}:${group.key}`).slice(0, 6), 16);
-    for (let step = 0; step < nights.length; step++) { const night = nights[(index + step) % nights.length], language = tongue(group.name), hour = nightHour(night), text = [`${ROWS[language][turn % 3].replace("{d}", nightDay(night) !== today && language === "es" ? `el ${nightDate(night, language, now).replace(",", "")}` : nightDate(night, language, now))} ${night.title === night.venue ? night.venue : `${night.title}, ${night.venue}`}${hour ? `, ${hour}` : ""}.`, `${LIST[language][night.list!]}: ${ENTRY[language]}.`, /miami/i.test(night.address!) ? night.address! : `${night.address!}, ${night.city ?? "Miami"}`, `${SIGN[language]}: https://kongnightlife.com`].join("\n"); if (forbiddenScoutWords(text, words).length) continue;
+    for (let step = 0; step < nights.length; step++) { const night = nights[(index + step) % nights.length], language = tongue(group.name), hour = nightHour(night), text = [`${ROWS[language][turn % 3].replace("{d}", language === "es" ? `el ${nightDate(night, language).replace(",", "")}` : nightDate(night, language))} ${night.title === night.venue ? night.venue : `${night.title}, ${night.venue}`}${hour ? `, ${hour}` : ""}.`, `${LIST[language][night.list!]}: ${ENTRY[language]}.`, /miami/i.test(night.address!) ? night.address! : `${night.address!}, ${night.city ?? "Miami"}`, `${SIGN[language]}: https://kongnightlife.com`].join("\n"); if (forbiddenScoutWords(text, words).length) continue;
       return [{ key: group.key, name: group.name, url: group.key.replace(/^facebook\.com\//, "https://www.facebook.com/groups/"), rule: group.rules_state === "allowed" ? group.note : `${group.note}. Mira primero qué publican otros.`, text, night: night.id, done: done.has(group.key) }]; } return []; });
 }

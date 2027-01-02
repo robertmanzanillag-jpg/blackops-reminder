@@ -7,10 +7,11 @@
 // the page. Where a site has no official way in, the approved text waits in the same place, up to 72 hours, for whoever posts it with
 // him (GET /api/scouts/outbox). Waiting is never called sent, and what does not go out comes back to him with its reason.
 import { randomUUID } from "node:crypto";
-import { onDomain, redactScoutText, saysKongIsMine, scoutSha, scoutThreadKey } from "@shared/scouts-kong";
+import { saysRelativeDay } from "@shared/scouts-kong-people";
+import { onDomain, redactScoutText, saysKongIsMine, scoutDay, scoutSha, scoutThreadKey } from "@shared/scouts-kong";
 import { blueskySession, scoutSiteBlocked } from "./scouts-kong-sources";
 import { scoutWordsToConfirm, type ScoutWordRule } from "@shared/scouts-kong-words";
-import { scoutAgeProblem, ScoutError, type ScoutClient, type ScoutLeadRow, type ScoutStore } from "./scouts-kong-store";
+import { listProblem, scoutAgeProblem, ScoutError, type ScoutClient, type ScoutLeadRow, type ScoutStore } from "./scouts-kong-store";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = typeof fetch;
@@ -123,7 +124,7 @@ export async function sendScoutLead(deps: Omit<ScoutSendDeps, "posts">, id: stri
     if (row && ["refused", "failed", "expired"].includes(row.state)) throw new ScoutError("NO_SALIO", row.reason ?? REFUSED);
     // Already tapped: whatever it is doing, it does it once.
     if (row && row.state !== "opened") return null; if (past && ["queued", "sending", "sent"].includes(past.result)) return null; if (row && row.text_sha === scoutSha(text) && lead.state === "aprobado") return null;
-    const traffic = await readScoutTraffic(c, owner, at), stop = obstacle(lead.draft?.stale && lead.draft.text !== text ? { ...lead, draft: { ...lead.draft, stale: null } } : lead, own.stopped, at) ?? scoutTextProblem(lead, text) ?? scoutWordsConsent(text, own.words_json, lead.ask_summary, input.words_ok === true) ?? brake(lead, way, traffic); if (stop) throw stop;
+    const traffic = await readScoutTraffic(c, owner, at), stop = obstacle(lead.draft?.stale && lead.draft.text !== text ? { ...lead, draft: { ...lead.draft, stale: null } } : lead, own.stopped, at) ?? scoutTextProblem(lead, text) ?? (lead.partner ? null : listProblem(lead, text, await store.agendaIn(c, owner), at)) ?? scoutWordsConsent(text, own.words_json, lead.ask_summary, input.words_ok === true) ?? brake(lead, way, traffic); if (stop) throw stop;
     // The exact words on his screen: the latest text, or the ones he has just changed, which are kept first. That version is what goes out.
     store.fresh(lead, input.draft_version); let version = lead.draft?.version ?? 0; if (lead.draft?.text !== text) version = await store.addDraft(c, lead, text, true, at);
     if (await saidNo(c, store, owner, own.salt, lead)) throw new ScoutError("BAJA", GOODBYE);
@@ -153,6 +154,7 @@ async function giveBack(c: ScoutClient, store: ScoutStore, owner: string, row: {
 /** What may no longer go out although he approved it. */
 async function spoiled(c: ScoutClient, store: ScoutStore, owner: string, salt: string, row: Waiting, lead: ScoutLeadRow, now: number): Promise<string | null> {
   const stop = obstacle({ ...lead, last_send: null }, false, now); if (stop) return stop.message; if (row.approved === null || scoutSha(row.approved) !== row.text_sha) return "El texto aprobado cambió.";
+  if (!lead.partner) { const closed = listProblem(lead, row.approved, await store.agendaIn(c, owner), now); if (closed) return closed.message; if (saysRelativeDay(row.approved) && scoutDay(new Date(row.created_at).getTime()) !== scoutDay(now)) return "Decía «hoy», «mañana» o algo así, y ya es otro día. Escríbelo con la fecha."; }
   if (row.mode === "correo" && (!row.address || row.address !== lead.partner?.email)) return "La dirección de correo cambió después de tu toque, así que no salió. Míralo y vuelve a enviarlo."; return await saidNo(c, store, owner, salt, lead) ? GOODBYE : null;
 }
 /** When this one may leave: a minute after the last on its site, and never past the day's limits, whatever it waited for. Null = now. */

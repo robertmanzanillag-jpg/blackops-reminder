@@ -6,7 +6,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { goingOut, SCOUT_MESSAGE_DAYS } from "@shared/scouts-kong-people";
-import { canonicalScoutUrl, detectScoutLanguage, isScoutLanguage, mentionsMinors, onDomain, redactScoutText, SCOUT_MIN_FIT, type ScoutTraits } from "@shared/scouts-kong";
+import { canonicalScoutUrl, detectScoutLanguage, isScoutLanguage, mentionsMinors, onDomain, redactScoutText, SCOUT_MIN_FIT, tooYoungToGoOut, type ScoutTraits } from "@shared/scouts-kong";
 import type { ScoutMoney } from "./scouts-kong-money";
 import type { NewScoutLead } from "./scouts-kong-store";
 
@@ -18,14 +18,14 @@ export const SCOUT_BLOCKED_SITES = ["reddit.com", "redd.it", "facebook.com", "fb
 export const scoutSiteBlocked = (host: string) => SCOUT_BLOCKED_SITES.some(site => onDomain(host, site)) || /(?:^|\.)tripadvisor\./i.test(host);
 
 export type ScoutSourceId = "aliados" | "youtube" | "bluesky";
-export type ScoutSource = { id: ScoutSourceId; label: string; /** It asks the model, so only the machine that has the key can do it. The others cost nothing and the website does them. */ paid: boolean; /** Null = it may be used now; otherwise why not, in plain words. */ off: (env: Env) => string | null; /** The little that he has to do to switch it on. */ steps: Array<{ text: string; url: string }> };
+export type ScoutSource = { id: ScoutSourceId; label: string; /** It asks the model, so only the machine that has the key can do it. The others cost nothing and the website does them. */ paid: boolean; /** Null = it may be used now; otherwise why not, in plain words. */ off: (env: Env) => string | null; /** The little that he has to do to switch it on. */ steps: Array<{ text: string; url: string; /** The exact names, apart. */ detail: string }> };
 /** The owner wants people who go out, not companies (January 2, 2027). Businesses stay built and off. */
 export const scoutPartnersOn = (env: Env) => env.SCOUTS_PARTNERS_ENABLED === "true";
 const SECRETS = "https://replit.com/@me";
 /** Giving the key is saying yes; "false" switches it off without taking the key away. */
 export const SCOUT_SOURCES: readonly ScoutSource[] = [
-  { id: "bluesky", label: "Bluesky", paid: false, off: env => env.SCOUTS_BLUESKY_ENABLED === "false" ? "apagada por ti" : env.SCOUTS_BLUESKY_HANDLE?.trim() && env.SCOUTS_BLUESKY_APP_PASSWORD?.trim() ? null : "falta conectar tu cuenta de Bluesky (gratis)", steps: [{ text: "Entra en Bluesky, toca «Add App Password», ponle «kong» y copia la clave que te da.", url: "https://bsky.app/settings/app-passwords" }, { text: "En Replit, en Secrets, guarda tu usuario como SCOUTS_BLUESKY_HANDLE y esa clave como SCOUTS_BLUESKY_APP_PASSWORD. Luego publica.", url: SECRETS }] },
-  { id: "youtube", label: "YouTube", paid: false, off: env => env.SCOUTS_YOUTUBE_ENABLED === "false" ? "apagada por ti" : env.SCOUTS_YOUTUBE_API_KEY?.trim() ? null : "falta la llave gratis de YouTube", steps: [{ text: "Abre esta página de Google, toca «Enable» y luego «Create credentials» → «API key». Copia la llave. Es gratis y no pide tarjeta.", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com" }, { text: "En Replit, en Secrets, guárdala como SCOUTS_YOUTUBE_API_KEY. Luego publica.", url: SECRETS }] },
+  { id: "bluesky", label: "Bluesky", paid: false, off: env => env.SCOUTS_BLUESKY_ENABLED === "false" ? "apagada por ti" : env.SCOUTS_BLUESKY_HANDLE?.trim() && env.SCOUTS_BLUESKY_APP_PASSWORD?.trim() ? null : "falta conectar tu cuenta de Bluesky (gratis)", steps: [{ text: "Abre Bluesky y crea una clave solo para KONG. No es tu contraseña y la puedes borrar cuando quieras. Cópiala.", url: "https://bsky.app/settings/app-passwords", detail: "El botón se llama «Add App Password»." }, { text: "Abre Replit, guarda ahí tu usuario y esa clave, y toca publicar.", url: SECRETS, detail: "Van en «Secrets», con estos nombres: SCOUTS_BLUESKY_HANDLE (tu usuario) y SCOUTS_BLUESKY_APP_PASSWORD (la clave)." }] },
+  { id: "youtube", label: "YouTube", paid: false, off: env => env.SCOUTS_YOUTUBE_ENABLED === "false" ? "apagada por ti" : env.SCOUTS_YOUTUBE_API_KEY?.trim() ? null : "falta la llave gratis de YouTube", steps: [{ text: "Abre esta página de Google, préndela y pide una llave para leer YouTube. Es gratis. Cópiala.", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", detail: "Toca «Enable», luego «Create credentials» y elige «API key»." }, { text: "Abre Replit, guarda ahí esa llave y toca publicar.", url: SECRETS, detail: "Va en «Secrets», con este nombre: SCOUTS_YOUTUBE_API_KEY." }] },
   { id: "aliados", label: "Negocios aliados", paid: true, off: env => scoutPartnersOn(env) ? null : "apagada: pediste personas que quieren salir, no compañías", steps: [] },
 ];
 
@@ -162,7 +162,7 @@ export type ScoutContext = { money: Pick<ScoutMoney, "call">; web: ScoutWeb; env
 async function sort(candidates: Candidate[], arm: ScoutArm, context: ScoutContext, rules: Pick<NewScoutLead, "rules_state" | "rules_note">): Promise<ScoutFound> {
   const dropped: Record<string, number> = {}, drop = (why: string) => { dropped[why] = (dropped[why] ?? 0) + 1; }, now = context.now(), unique = new Map(candidates.map(item => [canonicalScoutUrl(item.url), item])), leads: NewScoutLead[] = []; unique.delete(null);
   const fresh = await context.fresh([...unique.keys()] as string[]);
-  for (const [url, item] of unique) { if (item.posted > now + 86_400_000) { drop("viejo"); continue; } if (mentionsMinors(item.text)) { drop("menores"); continue; }
+  for (const [url, item] of unique) { if (item.posted > now + 86_400_000) { drop("viejo"); continue; } if (tooYoungToGoOut(item.text)) { drop("menores"); continue; }
     const seen = goingOut(item.text, { written: item.posted, now, place: item.group }); if ("no" in seen) { drop(seen.no); continue; } if (seen.fit < SCOUT_MIN_FIT) { drop("flojos"); continue; } if (!fresh.has(url!)) { drop("repetidos"); continue; }
     const ask = redactScoutText(item.text, 400), language = detectScoutLanguage(item.text) ?? (isScoutLanguage(arm.traits.idioma) ? arm.traits.idioma : null); if (ask.length < 12) { drop("no habla de salir"); continue; }
     leads.push({ kind: "persona", source: arm.source, url: item.url, group_name: redactScoutText(item.group, 120) || null, ...rules, language, ask_summary: ask, trip_when: null, party_size: seen.size, fit_score: seen.fit, person: `${arm.source}:${item.person}`, posted: item.posted, when: seen.when, traits: { ...arm.traits, ...(language ? { idioma: language } : {}), ...(seen.occasion ? { viaje: seen.occasion } : {}) } }); }
@@ -197,7 +197,7 @@ async function searchYoutube(arm: ScoutArm, context: ScoutContext): Promise<Scou
     const threads = await json(context, `${api}/commentThreads?${new URLSearchParams({ part: "snippet", videoId: video.id.videoId, maxResults: "100", order: "time", textFormat: "plainText" })}`, { headers }, "YouTube");
     for (const item of Array.isArray(threads?.items) ? threads.items : []) { const top = item?.snippet?.topLevelComment, text = top?.snippet?.textDisplay, person = top?.snippet?.authorChannelId?.value, posted = Date.parse(top?.snippet?.publishedAt); if (typeof text === "string" && typeof person === "string" && /^[\w.-]{5,80}$/.test(top?.id) && Number.isFinite(posted)) candidates.push({ text, person, posted, group: String(video.snippet.title), url: `https://www.youtube.com/watch?v=${video.id.videoId}&lc=${top.id}` }); }
   }
-  return sort(candidates, arm, context, { rules_state: "allowed", rules_note: "Leí la política de spam de YouTube (2 ene): prohíbe comentarios en masa, repetidos o engañosos. No dice nada de una respuesta útil que nombra tu app. Por eso va sin enlace y distinta cada vez." });
+  return sort(candidates, arm, context, { rules_state: "unknown", rules_note: "Aquí solo busco: no escribo nada hasta que digas que sí. YouTube prohíbe comentarios en masa, repetidos o engañosos, y no dice nada de una respuesta útil que nombra tu app." });
 }
 const BLUESKY = "https://bsky.social/xrpc";
 export async function blueskySession(web: Pick<ScoutWeb, "fetch">, env: Env): Promise<{ did: string; token: string }> {

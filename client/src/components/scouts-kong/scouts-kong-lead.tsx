@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { agoWords } from "@shared/scouts-kong-people";
+import { agoWords, type RoughAge } from "@shared/scouts-kong-people";
 import { kongAgo } from "@shared/kong-crew";
 import { scoutWordsToConfirm, linkHost, MANY_IN_A_GROUP, saysKongIsMine, sourceName, type ScoutLead, type ScoutState, type ScoutWordRule } from "./scouts-kong-data";
 import { chip, field, main, quiet, textLink, wrap } from "./scouts-kong-style";
@@ -11,11 +11,11 @@ const REASONS = [["no viene a Miami", "No viene a Miami"], ["viejo", "Viejo"], [
 export const SAID_NO = "dijo que no";
 
 export type ScoutEdit = { text: string; /** Version of the answer he started from. */ base: number | null };
-export type ScoutWork = "state" | "draft" | "write" | "rules" | "send" | "recent";
+export type ScoutWork = "state" | "draft" | "write" | "rules" | "send" | "age";
 type Props = {
   lead: ScoutLead; now: number; /** His list; null = it could not be read. */ words: ScoutWordRule[] | null; stopped: boolean; busy: ScoutWork | null; error: string; edit: ScoutEdit | null; /** Posted today in this same group; null = not known. */ posted: number | null;
   /** The answer to a real sending was lost: only he can say whether it went out. */ doubt: boolean; /** It came back and can be sent again. */ back: boolean;
-  onEdit: (edit: ScoutEdit | null) => void; onState: (to: ScoutState, reason?: string) => void; onRecent: (recent: boolean) => void; onSave: () => void; onWrite: () => void; onRules: (state: "allowed" | "forbidden") => void;
+  onEdit: (edit: ScoutEdit | null) => void; onState: (to: ScoutState, reason?: string) => void; onAge: (said: RoughAge) => void; onSave: () => void; onWrite: () => void; onRules: (state: "allowed" | "forbidden") => void;
   /** `agreed`: it has a word of his list and he said yes to it with a tap of its own. */ onSend: (words: string, base: number | null, agreed: boolean) => void; /** He copied it to post it himself. False when the tap does not count. */ onCopied: (words: string, base: number | null, agreed: boolean) => boolean; onPosted: (words: string, base: number | null, agreed: boolean) => void; onUnqueue: () => void; onAnswer: (sent: boolean) => void;
 };
 
@@ -30,10 +30,10 @@ export function copyNow(words: string) {
 const shown = (url: string) => { const { pathname } = new URL(url); return `${linkHost(url)}${pathname === "/" ? "" : pathname}`; };
 
 /** What strangers wrote is always plain text: never HTML, and never a link made from it. */
-export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, edit, posted, doubt, back, onEdit, onState, onRecent, onSave, onWrite, onRules, onSend, onCopied, onPosted, onUnqueue, onAnswer }: Props) {
+export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, edit, posted, doubt, back, onEdit, onState, onAge, onSave, onWrite, onRules, onSend, onCopied, onPosted, onUnqueue, onAnswer }: Props) {
   const id = useId(), [asking, setAsking] = useState(false), [copied, setCopied] = useState<boolean | null>(null), [agreedTo, setAgreedTo] = useState<string | null>(null);
   const unsure = lead.bucket === "edad" && lead.state === "encontrado" && !lead.partner, allowed = lead.rules === "allowed", draft = allowed ? lead.draft : null, off = busy !== null, pending = (lead.state === "encontrado" || (lead.state === "aprobado" && back)) && !doubt, queued = lead.state === "aprobado" && !back && !doubt, words = edit?.text ?? draft?.text ?? "", base = edit ? edit.base : draft?.version ?? null;
-  const facts = [!lead.nights.length && lead.trip, lead.party && (/^\d+$/.test(lead.party) ? `${lead.party} ${lead.party === "1" ? "persona" : "personas"}` : lead.party), lead.partner ? lead.foundAt && Number.isFinite(Date.parse(lead.foundAt)) && `encontrada ${kongAgo(lead.foundAt, now)}` : lead.posted && Number.isFinite(Date.parse(lead.posted)) ? `escribió ${agoWords(Date.parse(lead.posted), now)}` : unsure ? null : "no consta cuándo escribió"].filter(Boolean);
+  const facts = [!lead.nights.length && lead.trip, lead.party && (/^\d+$/.test(lead.party) ? `${lead.party} ${lead.party === "1" ? "persona" : "personas"}` : lead.party), lead.partner ? lead.foundAt && Number.isFinite(Date.parse(lead.foundAt)) && `encontrada ${kongAgo(lead.foundAt, now)}` : lead.posted && Number.isFinite(Date.parse(lead.posted)) ? `escribió ${lead.postedAbout ? "como mucho " : ""}${agoWords(Date.parse(lead.posted), now)}` : unsure ? null : "no consta cuándo escribió"].filter(Boolean);
   const again = async () => { let done = copyNow(words); if (!done) try { await navigator.clipboard.writeText(words); done = true; } catch { /* Said below. */ } setCopied(done); return done; };
   /** He posts it himself: copied and opened inside the tap, because a phone does not wait for the server. */
   const byHand = (style: string) => lead.url ? <a href={lead.url} target="_blank" rel="noopener noreferrer nofollow" className={style} onClick={event => {
@@ -61,7 +61,7 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
     {partner && <p className="mt-2 text-[15px] leading-snug text-[#c4bfd2] [overflow-wrap:anywhere]">{partner.email ? `Correo del negocio: ${partner.email}. ` : partner.contact ? `${partner.looked ? "No vi un correo general en su web." : "Todavía no busqué su correo."} Su página de contacto: ${shown(partner.contact)}. ` : partner.looked ? "No vi un correo general ni página de contacto en su web. " : "Todavía no busqué su correo. "}{partner.checked === "viva" ? "Su web abre." : partner.checked === "no_abre" ? "Su web no abre." : "Su web está sin comprobar."}</p>}
     {openLink(`${textLink} mt-1`)}
 
-    {unsure && <div className="mt-3 rounded-2xl border-2 border-[#ffb648] px-4 py-3" data-testid="scout-recent"><p className="text-base font-semibold">¿Es de hace menos de un mes?</p><p className="mt-0.5 text-[15px] leading-snug text-[#c4bfd2]">No dice cuándo se escribió. Si es más viejo, no se le escribe.</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" disabled={off} onClick={() => onRecent(true)} className={main}>{busy === "recent" ? "Guardando…" : "Sí"}</button><button type="button" disabled={off} onClick={() => onRecent(false)} className={quiet}>No</button></div></div>}
+    {unsure && <div className="mt-3 rounded-2xl border-2 border-[#ffb648] px-4 py-3" data-testid="scout-age"><p className="text-base font-semibold">¿De cuándo es ese mensaje, más o menos?</p><p className="mt-0.5 text-[15px] leading-snug text-[#c4bfd2]">No lo dice. A los de hace más de un mes no se les escribe.</p><div className="mt-3 grid grid-cols-2 gap-2">{([["hoy", "De hoy"], ["semana", "Últimos 7 días"], ["mes", `Este mes, desde el 1 de ${new Intl.DateTimeFormat("es", { month: "long", timeZone: "America/New_York" }).format(now)}`], ["viejo", "Más viejo o no sé"]] as const).map(([said, label]) => <button key={said} type="button" disabled={off} onClick={() => onAge(said)} className={quiet}>{label}</button>)}</div></div>}
     {allowed && pending && !unsure && <form className="mt-1" onSubmit={event => { event.preventDefault(); if (edit) onSave(); }}>
       {edit && lead.draft && edit.base !== lead.draft.version && <div role="status" className="mb-3 rounded-2xl border border-[#ffb648] px-4 py-3 text-[15px]"><p className="font-semibold text-[#ffcf8a]">Esta respuesta cambió en otro sitio. Ahora dice:</p><p dir="auto" className={`mt-1 ${wrap}`}>{lead.draft.text}</p><p className="mt-2 text-[#c4bfd2]">Lo tuyo sigue abajo.</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" className={chip} onClick={() => onEdit({ text: edit.text, base: lead.draft!.version })}>Usar lo mío</button><button type="button" className={chip} onClick={() => onEdit(null)}>Usar la nueva</button></div></div>}
       <label className="block text-sm text-[#c4bfd2]" htmlFor={`${id}-text`}>Tu respuesta. Puedes cambiarla aquí mismo.</label>

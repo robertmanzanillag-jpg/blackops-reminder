@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Link } from "wouter";
+import type { RoughAge } from "@shared/scouts-kong-people";
 import { kongAgo } from "@shared/kong-crew";
 import { plain, postedToday, sayError, SCOUT_STATES, ScoutError, scoutsApi, searchToday, sourceName, usd, type ScoutLead, type ScoutPage, type ScoutState, type ScoutSummary } from "@/components/scouts-kong/scouts-kong-data";
 import { SAID_NO, ScoutLeadCard, STATE_WORDS, type ScoutEdit, type ScoutWork } from "@/components/scouts-kong/scouts-kong-lead";
@@ -13,7 +14,7 @@ import { chip, field, focus, main, quiet, textLink, wrap } from "@/components/sc
 // The owner's screen of "Scouts KONG". Nothing goes out without his tap: one tap, one person, the text he has in front.
 const Robots = lazy(() => import("@/components/scouts-kong/scouts-kong-robots").catch(() => ({ default: () => null })));
 type Filter = ScoutState | "todas" | "fecha" | "edad";
-const FILTERS: ReadonlyArray<readonly [Filter, string]> = [["encontrado", "Pendientes"], ["fecha", "Preguntar fecha"], ["edad", "¿Reciente?"], ["aprobado", "Por publicar"], ["enviado", "Enviados"], ["respondio", "Respondieron"], ["entro_kong", "Entraron"], ["descartado", "Descartadas"], ["todas", "Todas"]];
+const FILTERS: ReadonlyArray<readonly [Filter, string]> = [["encontrado", "Pendientes"], ["fecha", "Preguntar fecha"], ["edad", "¿De cuándo es?"], ["aprobado", "Por publicar"], ["enviado", "Enviados"], ["respondio", "Respondieron"], ["entro_kong", "Entraron"], ["descartado", "Descartadas"], ["todas", "Todas"]];
 /** A tap that can still be undone. */
 type Toast = { id: string; lead: ScoutLead; text: string };
 type Back = { lead: ScoutLead; why: string; doubt: boolean };
@@ -165,9 +166,9 @@ export default function ScoutsKongPage() {
     const fresh = await change(lead, "state", async () => scoutsApi.state(lead.state === "encontrado" ? (await scoutsApi.state(lead, "aprobado", undefined, true)).lead : lead, "enviado"), "enviado");
     if (fresh) { setEdit(lead.id, null); leave(fresh); showToast(fresh, "Enviado"); }
   }
-  async function recentOrNot(lead: ScoutLead, recent: boolean) {
-    const fresh = await change(lead, "recent", () => scoutsApi.recent(lead, recent), recent ? undefined : "descartado"); if (!fresh) return;
-    if (!recent) { leave(fresh); return showToast(fresh, "Descartada"); } setNotice(fresh.bucket === "fecha" ? "Pasó a “Preguntar fecha”." : fresh.bucket === "espera" ? "Guardada. Sube sola cuando KONG tenga algo esas noches." : "Pasó a “Pendientes”."); setPinned(null); setAt(0); void client.resetQueries({ queryKey: key });
+  async function sayAge(lead: ScoutLead, said: RoughAge) {
+    const fresh = await change(lead, "age", () => scoutsApi.age(lead, said)); if (!fresh) return;
+    if (fresh.state === "descartado") { leave(fresh); return showToast(fresh, "Descartada"); } setNotice(fresh.bucket === "fecha" ? "Pasó a “Preguntar fecha”." : fresh.bucket === "espera" ? "Guardada. Sube sola cuando KONG tenga algo esas noches." : "Pasó a “Pendientes”."); setPinned(null); setAt(0); void client.resetQueries({ queryKey: key });
   }
   async function save(lead: ScoutLead) { const edit = editOf(lead); if (edit && await change(lead, "draft", () => scoutsApi.draft({ ...lead, draft: lead.draft && { ...lead.draft, version: edit.base } }, edit.text))) setEdit(lead.id, null); }
   async function halt(next: boolean) {
@@ -176,7 +177,7 @@ export default function ScoutsKongPage() {
   }
 
   const card = (lead: ScoutLead, back?: Back) => <ScoutLeadCard key={lead.id} lead={lead} now={now} words={sheet.data ? sheet.data.words : sheet.isError ? null : []} stopped={stopped} busy={busy[lead.id] ?? null} error={errors[lead.id] ?? ""} edit={editOf(lead)} posted={postedToday(summary.data, lead)} doubt={back?.doubt ?? false} back={!!back && !back.doubt}
-    onEdit={edit => setEdit(lead.id, edit)} onState={(to, reason) => void move(lead, to, reason)} onRecent={recent => void recentOrNot(lead, recent)} onSave={() => void save(lead)} onWrite={() => void change(lead, "write", () => scoutsApi.write(lead))} onRules={state => void change(lead, "rules", () => scoutsApi.rules(lead, state))} onSend={(words, base, agreed) => void send(lead, words, base, false, agreed)} onCopied={(words, base, agreed) => send(lead, words, base, true, agreed)} onPosted={(words, base, agreed) => void postedByHim(lead, words, base, agreed)} onUnqueue={() => void unqueue(lead)} onAnswer={sent => void answer(lead, sent)} />;
+    onEdit={edit => setEdit(lead.id, edit)} onState={(to, reason) => void move(lead, to, reason)} onAge={said => void sayAge(lead, said)} onSave={() => void save(lead)} onWrite={() => void change(lead, "write", () => scoutsApi.write(lead))} onRules={state => void change(lead, "rules", () => scoutsApi.rules(lead, state))} onSend={(words, base, agreed) => void send(lead, words, base, false, agreed)} onCopied={(words, base, agreed) => send(lead, words, base, true, agreed)} onPosted={(words, base, agreed) => void postedByHim(lead, words, base, agreed)} onUnqueue={() => void unqueue(lead)} onAnswer={sent => void answer(lead, sent)} />;
   const totals = summary.data?.totals, left = totals && totals.encontrado !== null ? totals.encontrado : null, outbox = summary.data?.outbox ?? null;
   const robots = !summary.data || !summary.data.run || stopped || !summary.data.enabled ? "sin datos" as const : summary.data.run.state === "failed" ? "problema" as const : searchToday(summary.data).today ? "trabajando" as const : "parado" as const;
   const more = hasNextPage && <button type="button" disabled={isFetching} onClick={() => void fetchNextPage()} className={`${quiet} mt-4 w-full`}>{isFetching ? "Cargando…" : q && !searched ? "Buscar en más" : "Ver más"}</button>;
@@ -195,7 +196,7 @@ export default function ScoutsKongPage() {
       </div>
 
       <section aria-label="Conversaciones" className="mt-5 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-14">
-        {summary.data && <PartnersAway count={summary.data.lists.negocio} onDone={() => { reread(); void client.resetQueries({ queryKey: key }); }} />}{summary.data && <TurnOnSources sources={summary.data.sources} />}
+        {summary.data && <PartnersAway count={summary.data.lists.negocio} away={summary.data.lists.away} onDone={() => { reread(); void client.resetQueries({ queryKey: key }); }} />}{summary.data && <TurnOnSources sources={summary.data.sources} />}
         {(waiting.length > 0 || (returned > 0 && attention.isError)) && <section aria-labelledby="scouts-attention" data-testid="scouts-attention" className="mb-5 rounded-2xl border-2 border-[#ff8089] px-4 pb-1 pt-3"><h2 id="scouts-attention" className="text-lg font-semibold">Necesitan tu atención</h2>
           {attention.isError && returned > 0 && <p role="alert" className="py-2 text-[15px]">No se pudieron leer las que volvieron. <button type="button" onClick={() => void attention.refetch()} className={textLink}>Volver a leer</button></p>}
           <ul role="list" aria-live="polite" className="divide-y divide-[#25212f]">{waiting.map(back => <li key={back.lead.id}>{row(back.lead, <strong className={`font-semibold ${back.doubt ? "text-[#ffcf8a]" : "text-[#ffb3b8]"}`}>{back.doubt ? "Sin confirmar. " : ""}{back.why}</strong>, () => card(back.lead, back))}</li>)}</ul></section>}
