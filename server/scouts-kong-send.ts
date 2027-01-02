@@ -62,6 +62,7 @@ function obstacle(lead: ScoutLeadRow, stopped: boolean): ScoutError | null {
   if (!["encontrado", "aprobado"].includes(lead.state)) return new ScoutError(lead.state === "descartado" ? "CAMBIO_INVALIDO" : "YA_ENVIADO", lead.state === "descartado" ? "Este lead está descartado." : "A este lead ya se le escribió.");
   if (lead.rules_state !== "allowed") return new ScoutError(lead.rules_state === "forbidden" ? "REGLAS_PROHIBEN" : "REGLAS_SIN_LEER", lead.rules_state === "forbidden" ? "Las reglas de ese grupo no dejan hablar de un negocio propio." : "Primero di si las reglas del grupo lo permiten.");
   if (lead.partner && lead.partner.checked !== "viva") return new ScoutError("SIN_COMPROBAR", "La página de ese negocio todavía no está comprobada.");
+  if (lead.draft?.stale) return new ScoutError("OFERTA_VIEJA", `${lead.draft.stale} Escríbelo de nuevo o espera: la oficina lo cambia en su próxima vuelta.`);
   if (lead.last_send?.result === "unconfirmed") return new ScoutError("SIN_CONFIRMAR", "Ya se intentó y no sé si llegó. No se repite: míralo y, si salió, márcalo como enviado.");
   return lead.partner || lead.canonical_url ? null : new ScoutError("SIN_ENLACE", "Este lead no tiene enlace: copia el texto y publícalo donde lo encontraste.");
 }
@@ -121,7 +122,7 @@ export async function sendScoutLead(deps: Omit<ScoutSendDeps, "posts">, id: stri
     if (row && ["refused", "failed", "expired"].includes(row.state)) throw new ScoutError("NO_SALIO", row.reason ?? REFUSED);
     // Already tapped: whatever it is doing, it does it once.
     if (row && row.state !== "opened") return null; if (past && ["queued", "sending", "sent"].includes(past.result)) return null; if (row && row.text_sha === scoutSha(text) && lead.state === "aprobado") return null;
-    const traffic = await readScoutTraffic(c, owner, at), stop = obstacle(lead, own.stopped) ?? scoutTextProblem(lead, text) ?? scoutWordsConsent(text, own.words_json, lead.ask_summary, input.words_ok === true) ?? brake(lead, way, traffic); if (stop) throw stop;
+    const traffic = await readScoutTraffic(c, owner, at), stop = obstacle(lead.draft?.stale && lead.draft.text !== text ? { ...lead, draft: { ...lead.draft, stale: null } } : lead, own.stopped) ?? scoutTextProblem(lead, text) ?? scoutWordsConsent(text, own.words_json, lead.ask_summary, input.words_ok === true) ?? brake(lead, way, traffic); if (stop) throw stop;
     // The exact words on his screen: the latest text, or the ones he has just changed, which are kept first. That version is what goes out.
     store.fresh(lead, input.draft_version); let version = lead.draft?.version ?? 0; if (lead.draft?.text !== text) version = await store.addDraft(c, lead, text, true, at);
     if (await saidNo(c, store, owner, own.salt, lead)) throw new ScoutError("BAJA", GOODBYE);

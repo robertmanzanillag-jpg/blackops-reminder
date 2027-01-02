@@ -19,7 +19,7 @@ type Props = {
 };
 
 /** Inside the tap itself: a phone only lets a page copy and open at that moment. */
-function copyNow(words: string) {
+export function copyNow(words: string) {
   const area = document.createElement("textarea"), back = document.activeElement as HTMLElement | null; let done = false;
   area.value = words; area.readOnly = true; area.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px"; document.body.append(area); area.focus({ preventScroll: true }); area.select(); area.setSelectionRange(0, words.length);
   try { done = document.execCommand("copy"); } catch { /* The caller tries the other way. */ } area.remove(); back?.focus({ preventScroll: true }); return done;
@@ -32,7 +32,7 @@ const shown = (url: string) => { const { pathname } = new URL(url); return `${li
 export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, edit, posted, doubt, back, onEdit, onState, onSave, onWrite, onRules, onSend, onCopied, onPosted, onUnqueue, onAnswer }: Props) {
   const id = useId(), [asking, setAsking] = useState(false), [copied, setCopied] = useState<boolean | null>(null), [agreedTo, setAgreedTo] = useState<string | null>(null);
   const allowed = lead.rules === "allowed", draft = allowed ? lead.draft : null, off = busy !== null, pending = (lead.state === "encontrado" || (lead.state === "aprobado" && back)) && !doubt, queued = lead.state === "aprobado" && !back && !doubt, words = edit?.text ?? draft?.text ?? "", base = edit ? edit.base : draft?.version ?? null;
-  const facts = [lead.trip, lead.party && (/^\d+$/.test(lead.party) ? `${lead.party} ${lead.party === "1" ? "persona" : "personas"}` : lead.party), lead.foundAt && Number.isFinite(Date.parse(lead.foundAt)) && `encontrada ${kongAgo(lead.foundAt, now)}`].filter(Boolean);
+  const facts = [!lead.nights.length && lead.trip, lead.party && (/^\d+$/.test(lead.party) ? `${lead.party} ${lead.party === "1" ? "persona" : "personas"}` : lead.party), lead.foundAt && Number.isFinite(Date.parse(lead.foundAt)) && `encontrada ${kongAgo(lead.foundAt, now)}`].filter(Boolean);
   const again = async () => { let done = copyNow(words); if (!done) try { await navigator.clipboard.writeText(words); done = true; } catch { /* Said below. */ } setCopied(done); return done; };
   /** He posts it himself: copied and opened inside the tap, because a phone does not wait for the server. */
   const byHand = (style: string) => lead.url ? <a href={lead.url} target="_blank" rel="noopener noreferrer nofollow" className={style} onClick={event => {
@@ -55,6 +55,7 @@ export function ScoutLeadCard({ lead, now, words: rules, stopped, busy, error, e
     <p className="text-sm text-[#c4bfd2] [overflow-wrap:anywhere]"><bdi className="font-semibold text-white">{partner?.name || lead.group || "Grupo sin nombre"}</bdi>{partner && ", aliado"}{lead.source && <>, <bdi>{sourceName(lead.source)}</bdi></>}. <span className="text-[#c9b2ff]">{doubt ? "Sin confirmar" : pending ? "Pendiente" : STATE_WORDS[lead.state]}</span></p>
     <h2 id={`${id}-ask`} tabIndex={-1} data-scout-title="" dir="auto" className={`mt-1.5 text-xl font-bold leading-snug outline-none ${wrap}`}>{lead.ask || (partner ? "No se pudo resumir lo que ofrece. Abre su web." : "No se pudo resumir lo que pide. Abre la conversación.")}</h2>
     {facts.length > 0 && <p className="mt-1.5 text-sm text-[#c4bfd2] [overflow-wrap:anywhere]">{facts.join(" · ")}</p>}
+    {!partner && lead.state === "encontrado" && <p data-testid="scout-dates" className="mt-2 text-[15px] leading-snug [overflow-wrap:anywhere]">{lead.nights.length > 0 ? <><strong className="text-[#8be0b0]">Viene: {lead.trip}</strong> → KONG tiene: {lead.nights.map(night => `${night.venue}${night.list ? " (guestlist)" : ""}`).join(", ")}.</> : lead.bucket === "fecha" ? <span className="text-[#ffcf8a]">No dijo la fecha: el mensaje se la pregunta.</span> : lead.bucket === "espera" ? <span className="text-[#ffcf8a]">KONG todavía no tiene nada para esas fechas.</span> : null}</p>}
     {allowed && <p className={`mt-2 text-[15px] leading-snug text-[#c4bfd2] ${wrap}`}><span className="text-[#8be0b0]">Deja promocionar.</span> {lead.rulesNote}</p>}
     {partner && <p className="mt-2 text-[15px] leading-snug text-[#c4bfd2] [overflow-wrap:anywhere]">{partner.email ? `Correo del negocio: ${partner.email}. ` : partner.contact ? `${partner.looked ? "No vi un correo general en su web." : "Todavía no busqué su correo."} Su página de contacto: ${shown(partner.contact)}. ` : partner.looked ? "No vi un correo general ni página de contacto en su web. " : "Todavía no busqué su correo. "}{partner.checked === "viva" ? "Su web abre." : partner.checked === "no_abre" ? "Su web no abre." : "Su web está sin comprobar."}</p>}
     {openLink(`${textLink} mt-1`)}

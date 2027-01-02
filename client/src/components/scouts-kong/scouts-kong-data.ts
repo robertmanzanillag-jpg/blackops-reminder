@@ -1,3 +1,4 @@
+import { splitConversations } from "@shared/scouts-kong-people";
 import type { ScoutWordRule } from "@shared/scouts-kong-words";
 /** What the server of "Scouts KONG" answers, read with care: a missing number is null (not measured), never 0. */
 export const SCOUT_STATES = ["encontrado", "aprobado", "enviado", "respondio", "entro_kong", "descartado"] as const;
@@ -8,12 +9,16 @@ export type ScoutLead = {
   state: ScoutState; discardReason: string; foundAt: string | null; draft: { text: string; version: number | null } | null; draftMissing: string; joinedBy: string; undoTo: ScoutState | null;
   /** `directo` and `correo` really send; `cola` waits to be posted with him in front; `asistido`, he copies and posts it himself. */ send: { mode: "directo" | "correo" | "cola" | "asistido"; /** The server's own words for the button. */ label: string; queued: boolean; /** His last tap ended without going out: the next one is a new one. */ over: boolean; undoUntil: string | null; ready: boolean; why: string; footer: string; subject: string; max: number | null }; unconfirmed: boolean; /** It came back: why, in plain words. */ attention: string | null;
   /** A business that brings groups, with its public data. */ partner: { name: string; website: string | null; contact: string | null; email: string; /** Its site was already looked at for an address. */ looked: boolean; checked: string } | null;
+  /** With a date and something in KONG for it, without a date, or with a date for which KONG has nothing yet. */ bucket: "lista" | "fecha" | "espera"; /** What KONG has for those dates. */ nights: { title: string; venue: string; day: string; list: string }[];
 };
+/** One text to paste in one group of Facebook, today. */
+export type ScoutGroupPost = { key: string; name: string; url: string; rule: string; text: string; done: boolean };
 export type ScoutSource = { source: string; state: string; reason: string; found: number | null };
 export type ScoutSummary = {
   enabled: boolean; stopped: boolean; day: string; found: number | null; sent: number | null; replied: number | null; joined: number | null; goal: { target: number | null; why: string };
   budget: { allowed: number | null; spent: number | null; why: string }; totals: Record<ScoutState, number | null>; /** Waiting for the next round, and the ones that came back. */ outbox: number | null; attention: number | null; posted: { day: string; source: string; group: string; count: number }[] | null;
   run: { day: string; startedAt: string | null; finishedAt: string | null; state: string; sources: ScoutSource[] } | null;
+  /** How many wait in each list. */ lists: { fecha: number; espera: number; negocio: number }; sources: { id: string; label: string; on: boolean; steps: { text: string; url: string }[] }[];
 };
 export type ScoutPage = { leads: ScoutLead[]; next: string | null; searched: boolean };
 export type ScoutSite = { id: string; domain: string; why: string; terms: string; robots: string; state: string };
@@ -41,7 +46,8 @@ export function readLead(value: unknown): ScoutLead | null {
     draft: draftText.trim() ? { text: draftText, version: count(draft.version) } : null, draftMissing: text(row.draft_missing), joinedBy: text(row.joined_by), undoTo: stateOf(row.undo_to),
     // A label that promises to send is never believed where nothing is sent.
     send: { mode, label: mode === "asistido" ? "Copiar y abrir" : text(send.label) || (mode === "cola" ? "Enviar (sale en la próxima tanda)" : "Enviar"), queued: raw(send.last).result === "queued", over: ["cancelled", "refused", "failed", "expired"].includes(text(raw(send.last).result)), undoUntil: text(send.undo_until) || null, ready: send.can !== false, why: text(send.why), footer: text(send.footer), subject: text(send.subject), max: count(send.max_length) }, unconfirmed: raw(send.last).result === "unconfirmed", attention: row.attention ? text(row.attention) || text(raw(row.attention).why) || "No salió y no se sabe por qué." : null,
-    partner: row.kind === "aliado" ? { name: text(partner.name), website: safeLink(partner.website), contact: safeLink(partner.contact_url), email: text(partner.email), checked: text(partner.checked), looked: partner.contact_seen === true } : null };
+    partner: row.kind === "aliado" ? { name: text(partner.name), website: safeLink(partner.website), contact: safeLink(partner.contact_url), email: text(partner.email), checked: text(partner.checked), looked: partner.contact_seen === true } : null,
+    bucket: row.bucket === "fecha" || row.bucket === "espera" ? row.bucket : "lista", nights: list(row.nights).map(raw).map(night => ({ title: text(night.title), venue: text(night.venue), day: text(night.day), list: text(night.list) })).filter(night => night.venue) };
 }
 const strange = () => new ScoutError(500, "RARO", "El servidor contestó algo que no entiendo.");
 function readPage(body: Raw): ScoutPage {
@@ -55,7 +61,8 @@ export function readSummary(value: unknown): ScoutSummary {
     budget: { allowed: count(budget.allowed_usd), spent: count(budget.spent_usd), why: text(budget.why) },
     totals: Object.fromEntries(SCOUT_STATES.map(state => [state, count(totals[state])])) as ScoutSummary["totals"], outbox: count(body.outbox) ?? count(raw(body.queue).waiting), attention: count(body.attention),
     posted: Array.isArray(body.posted) ? body.posted.map(raw).map(row => ({ day: text(row.day), source: text(row.source), group: text(row.group_name), count: count(row.count) ?? 0 })).filter(row => row.count > 0) : null,
-    run: run && { day: text(run.day_miami), startedAt: text(run.started_at) || null, finishedAt: text(run.finished_at) || null, state: text(run.state), sources: list(run.sources).map(raw).map(row => ({ source: text(row.source) || "Una fuente", state: text(row.state), reason: text(row.reason), found: count(row.found) })) } };
+    run: run && { day: text(run.day_miami), startedAt: text(run.started_at) || null, finishedAt: text(run.finished_at) || null, state: text(run.state), sources: list(run.sources).map(raw).map(row => ({ source: text(row.source) || "Una fuente", state: text(row.state), reason: text(row.reason), found: count(row.found) })) },
+    lists: { fecha: count(raw(body.lists).fecha) ?? 0, espera: count(raw(body.lists).espera) ?? 0, negocio: count(raw(body.lists).negocio) ?? 0 }, sources: list(body.sources).map(raw).map(row => ({ id: text(row.id), label: text(row.label), on: row.on === true, steps: list(row.steps).map(raw).map(step => ({ text: text(step.text), url: safeLink(step.url) ?? "" })).filter(step => step.text) })) };
 }
 export function readLearned(value: unknown): ScoutLearned {
   const body = raw(value); if (!Array.isArray(body.rows) || !Array.isArray(body.proposals)) throw strange();
@@ -90,8 +97,9 @@ export { scoutWordsToConfirm, saysKongIsMine, type ScoutWordRule } from "@shared
 /** One conversation per block, split by a line of dashes; the first lines may say the link, the group, the person and whether the rules were read. */
 export type PastedBlock = { raw: string; problem: string; body: { text: string; url?: string; group_name?: string; person?: string; rules?: "allowed" | "forbidden" } };
 export function readPasted(words: string): PastedBlock[] {
-  return words.split(/^[ \t]*-{3,}[ \t]*$/m).map(block => block.trim()).filter(Boolean).map(block => {
-    const lines = block.split(/\r?\n/), body: PastedBlock["body"] = { text: "" }; let problem = "", at = 0;
+  return splitConversations(words).map(block => {
+    // The link may come after what was written: it is the same as at the top.
+    const given = block.split(/\r?\n/), last = given.length > 1 && /^\s*https?:\/\/\S+\s*$/i.test(given[given.length - 1]) && !given.slice(0, -1).some(line => /^\s*(?:(?:enlace|link)\s*:|https?:\/\/\S+\s*$)/i.test(line)), lines = last ? [given[given.length - 1], ...given.slice(0, -1)] : given, body: PastedBlock["body"] = { text: "" }; let problem = "", at = 0;
     for (; at < lines.length; at++) {
       const line = lines[at].trim(), named = /^(enlace|link|grupo|persona|reglas)\s*:\s*(.*)$/i.exec(line), bare = !named && /^https?:\/\/\S+$/i.test(line) && !body.url;
       if (!line) continue; if (!named && !bare) break;
@@ -136,12 +144,15 @@ export const scoutsApi = {
   /** Is it on in this server? The office shows its button only then. */
   enabled: async (signal?: AbortSignal) => (await call("enabled", undefined, signal)).enabled === true,
   summary: async (signal?: AbortSignal) => readSummary(await call("summary", undefined, signal)),
-  leads: async (state: ScoutState | null, q: string, cursor: string | null, signal?: AbortSignal) => {
-    const query = new URLSearchParams(); if (state) query.set("state", state); if (q) query.set("q", q); if (cursor) query.set("cursor", cursor); const tail = query.toString();
+  leads: async (state: ScoutState | "fecha" | null, q: string, cursor: string | null, signal?: AbortSignal) => {
+    const query = new URLSearchParams(); if (state) query.set("state", state === "fecha" ? "encontrado" : state); if (state === "fecha") query.set("list", "fecha"); if (q) query.set("q", q); if (cursor) query.set("cursor", cursor); const tail = query.toString();
     return readPage(await call(`leads${tail ? `?${tail}` : ""}`, undefined, signal));
   },
   attention: async (signal?: AbortSignal) => readPage(await call("leads?attention=1", undefined, signal)).leads.filter(lead => lead.attention !== null || lead.unconfirmed),
   learned: async (signal?: AbortSignal) => readLearned(await call("learning", undefined, signal)),
+  discardPartners: async () => count((await call("partners/discard", {}, undefined, 60_000)).discarded) ?? 0,
+  posts: async (signal?: AbortSignal): Promise<{ posts: ScoutGroupPost[]; why: string }> => { const body = await call("posts", undefined, signal, 30_000); return { posts: list(body.posts).map(raw).flatMap(row => { const url = safeLink(row.url); return url && text(row.key) && text(row.text) ? [{ key: text(row.key), name: text(row.name) || "Grupo", url, rule: text(row.rule), text: text(row.text), done: row.done === true }] : []; }), why: text(body.why) || "Hoy no hay nada para publicar." }; },
+  markPost: async (key: string, done: boolean) => { await call("posts", { key, done }, undefined, 30_000); },
   facts: async (signal?: AbortSignal): Promise<{ facts: string[]; words: ScoutWordRule[] }> => { const body = await call("facts", undefined, signal);
     return { facts: list(body.facts).map(text).filter(Boolean), words: list(body.words).map(raw).map(row => ({ never: list(row.never).map(text).filter(Boolean), say: { en: text(raw(row.say).en), es: text(raw(row.say).es) } })).filter(row => row.never.length) }; },
   saveWords: async (words: ScoutWordRule[]) => { await call("words", { words }); },

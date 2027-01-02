@@ -16,9 +16,9 @@ export const SCOUT_GOAL = 100;
 export const SCOUT_KEEP_DAYS = 90;
 /** YouTube lets its data be kept 30 days without refreshing it. */
 export const SCOUT_YOUTUBE_DAYS = 30;
-export const SCOUT_MIN_FIT = 50;
+export const SCOUT_MIN_FIT = 45;
 /** Only these get a draft by themselves; the rest get one when the owner asks for it. */
-export const SCOUT_DRAFT_FIT = 75;
+export const SCOUT_DRAFT_FIT = 60;
 export const SCOUT_MAX_AGE_DAYS = 30;
 
 const NEXT: Record<ScoutState, ScoutState | null> = { encontrado: "aprobado", aprobado: "enviado", enviado: "respondio", respondio: "entro_kong", entro_kong: null, descartado: null };
@@ -54,6 +54,7 @@ export function scoutThreadKey(canonical: string): string {
   return `${host}${path.toLowerCase()}${url.search}`;
 }
 
+const word = (list: string) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu");
 const PHONE = /(?:\+|00)?\(?\d[\d\s().-]{6,}\d/g, EMAIL = /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\.[\w-]+)+/gi, LINK = /(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|net|org|io|me|app|link|gg|co)\b\S*/gi, HANDLE = /(^|[\s(,;:])@[\w.]{2,}/g;
 const AGE = /\b\d{1,2}\s*(?:años?(?: de edad)?|anos?|ans|anni|years?[\s-]*olds?|y\/?o)(?![\p{L}])/giu;
 const DATE = /^\d{4}[-./]\d{1,2}[-./]\d{1,2}$|^\d{1,2}[-./]\d{1,2}[-./]\d{2,4}$/;
@@ -94,16 +95,32 @@ export const isScoutLanguage = (value: unknown): value is ScoutLanguage => (SCOU
 /** His rule: KONG is «the all-in-one app», and with context «the all-in-one nightlife app». Never one more nightlife app, and never of Miami alone. */
 const PLAIN_APP = [/(?<!\ball[- ]in[- ]one )\bnightlife (?:app|application|platform)\b/i, /\bmiami(?:['’]s)? (?:all[- ]in[- ]one )?(?:nightlife |party |events? )?app\b/i, /\bapp (?:for|about) (?:the )?(?:miami )?(?:nightlife|parties|clubs)\b/i, /\b(?:an?|one) all[- ]in[- ]one (?:nightlife )?app\b/i, /\b(?:app|aplicación|aplicativo|plataforma) (?:de|da|para|di|per) (?:la |a )?(?:vida nocturna|vida noturna|vita notturna|noche|fiestas?|festas?|sorties|vie nocturne|uscire)/iu, /\bapp de sorties\b/i, /\bapp de miami\b/i, /\buna? app todo en uno\b/i];
 export const scoutNamesKongWrong = (text: string) => PLAIN_APP.some(rule => rule.test(text));
+/** What a text to a person may not say, whoever wrote it: what was wrong with the first ones that he refused. */
+const OWNER_CLAIMS = word("(?:i|we) (?:can )?(?:manage|run|handle|host|organi[sz]e|promote|represent|bring|take|get you|put you|add you|hook you|got you|work (?:with|for)|know the (?:owner|door|promoter)s?)|(?:groups?|guests|clients|parties|tables|events) (?:that )?(?:i|we) (?:manage|run|handle|host|organi[sz]e|bring|take)|(?:my|our) (?:groups?|guest ?-?lists?|parties|party|events?|tables?|clubs?|team|promoters?)|(?:as|i['’]?m) (?:a|your|the) (?:promoter|host|concierge)|(?:manejo|manejamos|organizo|organizamos|llevo|llevamos|represento|promociono|trabajo (?:con|para)|trabajamos con|(?:te|los|las) (?:meto|pongo|anoto|consigo|llevo))|(?:mis?|nuestr[oa]s?) (?:grupos?|listas?|fiestas?|eventos?|mesas?|promotor\\p{L}*)|(?:organizo|levo|trabalho com|coloco vocês|te coloco)|(?:meus?|minhas?|noss[oa]s?) (?:grupos?|listas?|festas?|eventos?)|(?:j['’]organise|je gère|je travaille avec|je vous mets)|(?:mes|nos) (?:groupes?|soirées?|listes?)");
+const FREE_WORDS = word("free|for free|gratis|gratuit[oa]?s?|gratuitement|gratuitamente|de graça|sin pagar|sin costo|sem pagar|no cover|no charge|on the house"), ALL_IN_ONE = /all[- ]in[- ]one|todo en uno|tudo em um|tout[- ]en[- ]un|tutto in uno/i;
+export const SCOUT_PERSON_WORDS = 50;
+const WEEKDAYS: Record<ScoutLanguage, string[]> = { en: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], es: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], pt: ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"], fr: ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"], it: ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"] };
+/** Why an answer to a person may not be proposed, for whoever writes it again; null = it may. `text` is without the disclosure, which already says what KONG is. */
+export function scoutPersonProblem(text: string, language: ScoutLanguage, input: { /** The night of KONG that it has to offer; null = none, and then it asks for the date. */ night: { venue: string; weekday: number; list: "ladies" | "everyone" | "men" | null } | null; /** Every place that KONG has: none of the others is named. */ venues: readonly string[]; ask: string }): string | null {
+  const { night } = input, has = (name: string, where: string) => { const wanted = plainName(name); return wanted ? ` ${plainName(where)} `.includes(` ${wanted} `) : where.toLowerCase().includes(name.toLowerCase()); }, asks = text.match(/\?/g)?.length ?? 0, lists = /guest\s?-?list|\blistas?\b|lista de invitados|liste d['’]invités/i.test(text);
+  if (countWords(text) > SCOUT_PERSON_WORDS) return `pasa de ${SCOUT_PERSON_WORDS} palabras: una sola idea`; if (ALL_IN_ONE.test(text)) return "repite qué es KONG, que ya va dicho delante"; if (FREE_WORDS.test(text)) return "dice «free» o «gratis», que nunca se dice"; if (OWNER_CLAIMS.test(text)) return "dice que él maneja grupos, listas o fiestas, o que mete a la gente: no es verdad"; if (scoutInventsTies(text, language)) return "dice algo que nadie te contó (que lo vio, que lo conoce, que otros ya lo usan)"; if (asks > 1) return "hace más de una pregunta";
+  if (!night) { if (input.venues.some(venue => has(venue, text) && !has(venue, input.ask))) return "nombra un sitio sin saber la fecha"; if (lists) return "habla de una lista sin saber la fecha"; return asks === 1 ? null : "tiene que preguntar qué noche"; }
+  if (!has(night.venue, text)) return `no nombra el sitio de PLAN (${night.venue})`; if (input.venues.some(venue => venue !== night.venue && !has(venue, night.venue) && !has(night.venue, venue) && has(venue, text) && !has(venue, input.ask))) return "nombra otro sitio que no es el de PLAN";
+  if (WEEKDAYS[language].some((day, index) => index !== night.weekday && new RegExp(`(?<![\\p{L}])${day}s?(?![\\p{L}])`, "iu").test(text))) return "dice un día que no es el de PLAN";
+  if (lists && !night.list) return "habla de una lista y esa noche no hay ninguna abierta"; if (/complimentary|cortes[ií]a|entrée offerte|omaggio/i.test(text) && !night.list) return "promete entrada de cortesía y esa noche no hay lista"; if (lists && night.list === "ladies" && !/lad(?:y|ies)|women|girls|mujer|chicas|amigas|mulher|meninas|femmes|filles|donne|ragazze/i.test(text)) return "no dice que la lista es para mujeres"; if (lists && night.list === "men" && !/\bmen\b|guys|hombres|chicos|homens|hommes|uomini/i.test(text)) return "no dice que la lista es para hombres"; return null;
+}
 /** Goes first, in normal words: a reader must not miss who is talking (FUENTES.md). */
 export const SCOUT_OWNERSHIP: Record<ScoutLanguage, string> = { es: "Aviso: KONG es mía, la app todo en uno de vida nocturna.", en: "Full disclosure: I own KONG, the all-in-one nightlife app.", pt: "Aviso: sou o dono do KONG, o app tudo em um de vida noturna.", fr: "Je précise : KONG est à moi, l'app tout-en-un pour sortir.", it: "Premetto: KONG è mia, l'app tutto in uno per la sera." };
 /** The same to a business that does not know him: who writes, before anything else. */
 export const SCOUT_HELLO: Record<ScoutLanguage, string> = { es: "Hola, soy el dueño de KONG, la app todo en uno de vida nocturna.", en: "Hi, I own KONG, the all-in-one nightlife app.", pt: "Olá, sou o dono do KONG, o app tudo em um de vida noturna.", fr: "Bonjour, KONG est mon app, l'app tout-en-un pour sortir.", it: "Ciao, KONG è la mia app, l'app tutto in uno per la sera." };
 /** In all, with the greeting. */
 export const SCOUT_HELLO_WORDS = 70;
+/** «Club Space» and «CLUB SPACE MIAMI» are the same place. */
+const plainName = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\b(?:miami|beach|nightclub|the)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 const countWords = (text: string) => text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
 const ANSWERS = /^[¡¿\s]*(?:yes|yeah|sure|absolutely|of course|certainly|great question|thanks? (?:you )?(?:for|so)|(?:we|i)(?:['’]d| would) (?:be (?:glad|happy|delighted)|love) to|(?:we|i)(?:['’]re| are|['’]m| am) (?:glad|happy) to|happy to|glad to|start (?:by|with)|begin (?:by|with)|first,? (?:confirm|decide|check)|sí|claro|por supuesto|gracias por|con gusto|encantad[oa]s?|empie(?:za|cen|ce)|lo primero|sim|obrigad[oa] (?:por|pel[oa])|com prazer|comece|oui|bien sûr|merci (?:de|pour)|commencez|certo|grazie per|volentieri|inizi)(?![\p{L}])/iu;
 /** What nobody told the machine: that he saw, followed or tried them, that somebody spoke of them, that there are shared clients, or that others like them are already in KONG. */
-const word = (list: string) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu"), CLAIMS: readonly RegExp[] = [
+const CLAIMS: readonly RegExp[] = [
   word("(?:i|we)(?:['’]ve| have|['’]m| am|['’]re| are|['’]d| had)?(?: (?:just|recently|really|always|often|been|also|personally|both|all|once))* (?:saw|seen|see that|notice[d]?|came across|come across|stumbled|found|read|heard|hear|love[d]?|loving|like[d]? (?:your|what)|enjoy(?:ed)?|follow(?:ed|ing)?|used|using|booked|tried|visited|met|spoke|talked|went|been on|admired?|watched|watching|discovered|checked|looked|looking at|browsed|know you|know your|impressed|(?:a )?(?:big |huge )?(?:fans?|followers?)|customers?|clients?)"),
   word("(?:my|our) (?:\\p{L}+ )?(?:friends?|users?|clients?|customers?|guests?|members?|community|partners?|followers?|groups?|people|family|colleagues?|audience)"), word("friends? of (?:mine|ours)|already|(?:companies|businesses|operators|brands|teams|others|places|people|agencies|planners|hosts) (?:like|similar to) (?:yours?|you)|partner(?:ed|ing|s)? with|work(?:ed|ing)? with (?:other|several|many|some|companies|businesses|local)"),
   word("(?:told|telling|recommended|mentioned|suggested)|word of mouth|as (?:we|you) (?:discussed|know|mentioned)|following up|last (?:week|month|year|time|summer|night)|thousands|hundreds|millions|dozens|(?:many|most|lots|plenty) of (?:our|your|the|them|people)|trusted by|most popular|leading|award"), word("your (?:\\p{L}+ )?(?:clients|guests|customers|groups|people) (?:keep|have|always|love|ask|asked|told|tell|use|book)"),
