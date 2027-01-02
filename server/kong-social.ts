@@ -11,11 +11,11 @@ import { pipeline } from "node:stream/promises";
 import { isKongDay, KONG_NETWORK_NAME, KONG_SOCIAL_NETWORKS, kongAddDays, kongCaption, kongCaptionProblems, kongClub, kongDay, kongFacts, kongGroupKey, kongMonday, KONG_FORMAT_NAME, kongFormatOf, kongTitle, kongPostLink, kongPublishedText, kongTime, KONG_STARTS, kongTooEarly, kongWeekend, kongYoutubeTitleProblems, type KongAccount, type KongAuto, type KongEvent, type KongFormat, type KongMedia, type KongMetrics, type KongNetwork, type KongReport, type KongWeek, type KongWorking } from "@shared/kong-social";
 import { KONG_STANDING_DAYS, kongSoundStanding, kongStanding, mixKongFormats, type KongSample } from "./kong-social-formats";
 import { KONG_STANDING_YES, KONG_TEAM } from "@shared/social-hub";
-import { countKongGuestlists, kongOpening, kongRemakeable, planKongGuestlists } from "./kong-social-guestlists";
+import { countKongGuestlists, KONG_REMAKE_MS, kongOpenings, kongRemakeable, planKongGuestlists } from "./kong-social-guestlists";
 import type { SocialMetricSnapshot, SocialPost, SocialPostInput, SocialPostTarget } from "@shared/social-hub";
 import { buildKongVideoBrief, measuredPosts } from "@shared/kong-video-brief.mjs";
 import { KONG_TIKTOK_MAX_BYTES, kongFileFor, kongFileProblem, kongStoredProblem } from "./kong-social-files";
-import { judgeKongTest, KONG_DAILY_MAX, kongByHand, kongChanged, kongDefaults, kongFromTemplate, kongOtherText, kongHash, kongLeads, kongListKind, KONG_NOTICE_MS, kongStandingProblem, kongYesHolds, kongSongFor, kongSongName, kongTesting, kongUntil, kongVacant, kongWeeks, planKongWeek, type KongRow } from "./kong-social-plan";
+import { judgeKongTest, KONG_DAILY_MAX, kongByHand, kongChanged, kongDefaults, kongFromTemplate, kongOtherText, kongHash, kongLeads, kongListKind, KONG_NOTICE_MS, kongStandingProblem, kongYesHolds, kongSameNights, kongSongFor, kongSongName, kongTesting, kongUntil, kongVacant, kongWeeks, planKongWeek, type KongRow } from "./kong-social-plan";
 import type { KongRendered, KongRenderer, KongRenderInput } from "./kong-social-render";
 import { KongSourceError, readKongAgenda, readKongOpen } from "./kong-social-source";
 import { kongItem, KongSocialError, type KongHandoff, type KongHandoffState, type KongLocked, type KongStore } from "./kong-social-store";
@@ -217,7 +217,7 @@ async function readAgenda(deps: KongDeps, soon = false, opened = false): Promise
   if (!await deps.store.claimReading(...(opened ? [60_000, 60_000] as const : soon ? [20 * 60_000, 3 * 60_000] as const : []))) return "not_due"; const now = deps.now();
   try { const all = await readKongAgenda(deps.request), before = await deps.store.reading();
     // A city that had nights yesterday does not have none today: that answer is not believed.
-    if (!all.some(event => Date.parse(event.startsAt) > now) && before.agenda.some(event => Date.parse(event.startsAt) > now)) throw new KongSourceError("KONG_ANSWER_INVALID"); await deps.store.saveReading({ agenda: all.filter(event => { const at = Date.parse(event.startsAt); return at > now - DAY && at < now + 22 * DAY; }) }); await deps.store.noteOpenings((await deps.store.reading()).agenda.filter(event => event.guestlistFor).map(kongOpening)); }
+    if (!all.some(event => Date.parse(event.startsAt) > now) && before.agenda.some(event => Date.parse(event.startsAt) > now)) throw new KongSourceError("KONG_ANSWER_INVALID"); await deps.store.saveReading({ agenda: all.filter(event => { const at = Date.parse(event.startsAt); return at > now - DAY && at < now + 22 * DAY; }) }); await deps.store.noteOpenings((await deps.store.reading()).agenda.flatMap(kongOpenings)); }
   catch (error) { await deps.store.saveReading({ error: error instanceof KongSourceError ? error.code : "KONG_UNREACHABLE" }); return "failed"; }
   const { agenda } = await deps.store.reading(); let held = 0;
   // Whatever is no longer true stops, also if it had his yes and was in the queue.
@@ -310,7 +310,7 @@ async function makeFiles(deps: KongDeps): Promise<number> {
 }
 /** Pieces that wait and can still be put right without touching what they say: TikTok's files made before they had to be small, and the photo of Facebook that repeats the text of its video. */
 async function putRight(deps: KongDeps): Promise<number | undefined> {
-  const now = deps.now(), rows = await deps.store.between(now + KONG_NOTICE_MS + HOUR / 2, now + 15 * DAY), usual = kongDefaults(await deps.store.decisions()).caption; let done = 0;
+  const now = deps.now(), rows = kongSameNights(await deps.store.between(now + KONG_NOTICE_MS + HOUR / 2, now + 15 * DAY), (await deps.store.reading()).agenda), usual = kongDefaults(await deps.store.decisions()).caption; let done = 0;
   for (const old of rows) {
     const heavy = old.networks.includes("tiktok") && !!old.media && (old.media.bytes ?? 0) > KONG_TIKTOK_MAX_BYTES, open = (row: KongRow) => row.state === "waiting_owner" || (["approved", "queued"].includes(row.state) && row.approvedBy === "standing" && row.byHand !== "scheduled"); if (!open(old) && old.state !== "needs_media") continue;
     const other = old.kind === "flyer_photo" && !old.touched && kongFromTemplate(old) && rows.some(row => row.lane.startsWith("v") && row.eventIds.join() === old.eventIds.join() && row.caption === old.caption) ? kongCaption(old.events, old.guestlistFor, kongOtherText(old, rows, usual)) : null; if (!(heavy && open(old)) && (!other || other.caption === old.caption)) continue;
@@ -329,7 +329,7 @@ function othersOnChannel(deps: KongDeps): (row: Pick<KongRow, "slotAt">, network
 /** When the owner puts his own videos on the channel, the last ones of the team that day go only to Facebook: one fewer there, and not a failure. What he approved with a tap stays. */
 async function makeRoom(deps: KongDeps): Promise<number | undefined> {
   const now = deps.now(), others = othersOnChannel(deps), rows = (await deps.store.between(now - DAY, now + 15 * DAY)).filter(row => row.networks.includes("youtube") && !kongVacant(row) && row.state !== "failed"); let done = 0;
-  for (const day of new Set(rows.map(row => channelDay(row.slotAt)))) { const mine = rows.filter(row => channelDay(row.slotAt) === day), free = mine.filter(row => row.networks.includes("facebook") && kongRemakeable(row, now) && Date.parse(row.slotAt) > now + KONG_NOTICE_MS + HOUR / 4), over = Math.min(free.length, others(mine[0], "youtube") && others(mine[0], "youtube") + mine.length - KONG_DAILY_MAX); if (over <= 0) continue;
+  for (const day of new Set(rows.map(row => channelDay(row.slotAt)))) { const mine = rows.filter(row => channelDay(row.slotAt) === day), free = mine.filter(row => row.networks.includes("facebook") && kongRemakeable(row, now) && Date.parse(row.slotAt) > now + KONG_REMAKE_MS), over = Math.min(free.length, others(mine[0], "youtube") && others(mine[0], "youtube") + mine.length - KONG_DAILY_MAX); if (over <= 0) continue;
     for (const old of free.slice(-over)) { const ok = await deps.store.locked(old.id, async item => { const { row } = item; if (row.revision !== old.revision || !kongRemakeable(row, now)) return false; await takeBack(deps, item); await item.set({ networks: ["facebook"], youtubeTitle: null, ...(row.state === "needs_media" ? {} : { state: "waiting_owner" as const }), approvedHash: null, byHand: null, revision: row.revision + 1 }); return true; }).catch(error => { if (!(error instanceof KongSocialError)) throw error; return false; }); if (ok) done++; } }
   return done || undefined;
 }

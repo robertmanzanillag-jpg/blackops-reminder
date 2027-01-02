@@ -3,13 +3,15 @@
 // tap, changed or already scheduled is ever in what this answers.
 import { kongClub, kongDay, kongFormatOf, kongMonday, kongTime, kongAddDays, kongTitle, kongTooEarly, type KongEvent, type KongFormat, type KongGuestlistCount, type KongSound } from "@shared/kong-social";
 import { chooseKongFormat, chooseKongSound, kongInCharge } from "./kong-social-formats";
-import { AHEAD_DAYS, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, KONG_TOLD_BY_HAND, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
+import { AHEAD_DAYS, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** To make a file again and still show it to him with enough time. A piece nearer than this stays as it is: what it says is still true. */
 export const KONG_REMAKE_MS = KONG_NOTICE_MS + HOUR;
 /** A guestlist is news the first day. After that it is enough that some piece says it before the night. */
 const NEWS_MS = DAY, SOON_MS = 30 * HOUR, LIST_FROM = 3;
+/** Everything that is open in one night, under each of its numbers. */
+export const kongOpenings = (event: KongEvent) => [event.id, ...event.sameIds ?? []].flatMap(id => [event.guestlistFor, ...event.alsoFor ?? []].filter(who => !!who).map(guestlistFor => kongOpening({ id, guestlistFor })));
 export const kongOpening = (event: Pick<KongEvent, "id" | "guestlistFor">) => `${event.id}|${event.guestlistFor}`;
 /** What becomes of a piece that has not gone out. Its place (day, hour, networks) never changes. */
 export type KongRemake = Pick<KongDraft, "events" | "eventIds" | "venue" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "clipId" | "look" | "experiment" | "sound" | "news">;
@@ -20,7 +22,8 @@ export type KongGuestlistInput = Omit<KongPlanInput, "weekOf"> & { /** When each
 export const kongRemakeable = (row: KongRow, now: number) => !row.touched && !(Date.parse(row.renderUntil ?? "") > now) && (["needs_media", "waiting_owner"].includes(row.state) || (["approved", "queued"].includes(row.state) && row.approvedBy === "standing" && row.byHand !== "scheduled"));
 
 /** All at once: what the next visit would still add to a piece of this one goes in now, so that no file is made twice. */
-export function planKongGuestlists(input: KongGuestlistInput): KongGuestlistPlan {
+export function planKongGuestlists(given: KongGuestlistInput): KongGuestlistPlan {
+  const input = { ...given, rows: kongSameNights(given.rows, given.agenda) };
   const first = lookOnce(input), moves = new Map(first.moves.map(move => [move.id, move])), fresh = first.fresh.map((draft, index) => ({ id: `new-${index}`, draft }));
   for (let turn = 0; turn < 3; turn++) {
     const rows = input.rows.map(row => { const move = moves.get(row.id); return move ? { ...row, ...move.to, sound: move.to.sound ?? row.sound } : row; }).concat(fresh.map(({ id, draft }) => ({ ...draft, id, revision: 1, state: "needs_media", media: null, media4k: null, song: null, withSong: false, byHand: null }) as KongRow)), next = lookOnce({ ...input, rows }); if (!next.moves.length && !next.fresh.length) break;
@@ -36,7 +39,9 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
   const free = (row: KongRow | KongDraft): row is KongRow => own(row) && kongRemakeable(row, now) && !kongTooEarly(row) && Date.parse(row.slotAt) >= earliest && row.events.every(event => Date.parse(event.startsAt) > now);
   const keep = (row: KongRow): KongRemake => ({ events: row.events, eventIds: row.eventIds, venue: row.venue, guestlistFor: row.guestlistFor, caption: row.caption, hashtags: row.hashtags, youtubeTitle: row.youtubeTitle, kind: row.kind, format: kongFormatOf(row), clipId: row.clipId, look: row.look, experiment: row.experiment, sound: row.sound, news: row.news });
   const move = (row: KongRow, to: KongRemake) => { moves.set(row.id, { id: row.id, revision: row.revision, to }); live = live.map(old => own(old) && old.id === row.id ? { ...row, ...to } : old); };
-  const today = (event: KongEvent) => agenda.find(is => is.id === event.id) ?? agenda.find(is => is.venue === event.venue && is.startsAt === event.startsAt && is.title.toLowerCase() === event.title.toLowerCase());
+  const today = (event: KongEvent) => kongNightIn(agenda, event), since = (event: KongEvent) => Math.min(...[event.id, ...event.sameIds ?? []].map(id => input.opened.get(kongOpening({ id, guestlistFor: event.guestlistFor })) ?? now));
+  // With two guestlists in one night, a piece that says the other one is enough; unless this one opened later, and then it is told.
+  const tells = (row: KongRow | KongDraft, event: KongEvent) => row.guestlistFor === event.guestlistFor || (since(event) === 0 && !!row.guestlistFor && !!event.alsoFor?.includes(row.guestlistFor));
 
   // 1. The pieces of a night whose guestlist opened say it, in the same place. Also the ones whose title repeats its date or its club.
   for (const row of live.filter(free)) { if (kongChanged(row, agenda)) continue; const is = row.events.map(today) as KongEvent[], who = is[0].guestlistFor, all = is.every(event => event.guestlistFor === who), opens = !row.guestlistFor && all && !!who, written = kongTemplateOf(row), old = !!written?.raw && row.events.some(event => kongTitle(event) !== event.title);
@@ -45,13 +50,13 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
   // 2. What no piece says yet, or has just opened, goes out in the next good place of each network.
   const open = agenda.filter(event => event.guestlistFor && kongPostable(event) && Date.parse(event.startsAt) > earliest + HOUR && Date.parse(event.startsAt) <= now + AHEAD_DAYS * DAY).sort((a, b) => kongDay(a.startsAt).localeCompare(kongDay(b.startsAt)) || kongClub(a.venue).rank - kongClub(b.venue).rank || a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
   for (const { lane, networks, kind } of KONG_FAMILIES) {
-    const mine = () => live.filter(row => row.lane.startsWith(lane)), says = (event: KongEvent) => mine().filter(row => row.eventIds.includes(event.id) && row.guestlistFor === event.guestlistFor && (standing(row) || (own(row) && row.state === "rejected")));
-    const due = open.filter(event => { const said = says(event), seen = input.opened.get(kongOpening(event)) ?? now; return !said.length || (seen > now - NEWS_MS && !said.some(row => row.news || Date.parse(row.slotAt) <= now + SOON_MS)); });
+    const mine = () => live.filter(row => row.lane.startsWith(lane)), says = (event: KongEvent) => mine().filter(row => row.eventIds.includes(event.id) && tells(row, event) && (standing(row) || (own(row) && row.state === "rejected")));
+    const due = open.filter(event => { const said = says(event), seen = since(event); return !said.length || (seen > now - NEWS_MS && !said.some(row => row.news || Date.parse(row.slotAt) <= now + SOON_MS)); });
     // A night that he said no to is never put in a list; if its guestlist opens later it can be told alone, as before.
     const no = new Set(mine().filter(row => own(row) && row.state === "rejected" && row.eventIds.length === 1).map(row => row.eventIds[0])), groups: KongEvent[][] = [];
     for (const who of ["ladies", "everyone", "men"] as const) { let pool = due.filter(event => event.guestlistFor === who && !no.has(event.id)); const alone = due.filter(event => event.guestlistFor === who && no.has(event.id));
       if (lane !== "p") { // One that is already being prepared takes in the ones that opened a little later.
-        const before = mine().find((row): row is KongRow => free(row) && !!row.news && row.guestlistFor === who && row.kind !== "real_video" && row.events.length < ROUNDUP_MAX); const since = Math.max(0, ...(before?.events ?? []).map(event => input.opened.get(kongOpening(event)) ?? 0)), room = before ? pool.filter(event => Date.parse(event.startsAt) > Date.parse(before.slotAt) + HOUR && (!says(event).length || (input.opened.get(kongOpening(event)) ?? now) > since)).slice(0, ROUNDUP_MAX - before.events.length) : [];
+        const before = mine().find((row): row is KongRow => free(row) && !!row.news && row.guestlistFor === who && row.kind !== "real_video" && row.events.length < ROUNDUP_MAX); const latest = Math.max(0, ...(before?.events ?? []).map(event => input.opened.get(kongOpening(event)) ?? 0)), room = before ? pool.filter(event => Date.parse(event.startsAt) > Date.parse(before.slotAt) + HOUR && (!says(event).length || (input.opened.get(kongOpening(event)) ?? now) > latest)).slice(0, ROUNDUP_MAX - before.events.length) : [];
         if (before && room.length) { const to = told(before, [...before.events, ...room], true); if (to) { move(before, to); pool = pool.filter(event => !room.includes(event)); } }
         if (pool.length >= LIST_FROM) { const parts = Math.ceil(pool.length / ROUNDUP_MAX); for (let i = 0, at = 0; i < parts; i++) { const size = Math.ceil((pool.length - at) / (parts - i)); groups.push(pool.slice(at, at + size)); at += size; } pool = []; } }
       groups.push(...[...pool, ...alone].map(event => [event])); }
@@ -92,7 +97,7 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
 
 /** For the screen: how many guestlists are open that week and how many have a post that says it, out or on its way. */
 export function countKongGuestlists(input: { now: number; weekOf: string; agenda: readonly KongEvent[]; rows: readonly KongRow[] }): KongGuestlistCount {
-  const { now, weekOf } = input, end = kongAddDays(weekOf, 6), open = input.agenda.filter(event => event.guestlistFor && Date.parse(event.startsAt) > now && kongDay(event.startsAt) >= weekOf && kongDay(event.startsAt) <= end), said = (event: KongEvent) => KONG_TOLD_BY_HAND.has(event.id) || input.rows.some(row => !kongVacant(row) && row.state !== "failed" && row.eventIds.includes(event.id) && row.guestlistFor === event.guestlistFor);
+  const { now, weekOf } = input, rows = kongSameNights(input.rows, input.agenda), end = kongAddDays(weekOf, 6), open = input.agenda.filter(event => event.guestlistFor && Date.parse(event.startsAt) > now && kongDay(event.startsAt) >= weekOf && kongDay(event.startsAt) <= end), said = (event: KongEvent) => kongToldByHand(event) || rows.some(row => !kongVacant(row) && row.state !== "failed" && row.eventIds.includes(event.id) && (row.guestlistFor === event.guestlistFor || (!!row.guestlistFor && !!event.alsoFor?.includes(row.guestlistFor))));
   const missing = open.filter(event => !said(event)).map(event => `${kongTitle(event)} en ${event.venue}${!event.flyerUrl ? ": KONG no tiene su flyer" : !event.artists.length ? ": KONG no dice quién toca" : ""}`), friday = kongAddDays(weekOf, 4), day = kongDay(now);
   const empty = day >= kongAddDays(weekOf, 2) && day <= end && !open.some(event => kongDay(event.startsAt) >= friday), plain = (text: string) => Number(text.slice(8));
   return { open: open.length, posted: open.length - missing.length, missing, ...(empty ? { warning: `KONG no tiene ninguna guestlist abierta para este fin de semana (del ${plain(friday)} al ${plain(end)}). Cuando abras alguna en la app, le hago su post.` } : {}) };

@@ -39,9 +39,10 @@ export function parseKongAgenda(events: unknown, deals: unknown): KongEvent[] {
   for (const event of rows.map(row => parseKongEvent(row, shared))) { if (!event) continue;
     const twin = out.get(event.id) ?? [...out.values()].find(other => other.venue === event.venue && other.startsAt === event.startsAt && other.title.toLowerCase() === event.title.toLowerCase());
     if (!twin) { out.set(event.id, event); continue; }
-    // Always the same one of the two, in whatever order KONG gives them.
-    const weight = (one: KongEvent) => one.guestlistFor ? ORDER.indexOf(one.guestlistFor) : ORDER.length, next = weight(event) < weight(twin) || (weight(event) === weight(twin) && event.id < twin.id), [kept, other] = next ? [event, twin] : [twin, event], also = [...new Set([...twin.alsoFor ?? [], ...event.alsoFor ?? [], other.guestlistFor])].filter((who): who is Exclude<KongGuestlist, null> => !!who && who !== kept.guestlistFor);
-    const { alsoFor: _old, ...rest } = kept; out.delete(twin.id); out.set(kept.id, { ...rest, ...(also.length ? { alsoFor: also } : {}) }); }
+    // For women before for everyone and for men; between equals, the first that KONG gives, as it always was.
+    const weight = (one: KongEvent) => one.guestlistFor ? ORDER.indexOf(one.guestlistFor) : ORDER.length, [kept, other] = weight(event) < weight(twin) ? [event, twin] : [twin, event], both = <T>(all: (T | null | undefined)[], not: T | null) => [...new Set(all)].filter((one): one is T => !!one && one !== not);
+    const flyerUrl = kept.flyerUrl ?? other.flyerUrl, also = both([...twin.alsoFor ?? [], ...event.alsoFor ?? [], other.guestlistFor], kept.guestlistFor), ids = both([...twin.sameIds ?? [], twin.id, event.id], kept.id), flyers = both([...twin.sameFlyers ?? [], twin.flyerUrl, event.flyerUrl], flyerUrl), { alsoFor: _a, sameIds: _b, sameFlyers: _c, ...rest } = kept;
+    out.delete(twin.id); out.set(kept.id, { ...rest, flyerUrl, hourKnown: kept.hourKnown || other.hourKnown, soldOut: kept.soldOut && other.soldOut, ...(also.length ? { alsoFor: also } : {}), ...(ids.length ? { sameIds: ids } : {}), ...(flyers.length ? { sameFlyers: flyers } : {}) }); }
   return [...out.values()].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 }
 type Wait = (ms: number) => Promise<void>; const pause: Wait = ms => new Promise(resolve => { setTimeout(resolve, ms); });
