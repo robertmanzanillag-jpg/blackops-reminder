@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import sharp from "sharp";
 import { fetchFlyer, type FlyerResult } from "./flyer";
-import { designFlyer, designFormat, designReal, FULL, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Box, type Canvas, type Format, type Layer, type PieceEvent } from "./layouts";
+import { designFlyer, designFormat, designReal, designWeek, FULL, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, WEEK_MAX, WEEK_MIN, type WeekLook, type Box, type Canvas, type Format, type Layer, type PieceEvent } from "./layouts";
 import { cleanText } from "./text";
 
 export type KongPieceEvent = {
@@ -22,7 +22,7 @@ export type KongPieceInput = {
   /** A number (the place in the week: 0, 1, 2…) goes through the layouts in order, so neighbours never match. Also the name of a layout, or any text. */
   variant: number | string;
   /** Another kind of flyer_video: a still photo, a short one that loops, one that opens with a big line, or several nights one after the other. Absent = the animated flyer. */
-  format?: Format; /** Only for the list: every night is of this weekend. */ weekend?: boolean; /** Only for the list: it is of open guestlists, and not of nights. */ open?: boolean;
+  format?: Format | "week"; /** For the list and for the agenda of a week: every night is of this weekend. */ weekend?: boolean; /** Only for the agenda of a week: which of its looks. That one keeps the sound of its own video. */ look?: WeekLook; /** Only for the list: it is of open guestlists, and not of nights. */ open?: boolean;
   /** Song file handed over by the owner. Without it the video has no sound at all. */
   songPath?: string; clipPath?: string;
   /** Where the song starts, in seconds. Absent = from the beginning. */
@@ -36,7 +36,7 @@ export type KongPieceInput = {
   /** "2160p" = 2160x3840 for YouTube and Facebook, only when the clip really is that large; otherwise the piece comes in 1080x1920. */
   resolution?: "1080p" | "2160p";
 };
-export type KongPiece = { path: string; sha256: string; width: number; height: number; seconds?: number; layout: string; audio: "song" | "none"; bytes: number };
+export type KongPiece = { path: string; sha256: string; width: number; height: number; seconds?: number; layout: string; /** clip: the sound of the video itself. */ audio: "song" | "clip" | "none"; bytes: number };
 /** Held pieces are not errors: the reason is plain Spanish, for the owner. */
 export type KongPieceResult = KongPiece | { heldReason: string };
 /** `previewSeconds` makes a shorter video, for tests. */
@@ -109,7 +109,7 @@ export async function kongMediaMissing(): Promise<string[]> {
   try { await run("ffprobe", ["-version"], 10_000); } catch { missing.push("ffprobe"); }
   try {
     const have = (text: string, name: string) => new RegExp(`\\s${name}\\s`).test(text), filters = await run("ffmpeg", ["-hide_banner", "-filters"], 10_000), encoders = await run("ffmpeg", ["-hide_banner", "-encoders"], 10_000);
-    for (const name of ["overlay", "perspective", "rotate", "loop", "fade", "zscale", "tonemap"]) if (!have(filters, name)) missing.push(`filtro ${name} de ffmpeg`);
+    for (const name of ["overlay", "perspective", "rotate", "loop", "fade", "lutyuv", "zscale", "tonemap"]) if (!have(filters, name)) missing.push(`filtro ${name} de ffmpeg`);
     for (const name of ["libx264", "aac"]) if (!have(encoders, name)) missing.push(`códec ${name} de ffmpeg`);
   } catch { missing.push("ffmpeg"); }
   return missing;
@@ -131,14 +131,29 @@ async function probe(path: string, of: "del video" | "de la canción"): Promise<
 
 const LOUD = "loudnorm=I=-14:TP=-1.5:LRA=11";
 /** Measures the part of the song that will be heard, so it ends at the usual loudness of the networks without pumping. */
-async function loudness(path: string, from: number, seconds: number): Promise<string> {
+async function loudness(path: string, from: number, seconds: number, quiet?: true): Promise<string> {
   const said = await run("ffmpeg", ["-hide_banner", "-nostdin", "-nostats", "-protocol_whitelist", "file", "-ss", String(from), "-t", String(seconds), "-i", `file:${path}`, "-map", "0:a:0", "-af", `${LOUD}:print_format=json`, "-f", "null", "-"], 60_000), row = JSON.parse(/\{[^{}]*"input_i"[^{}]*\}/.exec(said)?.[0] ?? "{}");
-  if (!Number.isFinite(Number(row.input_i ?? NaN)) || Number(row.input_i) < -60) hold("la canción no se oye en la parte que se usa");
+  if (!Number.isFinite(Number(row.input_i ?? NaN)) || Number(row.input_i) < -60) { if (quiet) return ""; hold("la canción no se oye en la parte que se usa"); }
   return `${LOUD}:linear=true:measured_I=${Number(row.input_i)}:measured_TP=${Number(row.input_tp)}:measured_LRA=${Number(row.input_lra)}:measured_thresh=${Number(row.input_thresh)}:offset=${Number(row.target_offset)}`;
 }
 
+/** Where the music hits hardest near a moment, so that a change of picture falls on the beat. Without sound, or if it cannot be read, the moment itself. */
+async function beats(folder: string, path: string, start: number, seconds: number): Promise<(at: number) => number> {
+  try { const file = join(folder, "beat.raw"); await run("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-ss", String(start), "-t", String(seconds), "-i", `file:${path}`, "-map", "0:a:0", "-af", "lowpass=f=160", "-ac", "1", "-ar", "4000", "-f", "s16le", file], 60_000);
+    const raw = await readFile(file), HOP = 80, power = Array.from({ length: Math.floor(raw.length / 2 / HOP) }, (_, i) => { let sum = 0; for (let k = 0; k < HOP; k++) sum += raw.readInt16LE((i * HOP + k) * 2) ** 2; return Math.sqrt(sum / HOP); });
+    return at => { let best = at, most = 0; for (let i = Math.max(1, Math.ceil((at - 0.3) * 50)); i <= Math.min(power.length - 1, Math.floor((at + 0.3) * 50)); i++) { const rise = power[i] - power[i - 1]; if (rise > most) { most = rise; best = i / 50; } } return most > 200 ? best : at; };
+  } catch { return at => at; }
+}
+/** In a clip that is longer than the piece: where to begin so that the largest rise of its music comes inside, a third of the way in. */
+async function liveliest(folder: string, path: string, total: number, seconds: number): Promise<number> {
+  if (total - seconds < 0.5) return 0;
+  try { const file = join(folder, "rise.raw"); await run("ffmpeg", ["-hide_banner", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-i", `file:${path}`, "-map", "0:a:0", "-ac", "1", "-ar", "4000", "-f", "s16le", file], 60_000);
+    const raw = await readFile(file), HOP = 400, power = Array.from({ length: Math.floor(raw.length / 2 / HOP) }, (_, i) => { let sum = 0; for (let k = 0; k < HOP; k++) sum += raw.readInt16LE((i * HOP + k) * 2) ** 2; return Math.sqrt(sum / HOP); }), mean = (from: number, to: number) => power.slice(from, to).reduce((sum, value) => sum + value, 0) / (to - from);
+    let at = 0, most = 0; for (let i = 15; i + 15 <= power.length; i++) { const rise = mean(i, i + 15) / (mean(i - 15, i) + 50); if (rise > most) { most = rise; at = i / 10; } } return most < 1.15 ? 0 : Math.round(Math.min(total - seconds, Math.max(0, at - seconds / 3)) * 10) / 10;
+  } catch { return 0; }
+}
 const ease = (from: number, start: number, length: number) => from ? `+(${from})*pow(1-clip((t-${start})/${length}\\,0\\,1)\\,3)` : "";
-type Clip = { path: string; probe: Probe; box: Box; start: number };
+type Clip = { path: string; probe: Probe; box: Box; start: number; /** White lights and smoke come down, so that the words over them are read at every moment. */ calm?: boolean; /** What was heard when it was filmed goes out with it. */ sound?: string };
 async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: number, out: string, clip: Clip | null, song: { path: string; from: number } | null): Promise<void> {
   const S = canvas.scale, W = canvas.W * S, H = canvas.H * S, FPS = clip?.probe.fps ?? "30", args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-filter_complex_threads", "2", "-filter_threads", "2"], steps: string[] = [], frames = Math.round(seconds * rate(FPS)), SETTLE = `setpts=N/(${FPS})/TB`;
   let base: string, next = 0;
@@ -149,7 +164,7 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
     const color = clip.probe.hdr
       ? `${size},crop=${w}:${h},format=yuv420p10le,zscale=tin=${clip.probe.hdr === "hlg" ? "arib-std-b67" : "smpte2084"}:min=2020_ncl:pin=2020:rin=tv:t=linear:npl=250,format=gbrpf32le,zscale=p=709,tonemap=mobius:param=0.3:desat=0:peak=4,zscale=t=709:m=709:p=709:r=tv:d=error_diffusion`
       : `${size}:out_color_matrix=bt709:out_range=tv,crop=${w}:${h}`;
-    steps.push(`[0:v:0]fps=${FPS},${color},setsar=1,format=yuv420p${w === W && h === H ? "" : `,pad=${W}:${H}:${x}:${y}:black`},trim=end_frame=${frames},${SETTLE}[b0]`);
+    steps.push(`[0:v:0]fps=${FPS},${color},setsar=1,format=yuv420p${clip.calm ? ",lutyuv=y='16+(val-16)*(1-0.5*(val-16)/219)':u='128+(val-128)*0.88':v='128+(val-128)*0.88'" : ""}${w === W && h === H ? "" : `,pad=${W}:${H}:${x}:${y}:black`},trim=end_frame=${frames},${SETTLE}[b0]`);
     base = "b0";
   } else { steps.push(`color=black:s=${W}x${H}:r=${FPS}:d=${seconds},format=yuv420p[b0]`); base = "b0"; }
   for (const [i, layer] of layers.entries()) {
@@ -170,7 +185,8 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
     steps.push(`[${base}][l${i}]overlay=x='${x}':y='${y}'${time}:format=yuv420:shortest=0[b${i + 1}]`); base = `b${i + 1}`;
   }
   const maps = ["-map", `[${base}]`];
-  if (song) { args.push("-protocol_whitelist", "file", "-ss", String(song.from), "-i", `file:${song.path}`); steps.push(`[${next}:a:0]atrim=0:${seconds},${await loudness(song.path, song.from, seconds)},aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.4,afade=t=out:st=${seconds - 1}:d=1[a]`); maps.push("-map", "[a]", "-c:a", "aac", "-b:a", "320k"); } else maps.push("-an");
+  if (song) { args.push("-protocol_whitelist", "file", "-ss", String(song.from), "-i", `file:${song.path}`); steps.push(`[${next}:a:0]atrim=0:${seconds},${await loudness(song.path, song.from, seconds)},aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.4,afade=t=out:st=${seconds - 1}:d=1[a]`); maps.push("-map", "[a]", "-c:a", "aac", "-b:a", "320k"); } else if (clip?.sound) { const D = clip.probe.seconds, loops = D - clip.start < seconds; // Where it starts again the sound goes down and up: no click and no cut note.
+    steps.push(`[0:a:0]aresample=48000:async=1:first_pts=0,atrim=0:${seconds},asetpts=N/SR/TB,${loops ? `volume='clip(min(if(lt(t\\,${D / 2})\\,1\\,mod(t\\,${D})/0.3)\\,if(gt(t\\,${seconds - 0.3})\\,1\\,(${D}-mod(t\\,${D}))/0.3))\\,0\\,1)':eval=frame,` : ""}${clip.sound},aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur=${seconds},atrim=0:${seconds},afade=t=in:d=0.3,afade=t=out:st=${seconds - 0.8}:d=0.8[a]`); maps.push("-map", "[a]", "-c:a", "aac", "-b:a", "160k"); } else maps.push("-an");
   args.push("-filter_complex", steps.join(";"), ...maps, "-frames:v", String(frames), "-r", FPS, "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-maxrate", S === 2 ? "60M" : "24M", "-bufsize", S === 2 ? "60M" : "24M", ...(S === 2 ? ["-rc-lookahead", "20"] : []), "-threads", "2", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", String(Math.round(rate(FPS) * 2)),
     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
     // Phone clips carry the place where they were filmed: nothing of that goes out.
@@ -178,12 +194,12 @@ async function encode(folder: string, canvas: Canvas, layers: Layer[], seconds: 
   await run("ffmpeg", args, 20 * 60_000);
 }
 
-/** The same video in a smaller file: same size in pixels, and every bit where it is seen most. Over 30 frames it keeps one of every two. */
-async function lighten(master: string, folder: string, out: string, seconds: number, max: number): Promise<void> {
+/** The same video in a smaller file: same size in pixels (a real video goes in 720p with less grain, because lights and smoke would break into squares), and every bit where it is seen most. Over 30 frames it keeps one of every two. */
+async function lighten(master: string, folder: string, out: string, seconds: number, max: number, filmed = false): Promise<void> {
   const info = await probe(master, "del video"), fps = rate(info.fps) > 31 ? rate(info.fps) / 2 : 0, sound = info.audio ? 128_000 : 0, log = join(folder, "pass");
   for (const part of [0.96, 0.88, 0.78]) {
     const bits = Math.floor(max * 8 * part / seconds - sound); if (bits < 300_000) break;
-    const pass = (n: 1 | 2) => run("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-filter_threads", "2", "-i", `file:${master}`, "-map", "0:v:0", ...(n === 2 && sound ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", String(sound)] : ["-an"]), ...(fps ? ["-r", String(fps)] : []), "-c:v", "libx264", "-preset", "slow", "-rc-lookahead", "30", "-b:v", String(bits), "-maxrate", String(bits * 3), "-bufsize", String(bits * 4), "-pass", String(n), "-passlogfile", log, "-threads", "2", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", "120", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", ...(n === 1 ? ["-f", "null", "-"] : ["-movflags", "+faststart", "-f", "mp4", out])], 10 * 60_000);
+    const pass = (n: 1 | 2) => run("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-filter_threads", "2", "-i", `file:${master}`, "-map", "0:v:0", ...(n === 2 && sound ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", String(sound)] : ["-an"]), ...(fps ? ["-r", String(fps)] : []), ...(filmed ? ["-vf", "hqdn3d=1.5:1.5:4:4,scale=720:1280:flags=lanczos"] : []), "-c:v", "libx264", "-preset", "slow", "-rc-lookahead", "30", "-b:v", String(bits), "-maxrate", String(bits * 3), "-bufsize", String(bits * 4), "-pass", String(n), "-passlogfile", log, "-threads", "2", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", "120", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", ...(n === 1 ? ["-f", "null", "-"] : ["-movflags", "+faststart", "-f", "mp4", out])], 10 * 60_000);
     await pass(1); await pass(2); if ((await stat(out)).size <= max) return;
   }
   hold(`el video no cabe en ${(max / 1e6).toFixed(1)} MB sin perder demasiada calidad`);
@@ -204,11 +220,11 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   if (!input.events?.length) hold("no hay eventos para esta pieza");
   if (input.events.length > KONG_PIECE_MAX_EVENTS) hold(`son ${input.events.length} eventos y en una pieza caben ${KONG_PIECE_MAX_EVENTS}`);
   const events = input.events.map(readEvent), real = input.kind === "real_video";
-  const format = input.kind === "flyer_video" ? input.format : undefined;
+  const format = input.kind === "flyer_video" && input.format !== "week" ? input.format : undefined, week = real && input.format === "week"; if (week && (events.length < WEEK_MIN || events.length > WEEK_MAX)) hold(`la agenda de la semana lleva de ${WEEK_MIN} a ${WEEK_MAX} noches`); if (input.format === "week" && !real) hold("la agenda de la semana va sobre un video real");
   if (format === "list" ? events.length < 2 || events.length > 4 : format && events.length !== 1) hold(format === "list" ? "la lista lleva de 2 a 4 noches" : "ese formato lleva una sola noche");
-  if (format !== "list" && new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
+  if (format !== "list" && !week && new Set(events.map(event => event.venue)).size > 1) hold("los eventos son de lugares distintos y la pieza es de un solo lugar");
   const order = input.events.map((event, i) => ({ i, at: Date.parse(event.startsAt || "") })).sort((a, b) => (Number.isNaN(a.at) ? Infinity : a.at) - (Number.isNaN(b.at) ? Infinity : b.at) || a.i - b.i).map(row => row.i);
-  const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : format ? FULL : VERTICAL), site: input.webAddress !== false };
+  const { layout, seed } = pickLayout(input.kind, events.length, input.variant), canvas: Canvas = { ...(input.kind === "flyer_photo" ? PHOTO : format || week ? FULL : VERTICAL), site: input.webAddress !== false };
   let clip: Clip | null = null;
   if (!real) {
     for (const i of order) if (!(input.events[i].artists || []).some(name => cleanText(name).text)) hold(`falta el artista de ${events[i].title}`);
@@ -224,17 +240,20 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
     const start = input.clipStart ?? 0, length = (input.clipEnd ?? info.seconds) - start, chosen = input.clipStart !== undefined || input.clipEnd !== undefined;
     if (chosen && !(start >= 0 && length >= KONG_CLIP_MIN_SECONDS && length <= 30 && start + length <= info.seconds + 0.05)) hold(`la parte elegida del video no sirve: debe durar entre ${KONG_CLIP_MIN_SECONDS} y 30 segundos y estar dentro del video`);
     const ratio = info.width / info.height, covers = (w: number, h: number) => info.width >= w && info.height >= h;
+    if (week) { if (ratio > 0.8 || !covers(canvas.W, canvas.H)) hold("el video general tiene que ser vertical, de 1080 por 1920 o más"); const most = input.maxBytes ? 12 : 15, look = input.look ?? "list", temp = await mkdtemp(join(tmpdir(), "kong-beat-")); let from = start, sound = "";
+      try { if (info.audio && !chosen) from = await liveliest(temp, input.clipPath!, info.seconds, most); const heard = Math.min(most, info.seconds - from); sound = info.audio ? await loudness(input.clipPath!, from, heard, true) : ""; design = await designWeek(canvas, ready, info.seconds - from, most, look, input.weekend === true, sound ? await beats(temp, input.clipPath!, from, heard) : undefined); } finally { await rm(temp, { recursive: true, force: true }); }
+      used = `semana-${look}`; clip = { path: input.clipPath!, probe: info, box: { x: 0, y: 0, w: canvas.W, h: canvas.H }, start: from, calm: look !== "strip", ...(sound ? { sound } : {}) }; } else {
     // Never enlarged: a clip that is not vertical, or that is smaller than the screen, goes in the window.
     if (ratio > 0.8 || !covers(canvas.W, canvas.H)) used = "ventana";
     if (input.resolution === "2160p" && covers(canvas.W * 2, canvas.H * 2) && used !== "ventana") canvas.scale = 2;
     const made = await designReal(canvas, ready, used, ratio, info.seconds), box = made.window ?? { x: 0, y: 0, w: canvas.W, h: canvas.H };
     if (box.w % 2) box.w++; if (box.h % 2) box.h++;
     if (!covers(box.w, box.h)) hold(`el video es demasiado pequeño (${info.width}x${info.height}) y se vería borroso: hace falta el original`);
-    design = chosen ? { ...made, seconds: Math.round(length * 10) / 10 } : made; clip = { path: input.clipPath!, probe: info, box, start };
+    design = chosen ? { ...made, seconds: Math.round(length * 10) / 10 } : made; clip = { path: input.clipPath!, probe: info, box, start }; }
   } else if (format) { design = await designFormat(canvas, ready, format, seed, input.weekend === true, input.open === true); used = format; } else { design = await designFlyer(canvas, ready, layout, seed); if (ready.length === 1 && isBanner(ready[0])) used = "cartelera"; }
   if (options.previewSeconds) design.seconds = options.previewSeconds;
   const from = input.songStartSeconds ?? 0;
-  if (input.songPath && canvas.video) {
+  if (input.songPath && canvas.video && !week) {
     const song = await probe(input.songPath, "de la canción");
     if (!song.audio) hold("el archivo de la canción no tiene sonido");
     if (!(from >= 0) || song.seconds - from < design.seconds) hold(from > 0 ? "desde ese momento, a la canción no le queda tiempo para todo el video" : "la canción es más corta que el video");
@@ -243,11 +262,11 @@ async function make(input: KongPieceInput, options: KongPieceOptions): Promise<K
   const outDir = options.outDir ?? join(tmpdir(), "kong-social-media"); await mkdir(outDir, { recursive: true });
   const folder = await mkdtemp(join(outDir, ".parts-")), extension = canvas.video ? "mp4" : "jpg", draft = join(folder, `piece.${extension}`);
   try {
-    if (canvas.video) await encode(folder, canvas, design.layers, design.seconds, draft, clip, input.songPath ? { path: input.songPath, from } : null); else await photo(canvas, design.layers, draft);
-    let done = draft; if (canvas.video && input.maxBytes && (await stat(draft)).size > input.maxBytes) { done = join(folder, "light.mp4"); await lighten(draft, folder, done, design.seconds, input.maxBytes); }
+    if (canvas.video) await encode(folder, canvas, design.layers, design.seconds, draft, clip, input.songPath && !week ? { path: input.songPath, from } : null); else await photo(canvas, design.layers, draft);
+    let done = draft, filmed = false; if (canvas.video && input.maxBytes && (await stat(draft)).size > input.maxBytes) { done = join(folder, "light.mp4"); filmed = week; await lighten(draft, folder, done, design.seconds, input.maxBytes, filmed); }
     const file = await readFile(done), sha256 = createHash("sha256").update(file).digest("hex"), path = join(outDir, `${sha256}.${extension}`);
     await rename(done, path);
-    return { path, sha256, width: canvas.W * canvas.scale, height: canvas.H * canvas.scale, ...(canvas.video ? { seconds: design.seconds } : {}), layout: used, audio: canvas.video && input.songPath ? "song" : "none", bytes: file.length };
+    return { path, sha256, width: filmed ? 720 : canvas.W * canvas.scale, height: filmed ? 1280 : canvas.H * canvas.scale, ...(canvas.video ? { seconds: design.seconds } : {}), layout: used, audio: clip?.sound ? "clip" : canvas.video && input.songPath && !week ? "song" : "none", bytes: file.length };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
 

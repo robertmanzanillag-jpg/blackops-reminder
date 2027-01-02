@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { KONG_SOCIAL_API, KongSocialError, readReport } from "./kong-social-api";
-import { KONG_FORMAT_NAME, NETWORK_NAME, UNKNOWN, addDays, count, dayName, dayOf, hourOf, networkList, readNumber, whenOf } from "./kong-social-model";
+import { KONG_FORMAT_NAME, KONG_WEEK_DESIGN, NETWORK_NAME, UNKNOWN, addDays, count, dayName, dayOf, hourOf, networkList, readNumber, whenOf } from "./kong-social-model";
 import { focus, main, other } from "./kong-social-piece";
-import type { KongAuto, KongWeek, KongWorking } from "./kong-social-types";
+import type { KongAuto, KongDesigns, KongWeek, KongWorking } from "./kong-social-types";
 
 export function Missing({ rows }: { rows: string[] }) {
   return <section aria-labelledby="kong-missing" id="falta" className="scroll-mt-4 rounded-2xl border border-[#25212f] bg-[#100d16] p-4" data-testid="kong-social-missing">
@@ -30,7 +30,7 @@ export function Guestlists({ count: { open, posted, missing, warning } }: { coun
   return <div className="mb-4 text-[15px] leading-relaxed" data-testid="kong-social-guestlists"><p>Guestlists abiertas esta semana: {open}. Con post: {posted}.</p>{missing.length > 0 && <p className="text-sm text-[#a9a4b8] [overflow-wrap:anywhere]">Sin post: {missing.join("; ")}.</p>}{warning && <p className="text-[#ffb98a]">{warning}</p>}</div>;
 }
 /** What was tried in each network and what can be said of it today. */
-export function Working({ rows }: { rows: KongWorking[] }) {
+export function Working({ rows, designs }: { rows: KongWorking[]; designs?: KongDesigns }) {
   const tried = rows.filter(row => row.formats.length), quiet = rows.filter(row => !row.formats.length);
   return <section aria-labelledby="kong-working" className="rounded-2xl border border-[#25212f] bg-[#100d16] p-4" data-testid="kong-social-working">
     <h2 id="kong-working" className="text-lg font-semibold">Qué está funcionando</h2>
@@ -39,6 +39,7 @@ export function Working({ rows }: { rows: KongWorking[] }) {
       <ul className="mt-2 space-y-1 text-sm text-[#a9a4b8]">{row.formats.map(item => <li key={item.format}><span className={item.format === row.lead ? "font-medium text-[#c9b2ff]" : "text-white"}>{KONG_FORMAT_NAME[item.format]}</span>: {count(item.posts, "publicación", "publicaciones")}{item.measured ? `, ${item.measured} con vistas leídas; lo normal, ${readNumber(item.views)}` : ", sin vistas leídas todavía"}</li>)}</ul>
       {row.sound && <p className="mt-2 text-[15px] leading-snug text-[#dcd8e6]" data-testid="working-sound">{row.sound.text} <span className="text-sm text-[#a9a4b8]">Sin canción: {row.sound.arms.find(arm => arm.sound === "none")?.posts ?? 0}. Con canción: {row.sound.arms.find(arm => arm.sound === "song")?.posts ?? 0}.</span></p>}
     </div>)}</div>}
+    {designs?.arms.some(arm => arm.posts > 0) && <div className="mt-3 border-t border-[#25212f] pt-3" data-testid="working-designs"><h3 className="text-[15px] font-semibold">Qué diseño de la agenda va ganando</h3><p className="mt-0.5 text-[15px] leading-snug text-[#dcd8e6]">{designs.text}</p><ul className="mt-2 space-y-1 text-sm text-[#a9a4b8]">{designs.arms.map(arm => <li key={arm.design}><span className={arm.design === designs.lead ? "font-medium text-[#c9b2ff]" : "text-white"}>{KONG_WEEK_DESIGN[arm.design].name}</span>: {count(arm.posts, "publicación", "publicaciones")}, {arm.measured} con vistas leídas</li>)}</ul></div>}
     {tried.length > 0 && quiet.length > 0 && <p className="text-sm text-[#a9a4b8]">En {networkList(quiet.map(row => row.network))} todavía no ha salido nada.</p>}
   </section>;
 }

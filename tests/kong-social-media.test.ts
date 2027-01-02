@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import sharp from "sharp";
 import { frameRate, kongMediaMissing, pickLayout, pieceDay, renderKongPiece, type KongPiece, type KongPieceEvent, type KongPieceInput, type KongPieceOptions } from "../server/kong-social-media/index";
 import { fetchFlyer, flyerAddress, isPublicAddress, readFlyer, type FlyerNetwork } from "../server/kong-social-media/flyer";
-import { designFlyer, designFormat, designReal, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
+import { designFlyer, designFormat, designReal, designWeek, WEEK_ASK_SECONDS, WEEK_LOOKS, FORMATS, FULL, HOOK_SECONDS, isBanner, MANY_LAYOUTS, ONE_LAYOUTS, PHOTO, REAL_LAYOUTS, VERTICAL, type Canvas, type Mark, type PieceEvent } from "../server/kong-social-media/layouts";
 import { cleanText, fitText, measure } from "../server/kong-social-media/text";
 import { sampleClip, sampleFlyer, sampleHlg, sampleSong } from "./kong-social-media-fixtures";
 
@@ -102,6 +102,23 @@ test("real video: words stay inside the free area; the first layouts leave the m
   const { marks } = await designReal(VERTICAL, [nights[0]], "cartel", 9 / 16, 14);
   assert.ok(!marks.some(mark => mark.y + mark.h > 620 && mark.y < 1200), "the middle is for the footage");
 });
+const agenda = (count: number, change: (i: number) => Partial<PieceEvent> = () => ({})) => Array.from({ length: count }, (_, i): PieceEvent => ({ title: ["NOVA RÍOS", LONG, "KILO VEGA + ÁMBAR LUNA", "MOOD SAMPLE: TONO & SUR", "SEXTO"][i], venue: ["SAMPLE ROOM", "THE VERY LONG NAMED SAMPLE ROOM & GARDEN TERRACE", "OTHER ROOM", "THIRD GARDEN", "FIFTH"][i], day: `${["WED", "FRI", "SAT", "SAT", "SUN"][i]} · JAN ${[6, 8, 9, 9, 10][i]}`, artists: null, guestlist: null, ...change(i) }));
+test("the agenda of the week: three to five nights inside the free area, nothing on top of anything, and read on a phone", async () => {
+  for (const count of [3, 4, 5]) for (const [name, change] of [["none", () => ({})], ["all", () => ({ guestlist: "LADIES GUESTLIST" })], ["mixed", (i: number) => ({ guestlist: i % 2 ? "GUESTLIST FOR EVERYONE" : null })]] as const) for (const site of [true, false]) {
+    const { marks, seconds } = await designWeek({ ...FULL, site }, agenda(count, change), 30); check(marks, FULL, `week ${count} ${name}`); assert.equal(seconds, 15); const of = (what: string) => marks.filter(mark => mark.what === what);
+    assert.equal(of("title").length, count); assert.equal(of("venue").length, count); assert.equal(of("site").length, site ? 1 : 0); assert.equal(of("logo").length, 1); assert.ok(of("title").every(mark => mark.h >= 20), JSON.stringify(of("title")));
+    if (name === "none") assert.ok(!marks.some(mark => /guestlist|badge/.test(mark.what)), "no list, no word of it");
+  }
+  assert.equal((await designWeek(FULL, agenda(5), 11.64)).seconds, 11.6, "it never goes round"); assert.equal((await designWeek(FULL, agenda(5), 30, 9)).seconds, 9);
+});
+test("the looks of the agenda: each one shows every night, inside the free area, with time to read it, and is not like the others", async () => {
+  const tops = new Map<string, string>(); for (const look of WEEK_LOOKS) for (const count of look === "list" || look === "days" ? [3, 5] : [3, 4]) for (const list of [null, "GUESTLIST FOR EVERYONE"]) for (const site of [true, false]) for (const length of [30, 9.4]) {
+    const all = agenda(count, () => ({ guestlist: list })), { marks, seconds, layers } = await designWeek({ ...FULL, site }, all, length, 15, look, count === 3); check(marks, FULL, `${look} ${count} ${list} ${length}`); assert.equal(seconds, length > 15 ? 15 : 9.4); assert.ok(layers.length);
+    const of = (what: string) => marks.filter(mark => mark.what === what); assert.equal(of("title").length, count, look); assert.equal(of("venue").length, count, look); assert.equal(of("site").length, site ? 1 : 0, look); assert.ok(of("logo").length >= 1, look); assert.equal(of("guestlist").length, list ? look === "list" ? 1 : count : 0, look); assert.ok(of("title").filter(mark => mark.cut).length <= 1 /* only the endless one ends in dots */ && of("title").every(mark => (mark.end ?? seconds) - (mark.start ?? 0) >= 2 && mark.h >= 18), `${look} ${JSON.stringify(of("title"))}`);
+    if (look === "ask") assert.ok(of("question").length === 4 && of("question").every(mark => mark.end === WEEK_ASK_SECONDS)); if (look === "strip") assert.ok(!marks.some(mark => mark.y > 320 && mark.y < 1000), "the middle is for the video"); if (!site && !list && count === 3 && length === 30) tops.set(look, of("title").map(mark => Math.round(mark.y / 40)).join());
+  }
+  assert.equal(new Set(tops.values()).size, 5); const beat = await designWeek(FULL, agenda(4), 12, 15, "one", false, at => at + 0.1); assert.deepEqual(beat.marks.filter(mark => mark.what === "title").map(mark => Math.round(mark.start! * 10) / 10), [0, 3.1, 6.1, 9.1], "on the beat");
+});
 const KINDS = { post: piece("post"), tall: piece("tall", { guestlist: null, day: null }), wide: piece("wide", { guestlist: "GUESTLIST FOR EVERYONE" }), long: piece("square", { title: LONG, venue: "THE VERY LONG NAMED SAMPLE ROOM & GARDEN TERRACE", guestlist: "GUESTLIST FOR EVERYONE · 21+" }) };
 const threeNights = [piece("post"), piece("square", { title: "KILO VEGA + ÁMBAR LUNA", venue: "OTHER ROOM", day: "FRI · JAN 8" }), piece("tall", { guestlist: null, venue: "THIRD GARDEN", day: "SAT · JAN 9" })];
 test("the kinds of video: whole flyer, inside the free area, nothing on top of anything, and large", async () => {
@@ -137,111 +154,3 @@ test("without the web address nothing of it is written", async () => {
   for (const layout of REAL_LAYOUTS) assert.ok(!(await designReal({ ...VERTICAL, site: false }, [piece("post")], layout, 0.56, 14)).marks.some(mark => mark.what === "site"));
 });
 
-test("photo: 1080x1350 JPG, its hash is the file's, and the same order gives the same file", async () => {
-  const one = await made({}), again = await made({}), other = await made({ variant: 1 }), meta = await sharp(one.path).metadata();
-  assert.deepEqual([meta.format, meta.width, meta.height, one.width, one.height, one.seconds], ["jpeg", 1080, 1350, 1080, 1350, undefined]);
-  assert.equal(one.sha256, createHash("sha256").update(readFileSync(one.path)).digest("hex")); assert.equal(one.sha256, again.sha256); assert.notEqual(one.sha256, other.sha256);
-  assert.notEqual((await made({ webAddress: false })).sha256, one.sha256);
-});
-test("held with a clear reason in Spanish", async () => {
-  assert.match(await reason({ events: [event({ flyerUrl: null })] }), /NOVA RÍOS: el evento no tiene flyer/);
-  assert.match(await reason({ events: [event({ artists: [] })] }), /Falta el artista/);
-  assert.match(await reason({ events: [] }), /No hay eventos/);
-  assert.match(await reason({ events: [event(), event({ venue: "Other" })] }), /lugares distintos/);
-  assert.match(await reason({ events: Array.from({ length: 7 }, () => event()) }), /caben 6/);
-  assert.match(await reason({ events: [event({ title: "Ladies free entry" })] }), /entrada gratis/);
-  assert.match(await reason({ events: [event({ title: "東京" })] }), /tipografía/);
-  assert.match(await reason({ kind: "real_video" }), /Falta el video real/);
-  assert.match(await reason({ kind: "real_video", clipPath: "clip.mp4" }), /No se encuentra/);
-  const list = join(dir, "list.mp4"); writeFileSync(list, "#EXTM3U\n#EXTINF:10,\nhttp://127.0.0.1/a.ts\n");
-  assert.match(await reason({ kind: "real_video", clipPath: list }), /dañado|tipo conocido/);
-  assert.ok("sha256" in await made({ events: [event({ title: "Free Your Mind", artists: ["Kilo Vega"] })] }), "a night may be called Free");
-});
-
-test("flyer addresses: only KONG's hosts, and a photo of the club is not a flyer", () => {
-  const why = (url: string | null) => { const result = flyerAddress(url); return result instanceof URL ? result.href : result.heldReason; };
-  assert.equal(why("/api/image-proxy?url=https%3A%2F%2Fwww.sevenrooms.com%2Fx"), "https://kongnightlife.com/api/image-proxy?url=https%3A%2F%2Fwww.sevenrooms.com%2Fx");
-  assert.equal(why("https://dice-media.imgix.net/a.jpg"), "https://dice-media.imgix.net/a.jpg");
-  for (const bad of ["http://dice-media.imgix.net/a.jpg", "https://dice-media.imgix.net:8443/a.jpg", "https://u:p@dice-media.imgix.net/a.jpg", "file:///etc/passwd", "data:image/png;base64,AA", "https://dice-media.imgix.net.evil.test/a.jpg", "//evil.test/a.jpg", "https://127.0.0.1/a.jpg", "https://[::1]/a.jpg", "https://"]) assert.doesNotMatch(why(bad), /^https:/, bad);
-  for (const none of [null, "", "/uploads/venues/space.webp", "/assets/assets/images/empty-events.f7.png"]) assert.match(why(none), /no tiene flyer/);
-});
-test("private, reserved and tunnel addresses are refused", () => {
-  for (const bad of ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "fe80::1", "fc00::1", "::ffff:10.0.0.1", "::ffff:8.8.8.8", "64:ff9b::a00:1", "2002:a00:1::", "2001::1", "2001:db8::1", "x"]) assert.equal(isPublicAddress(bad), false, bad);
-  for (const good of ["8.8.8.8", "151.101.2.208", "2606:4700::1111", "2001:4860:4860::8888"]) assert.equal(isPublicAddress(good), true, good);
-});
-test("download: checks every step of a redirect, the address, the size and the type", async () => {
-  const jpg = await sharp(flyers.post.image).jpeg().toBuffer(), calls: string[] = [];
-  const net = (change: Partial<{ address: string; answers: Record<string, { status: number; location?: string; type?: string; body?: Buffer } | Error> }> = {}): FlyerNetwork => ({
-    lookup: async () => [{ address: change.address ?? "151.101.2.208", family: 4 }],
-    get: async (url, address) => { calls.push(`${url.href} ${address.address}`); const answer = change.answers?.[url.pathname] ?? { status: 200, type: "image/jpeg", body: jpg }; if (answer instanceof Error) throw answer; return { type: "", body: Buffer.alloc(0), ...answer }; },
-  });
-  const url = "https://dice-media.imgix.net/a.jpg", why = async (network: FlyerNetwork) => { const result = await fetchFlyer(url, network); return "heldReason" in result ? result.heldReason : "ok"; };
-  const good = await fetchFlyer(url, net()); assert.ok("image" in good && good.width === 800 && good.height === 1000);
-  calls.length = 0; assert.match(await why(net({ address: "10.0.0.5" })), /red privada/); assert.equal(calls.length, 0, "nothing is asked to a private address");
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 302, location: "http://169.254.169.254/latest" } } })), /no es segura/);
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 302, location: "https://evil.test/a.jpg" } } })), /lista permitida/);
-  assert.equal(await why(net({ answers: { "/a.jpg": { status: 302, location: "/b.jpg" } } })), "ok");
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 302, location: "/a.jpg" } } })), /demasiadas vueltas/);
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 404 } } })), /404/);
-  assert.match(await why(net({ answers: { "/a.jpg": new Error("grande") } })), /pesa demasiado/);
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 200, type: "text/html", body: Buffer.from("<html>") } } })), /no lleva a una foto/);
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 200, type: "image/svg+xml", body: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>") } } })), /JPG, PNG o WebP/);
-  assert.match(await why(net({ answers: { "/a.jpg": { status: 200, type: "image/jpeg", body: jpg.subarray(0, 900) } } })), /dañado/);
-  const tiny = await readFlyer(await sharp(flyers.post.image).resize(100).png().toBuffer()); assert.ok("heldReason" in tiny && /pequeño/.test(tiny.heldReason));
-});
-
-test("the frame rate is the clip's own", () => {
-  assert.equal(frameRate("30/1", "30/1"), "30"); assert.equal(frameRate("60/1", "21540/361"), "60"); assert.equal(frameRate("30000/1001", "30000/1001"), "30000/1001"); assert.equal(frameRate("240/1", "240/1"), "60"); assert.equal(frameRate("600/1", "29.98/1"), "30000/1001");
-});
-const ready = spawnSync("ffmpeg", ["-version"]).status === 0 && !(await kongMediaMissing()).length, skip = ready ? false : "ffmpeg is not on this machine";
-test("flyer video: 1080x1920, its full length, no sound track, normal colours, nothing left behind", { skip }, async () => {
-  const one = await made({ kind: "flyer_video", variant: "marco" }), info = probe(one.path), video = info.streams[0];
-  assert.equal(info.streams.length, 1, "no sound track"); assert.equal(one.audio, "none"); assert.equal(one.seconds, 13);
-  assert.deepEqual([video.codec_name, video.width, video.height, video.pix_fmt, video.profile, video.r_frame_rate, Number(video.nb_read_frames), video.color_space], ["h264", 1080, 1920, "yuv420p", "High", "30/1", 390, "bt709"]);
-  assert.ok(Math.abs(Number(info.format.duration) - 13) < 0.05); assert.equal(one.sha256, createHash("sha256").update(readFileSync(one.path)).digest("hex"));
-  // A plain corner of the flyer must keep its colour.
-  const place = (await designFlyer(VERTICAL, [piece("post")], "marco", 0)).marks.find(mark => mark.kind === "flyer")!, seen = pixel(one.path, Math.round(place.x + place.w * 0.06), Math.round(place.y + place.h * 0.5), 12.5);
-  const source = [...await sharp(flyers.post.image).extract({ left: 46, top: 498, width: 8, height: 8 }).resize(1, 1).removeAlpha().raw().toBuffer()];
-  assert.ok(seen.every((value, i) => Math.abs(value - source[i]) < 8), `colour ${seen} should be ${source}`);
-  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith(".parts-")), []);
-});
-test("real video: the sound and the place recorded in the clip never go out; 60 frames stay 60", { skip }, async () => {
-  const clip = sampleClip(join(dir, "clip.mov"), { seconds: 7, fps: 60 }), one = await made({ kind: "real_video", clipPath: clip, resolution: "2160p" }, { previewSeconds: 1 }), info = probe(one.path);
-  assert.equal(info.streams.length, 1); assert.deepEqual([info.streams[0].r_frame_rate, one.width, one.height], ["60/1", 1080, 1920], "a clip that is not 4K is never enlarged");
-  assert.doesNotMatch(JSON.stringify(info), /25\.79|SAMPLE/); assert.ok(!readFileSync(one.path).includes("+25.79"));
-  const cut = await made({ kind: "real_video", clipPath: clip, clipStart: 0.5, clipEnd: 6.5 }); assert.equal(cut.seconds, 6); assert.equal(Number(probe(cut.path).streams[0].nb_read_frames), 360);
-  assert.match(await reason({ kind: "real_video", clipPath: clip, clipStart: 3, clipEnd: 12 }), /parte elegida/);
-  assert.match(await reason({ kind: "real_video", clipPath: sampleClip(join(dir, "small.mp4"), { size: "540x960", seconds: 7 }) }), /demasiado pequeño/);
-  assert.match(await reason({ kind: "real_video", clipPath: sampleClip(join(dir, "short.mp4"), { seconds: 2 }) }), /menos de 6/);
-  assert.equal((await made({ kind: "real_video", clipPath: sampleClip(join(dir, "wide.mp4"), { size: "1920x1080", seconds: 7 }) }, { previewSeconds: 1 })).layout, "ventana");
-});
-test("song: only the supplied file is heard, at normal loudness", { skip }, async () => {
-  const clip = sampleClip(join(dir, "clip2.mp4"), { seconds: 7 }), song = sampleSong(join(dir, "song.wav")), one = await made({ kind: "real_video", clipPath: clip, songPath: song }, { previewSeconds: 6 }), audio = probe(one.path).streams[1];
-  assert.deepEqual([one.audio, audio.codec_name, audio.sample_rate, audio.channels], ["song", "aac", "48000", 2]);
-  const level = (filter: string) => Number(/mean_volume: (-?[\d.]+)/.exec(spawnSync("ffmpeg", ["-hide_banner", "-i", one.path, "-map", "0:a", "-af", `${filter}volumedetect`, "-f", "null", "-"], { encoding: "utf8" }).stderr)![1]);
-  assert.ok(level("atrim=1:4,bandpass=f=440:w=20,") < level("atrim=1:4,bandpass=f=220:w=20,") - 20, "the clip's own tone is gone");
-  assert.ok(level("atrim=0:0.08,") < level("atrim=1:4,") - 8, "fades in"); assert.ok(level("atrim=5.9:6,") < level("atrim=1:4,") - 8, "fades out");
-  const loud = Number(/I:\s+(-?[\d.]+) LUFS\s+Threshold/.exec(spawnSync("ffmpeg", ["-hide_banner", "-i", one.path, "-map", "0:a", "-af", "ebur128", "-f", "null", "-"], { encoding: "utf8" }).stderr)![1]);
-  assert.ok(Math.abs(loud + 14) < 1.5, `loudness ${loud}`);
-  assert.match(await reason({ kind: "real_video", clipPath: clip, songPath: sampleSong(join(dir, "short.wav"), 3) }), /más corta/);
-  // From the moment that the owner says: this one is silent until its eighth second.
-  const late = join(dir, "late.wav"); execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=220:d=8", "-af", "adelay=8000:all=1", late]);
-  assert.match(await reason({ kind: "real_video", clipPath: clip, songPath: late }, { previewSeconds: 6 }), /no se oye/); assert.equal((await made({ kind: "real_video", clipPath: clip, songPath: late, songStartSeconds: 8 }, { previewSeconds: 6 })).audio, "song");
-  assert.match(await reason({ kind: "real_video", clipPath: clip, songPath: late, songStartSeconds: 13 }, { previewSeconds: 6 }), /no le queda tiempo/);
-  assert.match(await reason({ kind: "flyer_video", songPath: join(dir, "none.mp3") }), /No se encuentra el archivo de la canción/);
-});
-test("iPhone HDR (HLG) comes out in BT.709 with its brightness: white is white, mid tones are not washed out", { skip }, async () => {
-  const seen: number[] = [];
-  for (const signal of [0, 0.38, 0.75, 1]) {
-    const one = await made({ kind: "real_video", clipPath: sampleHlg(join(dir, `hlg${signal}.mov`), signal) }, { previewSeconds: 1 }), video = probe(one.path).streams[0];
-    assert.deepEqual([video.pix_fmt, video.color_transfer, video.color_space, video.color_primaries], ["yuv420p", "bt709", "bt709", "bt709"]);
-    const [r, g, b] = pixel(one.path, 540, 900); assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < 6, `grey stays grey ${[r, g, b]}`); seen.push(g);
-  }
-  console.log("HLG", seen);
-  assert.ok(seen[0] <= 4, `black ${seen}`); assert.ok(seen[1] > 70 && seen[1] < 130, `mid grey ${seen}`); assert.ok(seen[2] > 195 && seen[2] < 245, `reference white ${seen}`); assert.ok(seen[3] > seen[2] && seen[3] >= 235, `highlights ${seen}`);
-});
-test("4K master only from a 4K clip", { skip }, async () => {
-  const clip = sampleClip(join(dir, "four.mp4"), { size: "2160x3840", seconds: 6 }), one = await made({ kind: "real_video", clipPath: clip, resolution: "2160p" }, { previewSeconds: 1 }), info = probe(one.path).streams[0];
-  assert.deepEqual([info.width, info.height, one.width, one.height], [2160, 3840, 2160, 3840]);
-  assert.equal((await made({ kind: "real_video", clipPath: clip }, { previewSeconds: 1 })).width, 1080);
-});

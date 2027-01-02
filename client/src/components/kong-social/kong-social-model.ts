@@ -1,4 +1,4 @@
-import { KONG_FORMAT_NAME, kongFormatOf, kongGroupKey } from "@shared/kong-social";
+import { kongKindName, kongGroupKey } from "@shared/kong-social";
 import { KONG_SOCIAL_NETWORKS, type KongAccount, type KongHandNetwork, type KongMetric, type KongMetrics, type KongNetwork, type KongPiece, type KongPieceState } from "./kong-social-types";
 
 // Words, dates and rules of the "Redes KONG" screen. Every hour is Miami time, also when the phone is in another country.
@@ -6,8 +6,8 @@ const ZONE = "America/New_York", HOUR = 3_600_000;
 export const UNKNOWN = "no se pudo comprobar";
 export const NETWORK_NAME: Record<KongNetwork, string> = { facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 /** The kind of post in plain words, the same ones of the report. */
-export const formatName = (piece: Pick<KongPiece, "kind" | "format">) => KONG_FORMAT_NAME[kongFormatOf(piece)];
-export { KONG_FORMAT_NAME } from "@shared/kong-social";
+export const formatName = (piece: Pick<KongPiece, "kind" | "format" | "design">) => kongKindName(piece);
+export { KONG_FORMAT_NAME, KONG_OWN_MUSIC, KONG_WEEK_DESIGN } from "@shared/kong-social";
 export const GUESTLIST_NAME = { ladies: "LADIES GUESTLIST (solo mujeres)", everyone: "Guestlist para todos", men: "Guestlist solo para hombres" } as const;
 export const STATE: Record<KongPieceState, { name: string; dot: string; text: string }> = {
   waiting_owner: { name: "Espera tu sí", dot: "bg-[#ff9a52]", text: "text-[#ffb98a]" },

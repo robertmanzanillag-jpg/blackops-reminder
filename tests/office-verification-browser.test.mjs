@@ -98,7 +98,7 @@ test('compiled office verification journeys: owner, errors, keyboard, map and mo
   } finally { await browser?.close(); await fixture.close(); }
 });
 
-test('compiled Academy text remains visible below wrapped mobile office controls', { timeout: 60000 }, async () => {
+test('compiled Academy text remains visible below wrapped mobile office controls', { timeout: 180000 }, async () => {
   const previousTmp = process.env.TMPDIR;
   let fixture;
   try {

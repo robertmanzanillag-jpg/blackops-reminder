@@ -3,7 +3,7 @@
 // tap, changed or already scheduled is ever in what this answers.
 import { kongClub, kongDay, kongFormatOf, kongMonday, kongTime, kongAddDays, kongTitle, kongTooEarly, type KongEvent, type KongFormat, type KongGuestlistCount, type KongSound } from "@shared/kong-social";
 import { chooseKongFormat, chooseKongSound, kongInCharge } from "./kong-social-formats";
-import { AHEAD_DAYS, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
+import { AHEAD_DAYS, isKongWeek, kongFacebookFull, isWeekend, kongChanged, KONG_DAILY_MAX, KONG_FAMILIES, kongListKind, KONG_NOTICE_MS, kongOtherText, kongPostable, kongScore, kongSongFor, kongTemplateOf, KONG_TIMES, kongNightIn, kongSameNights, kongToldByHand, kongUse, kongVacant, kongWords, PHOTO_TIMES, ROUNDUP_MAX, type KongDraft, type KongPlanInput, type KongRow } from "./kong-social-plan";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** To make a file again and still show it to him with enough time. A piece nearer than this stays as it is: what it says is still true. */
@@ -14,7 +14,7 @@ const NEWS_MS = DAY, SOON_MS = 30 * HOUR, LIST_FROM = 3;
 export const kongOpenings = (event: KongEvent) => [event.id, ...event.sameIds ?? []].flatMap(id => [event.guestlistFor, ...event.alsoFor ?? []].filter(who => !!who).map(guestlistFor => kongOpening({ id, guestlistFor })));
 export const kongOpening = (event: Pick<KongEvent, "id" | "guestlistFor">) => `${event.id}|${event.guestlistFor}`;
 /** What becomes of a piece that has not gone out. Its place (day, hour, networks) never changes. */
-export type KongRemake = Pick<KongDraft, "events" | "eventIds" | "venue" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "clipId" | "look" | "experiment" | "sound" | "news">;
+export type KongRemake = Pick<KongDraft, "events" | "eventIds" | "venue" | "guestlistFor" | "caption" | "hashtags" | "youtubeTitle" | "kind" | "format" | "clipId" | "look" | "experiment" | "sound" | "news" | "design">;
 export type KongGuestlistPlan = { moves: { id: string; revision: number; to: KongRemake }[]; fresh: KongDraft[]; sounds: { id: string; revision: number; sound: KongSound }[] };
 export type KongGuestlistInput = Omit<KongPlanInput, "weekOf"> & { /** When each open guestlist was seen for the first time. 0 = it was already open. */ opened: ReadonlyMap<string, number> };
 
@@ -37,7 +37,7 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
   // `live`: the week as it will be after each step, so that two guestlists never take the same place.
   let live: (KongRow | KongDraft)[] = [...input.rows]; const own = (row: KongRow | KongDraft): row is KongRow => "id" in row, standing = (row: KongRow | KongDraft) => !own(row) || !kongVacant(row);
   const free = (row: KongRow | KongDraft): row is KongRow => own(row) && kongRemakeable(row, now) && !kongTooEarly(row) && Date.parse(row.slotAt) >= earliest && row.events.every(event => Date.parse(event.startsAt) > now);
-  const keep = (row: KongRow): KongRemake => ({ events: row.events, eventIds: row.eventIds, venue: row.venue, guestlistFor: row.guestlistFor, caption: row.caption, hashtags: row.hashtags, youtubeTitle: row.youtubeTitle, kind: row.kind, format: kongFormatOf(row), clipId: row.clipId, look: row.look, experiment: row.experiment, sound: row.sound, news: row.news });
+  const keep = (row: KongRow): KongRemake => ({ events: row.events, eventIds: row.eventIds, venue: row.venue, guestlistFor: row.guestlistFor, caption: row.caption, hashtags: row.hashtags, youtubeTitle: row.youtubeTitle, kind: row.kind, format: kongFormatOf(row), clipId: row.clipId, look: row.look, experiment: row.experiment, sound: row.sound, news: row.news, design: row.design });
   const move = (row: KongRow, to: KongRemake) => { moves.set(row.id, { id: row.id, revision: row.revision, to }); live = live.map(old => own(old) && old.id === row.id ? { ...row, ...to } : old); };
   const today = (event: KongEvent) => kongNightIn(agenda, event), since = (event: KongEvent) => Math.min(...[event.id, ...event.sameIds ?? []].map(id => input.opened.get(kongOpening({ id, guestlistFor: event.guestlistFor })) ?? now));
   // With two guestlists in one night, a piece that says the other one is enough; unless this one opened later, and then it is told.
@@ -45,6 +45,8 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
 
   // 1. The pieces of a night whose guestlist opened say it, in the same place. Also the ones whose title repeats its date or its club.
   for (const row of live.filter(free)) { if (kongChanged(row, agenda)) continue; const is = row.events.map(today) as KongEvent[], who = is[0].guestlistFor, all = is.every(event => event.guestlistFor === who), opens = !row.guestlistFor && all && !!who, written = kongTemplateOf(row), old = !!written?.raw && row.events.some(event => kongTitle(event) !== event.title);
+    // The agenda of a week says it next to that night.
+    if (isKongWeek(row)) { const words = written && is.some((event, i) => event.guestlistFor !== row.events[i].guestlistFor) && kongWords(is, null, row.networks.includes("youtube"), written.variant, "week"); if (words) move(row, { ...keep(row), ...words }); continue; }
     if (!written || (!opens && !old)) continue; const words = kongWords(opens ? is : row.events, opens ? who : row.guestlistFor, row.networks.includes("youtube"), written.variant, kongListKind(row)); if (words) move(row, { ...keep(row), ...words }); }
 
   // 2. What no piece says yet, or has just opened, goes out in the next good place of each network.
@@ -67,7 +69,7 @@ function lookOnce(input: KongGuestlistInput): KongGuestlistPlan {
         // Two lists that he refused are not followed by a third one that day.
         if (group.length > 1 && mine().some(row => own(row) && row.day === day && row.state === "rejected" && row.eventIds.length > 1)) continue;
         hours.forEach((hour, position) => { const slot = kongTime(day, hour), row = there.find(item => item.lane === `${lane}${position}`) ?? null; if (slot < earliest || slot > until || kongTooEarly({ networks, slotAt: new Date(slot).toISOString() })) return;
-          if (!row) { if (there.length < (lane === "p" ? PHOTO_TIMES.length : KONG_DAILY_MAX)) places.push({ slot, day, position, row: null }); } else if (free(row) && !row.guestlistFor && !row.news && row.kind !== "real_video" && !moves.get(row.id)?.to.guestlistFor) places.push({ slot: Date.parse(row.slotAt), day, position, row }); }); }
+          if (!row) { if (lane === "p" && kongFacebookFull(live, day)) return; if (there.length < (lane === "p" ? PHOTO_TIMES.length : KONG_DAILY_MAX)) places.push({ slot, day, position, row: null }); } else if (free(row) && !row.guestlistFor && !row.news && row.kind !== "real_video" && !moves.get(row.id)?.to.guestlistFor) places.push({ slot: Date.parse(row.slotAt), day, position, row }); }); }
       places.sort((a, b) => a.slot - b.slot); const near = places.filter(place => place.slot <= places[0].slot + DAY), worth = (row: KongRow, slot: number) => Math.min(...row.events.map(event => kongScore(event, slot)));
       // In the first day that has one: an empty place, or the one of the piece that matters least.
       const place = near.find(item => !item.row) ?? near.sort((a, b) => worth(b.row!, b.slot) - worth(a.row!, a.slot) || a.slot - b.slot)[0];
