@@ -7,6 +7,7 @@ import { applyOutcomeLessons, collectOutcomeSamples } from "../shared/agent-self
 import { buildAgentChatDirectory } from "../shared/agent-chat-directory";
 import { emptyCouncilState } from "../shared/agent-council";
 import { BLACKROOM_TEAM } from "../shared/blackroom-team";
+import { djCampaignDesks } from "../shared/kong-dj-campaign-desks";
 import { KONG_INVITATION_AGENT_ID } from "../shared/kong-invitation-agent";
 
 const NOW = Date.parse("2026-11-25T12:00:00Z");
@@ -25,7 +26,12 @@ test("covers internal desks and leaves the external invitation coordinator to it
   const kongDesks = buildAgentChatDirectory(emptyCouncilState() as any).filter(e => e.group === "kong-desk").map(e => e.id);
   assert.ok(kongDesks.includes(KONG_INVITATION_AGENT_ID));
   assert.ok(!DESK_WORK_ROLES.includes(KONG_INVITATION_AGENT_ID), "a source-only daily review cannot stand in for real invitation work");
-  for (const id of kongDesks.filter(id => id !== KONG_INVITATION_AGENT_ID)) assert.ok((KONG_DESK_IDS as readonly string[]).includes(id), `${id} sin trabajo diario`);
+  const external = new Set([KONG_INVITATION_AGENT_ID, ...djCampaignDesks.map(desk => `kong:${desk.id}`)]);
+  for (const id of external) {
+    assert.ok(kongDesks.includes(id));
+    assert.ok(!DESK_WORK_ROLES.includes(id), "external work has its own scheduler");
+  }
+  for (const id of kongDesks.filter(id => !external.has(id))) assert.ok((KONG_DESK_IDS as readonly string[]).includes(id), `${id} sin trabajo diario`);
 });
 
 test("Black Room review with a fresh scheduler record completes with evidence", () => {

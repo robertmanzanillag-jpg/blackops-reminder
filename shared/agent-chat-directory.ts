@@ -4,6 +4,7 @@
 // council state the server already persists, so the chat never lists an agent the office cannot
 // ground in recorded data. Black Room and factory registries are only read here, never changed.
 
+import { djCampaignDesks } from "./kong-dj-campaign-desks";
 import { AGENT_CHAT_PROFILES, KONG_CITY_CATEGORY_WORDS, normalizeChatText, parseKongCityAgentId, type AgentChatProfile } from "./agent-chat-routing";
 import { BLACKROOM_LEGACY_MEMBER_IDS, BLACKROOM_TEAM } from "./blackroom-team";
 import { FACTORY_AGENTS } from "./factory-office-agents";
@@ -28,6 +29,7 @@ export const KONG_CITY_CATEGORY_NAMES: Record<string, string> = {
   clubs: "Clubs", vip: "Mesas VIP", restaurants: "Restaurantes", events: "Eventos", sports: "Deportes", experiences: "Experiencias", media: "Fotos y media",
 };
 const KONG_DESKS: Array<AgentChatProfile & { legacyIds: string[] }> = [
+  ...djCampaignDesks.map(desk => ({ ...desk, id: `kong:${desk.id}`, legacyIds: [] })),
   { id: "kong:dj_invitations", name: "Invitaciones a DJs", job: "Coordinador externo de validación y cohortes; Apps Script conserva el único envío. Recibos separados de revisión, admisión y correo confirmado.", aliases: ["invitaciones djs", "dj invitations"], legacyIds: [] },
   { id: "kong:KONG AI", name: "KONG AI", job: "Chat central de KONG: preguntas, herramientas internas y contexto de la app.", aliases: ["kong ai"], legacyIds: ["Kong-KONG AI"] },
   { id: "kong:Promoters + Mesas", name: "Promotores + Mesas", job: "Flujo comercial de KONG: promotores, mesas y seguimiento.", aliases: ["promoters + mesas", "promotores + mesas", "promotores y mesas", "promoters y mesas"], legacyIds: ["Kong-Promoters + Mesas"] },
